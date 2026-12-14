@@ -18,6 +18,16 @@ typedef LegSavedCallback = void Function(
   String? flightNumber,
 );
 
+bool _isLeapYear(int year) => year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+
+int _daysInMonth(int year, int month) {
+  const lengths = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  if (month == 2 && _isLeapYear(year)) {
+    return 29;
+  }
+  return lengths[month - 1];
+}
+
 /// Formats a zone offset in minutes as `UTC-04:00` / `UTC+13:45` for the
 /// ambiguous-time chooser, where the offset is the whole point of the pick.
 String formatUtcOffset(int offsetMin) {
@@ -170,7 +180,23 @@ class _LegFormState extends ConsumerState<LegForm> {
     return (airport: airport, error: null);
   }
 
-  void _applyLookupResult(FlightLookupResult result) {
+  /// Snapshot of the four manual leg fields, captured by the lookup field
+  /// when a lookup starts (see `FlightLookupField.snapshotLegFields`).
+  String _legSnapshot() => [
+    _originController.text,
+    _destController.text,
+    _depController.text,
+    _arrController.text,
+  ].join('|');
+
+  /// Applies a lookup result only when the manual fields still match the
+  /// snapshot taken at lookup start. Edits made while the lookup was in
+  /// flight win: the result is dropped (the lookup field shows a
+  /// non-blocking notice) instead of silently clobbering typed values.
+  bool _applyLookupResult(FlightLookupResult result, String snapshot) {
+    if (snapshot != _legSnapshot()) {
+      return false;
+    }
     setState(() {
       _originController.text = result.originIata;
       _destController.text = result.destIata;
@@ -187,6 +213,7 @@ class _LegFormState extends ConsumerState<LegForm> {
       _depChoiceUtcMs = null;
       _arrChoiceUtcMs = null;
     });
+    return true;
   }
 
   void _onWallChanged({required bool departure}) {
@@ -403,6 +430,16 @@ class _LegFormState extends ConsumerState<LegForm> {
     if (year == null || month == null || day == null || hour == null || minute == null) {
       return null;
     }
+    // Range-validate before any picker use: `TimeOfDay` requires
+    // 0–23 / 0–59 and `DateTime` silently rolls out-of-range fields over
+    // (month 13 → next January), so a typo like `99:99` must read as
+    // "no usable value" here, never reach a picker.
+    if (month < 1 || month > 12 || day < 1 || day > _daysInMonth(year, month)) {
+      return null;
+    }
+    if (hour < 0 || hour > 23 || minute < 0 || minute > 59) {
+      return null;
+    }
     return (y: year, mo: month, d: day, h: hour, mi: minute);
   }
 
@@ -424,9 +461,15 @@ class _LegFormState extends ConsumerState<LegForm> {
         'T${two(time.hour)}:${two(time.minute)}';
   }
 
+  /// Opens the date+time pickers seeded from the field's current value.
+  /// When the typed value is unusable (malformed or out of range — see
+  /// [_parseComponents]), the seed falls back to the other endpoint's
+  /// parsed value so the user fixes a typo from a sane starting point;
+  /// with neither usable it falls back to today at 12:00.
   Future<void> _pickWall({required bool departure}) async {
     final controller = departure ? _depController : _arrController;
-    final current = _parseComponents(controller.text);
+    final other = departure ? _arrController : _depController;
+    final current = _parseComponents(controller.text) ?? _parseComponents(other.text);
     final initialDate = _clampDate(
       current == null ? DateTime.now() : DateTime(current.y, current.mo, current.d),
     );
@@ -547,6 +590,7 @@ class _LegFormState extends ConsumerState<LegForm> {
               carrierController: _carrierController,
               flightNumberController: _flightNumberController,
               depDateController: _lookupDateController,
+              snapshotLegFields: _legSnapshot,
               onResult: _applyLookupResult,
             ),
             const SizedBox(height: 16),

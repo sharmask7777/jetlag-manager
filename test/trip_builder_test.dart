@@ -125,6 +125,38 @@ final class _FailingTripRepository extends TripRepository {
   Stream<List<Trip>> watchActiveTrips() => Stream<List<Trip>>.error(StateError('boom'));
 }
 
+final class _ThrowingTripRepository extends TripRepository {
+  new(super.db);
+
+  @override
+  Future<Trip> createTrip(TripUpsert value, {List<LegUpsert> legs = const []}) {
+    throw StateError('db locked');
+  }
+}
+
+final class _SlowTripRepository extends TripRepository {
+  new(super.db, {required this.delay});
+
+  final Duration delay;
+  int createCalls = 0;
+
+  @override
+  Future<Trip> createTrip(TripUpsert value, {List<LegUpsert> legs = const []}) async {
+    createCalls++;
+    await Future<void>.delayed(delay);
+    return await super.createTrip(value, legs: legs);
+  }
+}
+
+final class _ThrowingProfileRepository extends ProfileRepository {
+  new(super.db);
+
+  @override
+  Future<UserProfile?> getSingle() {
+    throw StateError('profile read failed');
+  }
+}
+
 void main() {
   late AppDatabase db;
   late AirportDatabase airportDb;
@@ -708,6 +740,42 @@ void main() {
       );
     });
 
+    testWidgets('picker opens safely with an out-of-range typed time', (tester) async {
+      await pumpApp(tester);
+      await tapId(tester, 'trip_add_leg');
+
+      // Invalid typed time falls back to the arrival field's time-of-day:
+      // confirming the pickers must yield 08:30, never 99:99.
+      await enterByKey(tester, 'leg_arr_wall', '2026-06-02T08:30');
+      await enterByKey(tester, 'leg_dep_wall', '2026-06-01T99:99');
+      await tapId(tester, 'leg_dep_picker');
+      expect(find.text('Select date'), findsOneWidget);
+      await tester.tap(find.text('OK'));
+      await settle(tester);
+      expect(find.text('Select time'), findsOneWidget);
+      await tester.tap(find.text('OK'));
+      await settle(tester);
+      expect(fieldText(tester, 'leg_dep_wall'), endsWith('T08:30'));
+
+      // Cancelling at the time stage leaves the typed text untouched.
+      await enterByKey(tester, 'leg_dep_wall', '2026-06-01T99:99');
+      await tapId(tester, 'leg_dep_picker');
+      await tester.tap(find.text('OK'));
+      await settle(tester);
+      await tester.tap(find.text('Cancel'));
+      await settle(tester);
+      expect(fieldText(tester, 'leg_dep_wall'), '2026-06-01T99:99');
+
+      // Out-of-range calendar fields open the date picker without throwing
+      // (no DateTime rollover into a different month).
+      await enterByKey(tester, 'leg_dep_wall', '2026-13-45T10:00');
+      await tapId(tester, 'leg_dep_picker');
+      expect(find.text('Select date'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await settle(tester);
+      expect(fieldText(tester, 'leg_dep_wall'), '2026-13-45T10:00');
+    });
+
     testWidgets('dates beyond the bundled tzdata horizon show a warning', (tester) async {
       await pumpApp(tester);
       await tapId(tester, 'trip_add_leg');
@@ -787,6 +855,40 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     });
 
+    testWidgets('lookup finishing after manual edits keeps the edits', (tester) async {
+      await pumpApp(
+        tester,
+        lookupService: const FakeFlightLookupService(
+          result: lookupResult,
+          delay: Duration(milliseconds: 300),
+        ),
+        lookupTimeout: const Duration(seconds: 5),
+      );
+      await tapId(tester, 'trip_add_leg');
+      await enterByKey(tester, 'lookup_carrier', 'UA');
+      await enterByKey(tester, 'lookup_number', '838');
+
+      final button = find.descendant(
+        of: byId('lookup_button'),
+        matching: find.byType(FilledButton),
+      );
+      await ensureVisibleSlow(tester, button);
+      await tester.tap(button);
+      await tester.pump(const Duration(milliseconds: 50));
+      final originFinder = find.descendant(
+        of: find.byKey(const ValueKey('leg_origin')),
+        matching: find.byType(EditableText),
+      );
+      await tester.enterText(originFinder, 'BLR');
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pump(const Duration(seconds: 1));
+      await settle(tester);
+
+      expect(fieldText(tester, 'leg_origin'), 'BLR');
+      expect(fieldText(tester, 'leg_dest'), '');
+      expect(find.textContaining('your entries were kept'), findsOneWidget);
+    });
+
     testWidgets('offline lookup falls back to manual entry preserving state', (tester) async {
       await pumpApp(tester, lookupService: const FakeFlightLookupService());
       await tapId(tester, 'trip_add_leg');
@@ -822,6 +924,86 @@ void main() {
 
       expect(find.textContaining('Flight lookup failed'), findsOneWidget);
       expect(fieldText(tester, 'leg_origin'), 'BLR');
+    });
+  });
+
+  group('save/load robustness (fix round 1)', () {
+    testWidgets('repository failure on save shows trip_save_error and stays put', (tester) async {
+      await pumpApp(
+        tester,
+        extraOverrides: [tripRepositoryProvider.overrideWithValue(_ThrowingTripRepository(db))],
+      );
+      await enterByKey(tester, 'trip_title', 'Doomed trip');
+      await enterDefaultLeg(tester);
+      await tapId(tester, 'trip_save');
+
+      expect(find.text('Could not save trip. Please try again.'), findsOneWidget);
+      expect(byId('trip_save_error'), findsOneWidget);
+      expect(find.byKey(const ValueKey('trip_title')), findsOneWidget);
+      expect(await TripRepository(db).listActive(), isEmpty);
+      final button = tester.widget<FilledButton>(
+        find.descendant(of: byId('trip_save'), matching: find.byType(FilledButton)),
+      );
+      expect(button.onPressed, isNotNull);
+    });
+
+    testWidgets('double-tap during a slow save creates exactly one trip', (tester) async {
+      final slow = _SlowTripRepository(db, delay: const Duration(milliseconds: 500));
+      await pumpApp(tester, extraOverrides: [tripRepositoryProvider.overrideWithValue(slow)]);
+      await enterByKey(tester, 'trip_title', 'Slow trip');
+      await enterDefaultLeg(tester);
+
+      final saveFinder = byId('trip_save');
+      await ensureVisibleSlow(tester, saveFinder);
+      await tester.tap(saveFinder);
+      await tester.pump(const Duration(milliseconds: 100));
+      final button = tester.widget<FilledButton>(
+        find.descendant(of: saveFinder, matching: find.byType(FilledButton)),
+      );
+      expect(button.onPressed, isNull);
+      await tester.tap(saveFinder);
+      await tester.pump(const Duration(milliseconds: 100));
+      await settle(tester);
+
+      expect(slow.createCalls, 1);
+      final trips = await TripRepository(db).listActive();
+      expect(trips, hasLength(1));
+      expect(find.text('Slow trip'), findsOneWidget);
+    });
+
+    testWidgets('load failure shows error state with retry and back', (tester) async {
+      await pumpApp(
+        tester,
+        extraOverrides: [
+          profileRepositoryProvider.overrideWithValue(_ThrowingProfileRepository(db)),
+        ],
+      );
+
+      expect(find.text('Could not load this trip.'), findsOneWidget);
+      expect(byId('trip_load_error'), findsOneWidget);
+
+      await tapId(tester, 'trip_load_retry');
+      expect(find.text('Could not load this trip.'), findsOneWidget);
+
+      await tapId(tester, 'trip_load_back');
+      expect(byId('trips_create'), findsOneWidget);
+    });
+
+    testWidgets('trip save is blocked while a leg form is open', (tester) async {
+      await pumpApp(tester);
+      await enterByKey(tester, 'trip_title', 'Half typed');
+      await tapId(tester, 'trip_add_leg');
+      await enterByKey(tester, 'leg_origin', 'BLR');
+      await tapId(tester, 'trip_save');
+
+      expect(find.text('Finish or cancel the current leg before saving the trip.'), findsOneWidget);
+      expect(byId('trip_save_error'), findsOneWidget);
+      expect(find.byKey(const ValueKey('leg_origin')), findsOneWidget);
+      expect(await TripRepository(db).listActive(), isEmpty);
+
+      await tapId(tester, 'leg_cancel');
+      await tapId(tester, 'trip_save');
+      expect(find.text('Add at least one flight leg'), findsOneWidget);
     });
   });
 

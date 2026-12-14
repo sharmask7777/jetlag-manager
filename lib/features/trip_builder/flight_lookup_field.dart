@@ -14,11 +14,17 @@ import 'package:material_ui/material_ui.dart';
 /// the leg save button). Any failure — timeout, offline, or other —
 /// shows a non-blocking notice and leaves every typed field untouched,
 /// so manual entry continues exactly where the user left it.
+///
+/// In-flight edits win over the result: [snapshotLegFields] is captured
+/// when the lookup starts and passed back to [onResult] with the result;
+/// if the manual fields changed meanwhile, the owner keeps the user's
+/// edits (returns false) and this field says so instead of overwriting.
 class FlightLookupField extends ConsumerStatefulWidget {
   const new({
     required this.carrierController,
     required this.flightNumberController,
     required this.depDateController,
+    required this.snapshotLegFields,
     required this.onResult,
     super.key,
   });
@@ -27,7 +33,15 @@ class FlightLookupField extends ConsumerStatefulWidget {
   final TextEditingController carrierController;
   final TextEditingController flightNumberController;
   final TextEditingController depDateController;
-  final ValueChanged<FlightLookupResult> onResult;
+
+  /// Opaque snapshot of the manual leg fields, taken at lookup start and
+  /// handed back to [onResult] so the owner can detect in-flight edits.
+  final String Function() snapshotLegFields;
+
+  /// Applies [FlightLookupResult] against the `snapshot` taken at lookup
+  /// start; returns true when the fields were filled, false when
+  /// in-flight edits were kept.
+  final bool Function(FlightLookupResult result, String snapshot) onResult;
 
   @override
   ConsumerState<FlightLookupField> createState() => _FlightLookupFieldState();
@@ -54,6 +68,7 @@ class _FlightLookupFieldState extends ConsumerState<FlightLookupField> {
     });
     final service = ref.read(flightLookupServiceProvider);
     final timeout = ref.read(flightLookupTimeoutProvider);
+    final snapshot = widget.snapshotLegFields();
     try {
       final result = await service
           .lookup(
@@ -65,10 +80,12 @@ class _FlightLookupFieldState extends ConsumerState<FlightLookupField> {
       if (!mounted) {
         return;
       }
-      widget.onResult(result);
+      final applied = widget.onResult(result, snapshot);
       setState(() {
         _busy = false;
-        _notice = 'Flight details filled in — review them, then save the leg.';
+        _notice = applied
+            ? 'Flight details filled in — review them, then save the leg.'
+            : 'Flight lookup finished, but you edited the leg fields — your entries were kept.';
       });
     } on TimeoutException {
       _fail('Flight lookup timed out — enter the details manually.');

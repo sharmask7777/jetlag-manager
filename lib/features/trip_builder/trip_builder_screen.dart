@@ -142,6 +142,8 @@ class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
   String? _status;
   bool _loading = true;
   bool _tripMissing = false;
+  bool _loadError = false;
+  bool _saving = false;
   bool _showLegForm = false;
   List<_SavedLeg> _savedLegs = const [];
   String? _titleError;
@@ -197,45 +199,66 @@ class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
     return saved;
   }
 
+  /// Loads profile (+ trip/legs when editing). Any repository failure
+  /// lands in [_loadError] instead of escaping unhandled and leaving the
+  /// loading placeholder up forever; the error UI offers retry/back.
   Future<void> _load() async {
-    final profile = await ref.read(profileRepositoryProvider).getSingle();
-    if (!mounted) {
-      return;
-    }
-    final id = widget.tripId;
-    if (id == null) {
+    try {
+      final profile = await ref.read(profileRepositoryProvider).getSingle();
+      if (!mounted) {
+        return;
+      }
+      final id = widget.tripId;
+      if (id == null) {
+        setState(() {
+          _profileId = profile?.id;
+          _homeTzController.text = _defaultHomeTz();
+          _loading = false;
+        });
+        return;
+      }
+      final trips = ref.read(tripRepositoryProvider);
+      final trip = await trips.getById(id);
+      if (!mounted) {
+        return;
+      }
+      if (trip == null) {
+        setState(() {
+          _tripMissing = true;
+          _loading = false;
+        });
+        return;
+      }
+      final legs = await trips.getLegsForTrip(id);
+      final saved = await _savedLegsFromRows(legs, trip.homeIanaTz);
+      if (!mounted) {
+        return;
+      }
       setState(() {
         _profileId = profile?.id;
-        _homeTzController.text = _defaultHomeTz();
+        _status = trip.status;
+        _titleController.text = trip.title;
+        _homeTzController.text = trip.homeIanaTz;
+        _savedLegs = saved;
         _loading = false;
       });
-      return;
-    }
-    final trips = ref.read(tripRepositoryProvider);
-    final trip = await trips.getById(id);
-    if (!mounted) {
-      return;
-    }
-    if (trip == null) {
+    } on Object {
+      if (!mounted) {
+        return;
+      }
       setState(() {
-        _tripMissing = true;
+        _loadError = true;
         _loading = false;
       });
-      return;
     }
-    final legs = await trips.getLegsForTrip(id);
-    final saved = await _savedLegsFromRows(legs, trip.homeIanaTz);
-    if (!mounted) {
-      return;
-    }
+  }
+
+  void _retryLoad() {
     setState(() {
-      _profileId = profile?.id;
-      _status = trip.status;
-      _titleController.text = trip.title;
-      _homeTzController.text = trip.homeIanaTz;
-      _savedLegs = saved;
-      _loading = false;
+      _loading = true;
+      _loadError = false;
     });
+    unawaited(_load());
   }
 
   void _onLegSaved(ResolvedLeg leg, String? carrierIata, String? flightNumber) {
@@ -260,27 +283,9 @@ class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
     return resolution is InvalidTime && resolution.error == WallTimeError.unknownTimezone;
   }
 
-  Future<void> _saveTrip() async {
-    final title = _titleController.text.trim();
-    final homeTz = _homeTzController.text.trim();
-    final titleError = title.isEmpty ? 'Enter a trip title' : null;
-    final homeError = homeTz.isEmpty || _isUnknownZone(homeTz)
-        ? 'Enter a valid IANA timezone (e.g. Asia/Kolkata)'
-        : null;
-    final legsError = _savedLegs.isEmpty ? 'Add at least one flight leg' : null;
-    if (titleError != null || homeError != null || legsError != null) {
-      setState(() {
-        _titleError = titleError;
-        _homeTzError = homeError;
-        _saveError = legsError;
-      });
-      return;
-    }
-    final profileId = _profileId;
-    if (profileId == null) {
-      setState(() => _saveError = 'Set up your profile first, then save the trip.');
-      return;
-    }
+  /// Writes the trip (+legs) through [TripRepository]: create inserts,
+  /// edit replaces the leg set. Caller ([_saveTrip]) owns busy/error state.
+  Future<void> _persistTrip(String title, String homeTz, String profileId) async {
     final legUpserts = [
       for (var i = 0; i < _savedLegs.length; i++)
         LegUpsert(
@@ -308,6 +313,57 @@ class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
         ),
         legs: legUpserts,
       );
+    }
+  }
+
+  Future<void> _saveTrip() async {
+    if (_saving) {
+      return;
+    }
+    // An open leg form holds an unvalidated, possibly half-typed leg:
+    // saving now would silently discard it, so block until it is
+    // finished (leg_save) or cancelled.
+    if (_showLegForm) {
+      setState(() => _saveError = 'Finish or cancel the current leg before saving the trip.');
+      return;
+    }
+    final title = _titleController.text.trim();
+    final homeTz = _homeTzController.text.trim();
+    final titleError = title.isEmpty ? 'Enter a trip title' : null;
+    final homeError = homeTz.isEmpty || _isUnknownZone(homeTz)
+        ? 'Enter a valid IANA timezone (e.g. Asia/Kolkata)'
+        : null;
+    final legsError = _savedLegs.isEmpty ? 'Add at least one flight leg' : null;
+    if (titleError != null || homeError != null || legsError != null) {
+      setState(() {
+        _titleError = titleError;
+        _homeTzError = homeError;
+        _saveError = legsError;
+      });
+      return;
+    }
+    final profileId = _profileId;
+    if (profileId == null) {
+      setState(() => _saveError = 'Set up your profile first, then save the trip.');
+      return;
+    }
+    // Busy from here: the button disables (and this guard ignores any
+    // second tap) so a double-tap cannot create duplicate trips.
+    setState(() {
+      _saving = true;
+      _saveError = null;
+    });
+    try {
+      await _persistTrip(title, homeTz, profileId);
+    } on Object {
+      if (mounted) {
+        setState(() => _saveError = 'Could not save trip. Please try again.');
+      }
+      return;
+    } finally {
+      if (mounted) {
+        setState(() => _saving = false);
+      }
     }
     if (!mounted) {
       return;
@@ -349,6 +405,35 @@ class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
     }
     if (_tripMissing) {
       return const Scaffold(body: Center(child: Text('Trip not found')));
+    }
+    if (_loadError) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Trip builder')),
+        body: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Semantics(
+                identifier: 'trip_load_error',
+                child: const Text('Could not load this trip.'),
+              ),
+              const SizedBox(height: 16),
+              Semantics(
+                identifier: 'trip_load_retry',
+                child: FilledButton(onPressed: _retryLoad, child: const Text('Retry')),
+              ),
+              const SizedBox(height: 8),
+              Semantics(
+                identifier: 'trip_load_back',
+                child: TextButton(
+                  onPressed: () => context.go('/trips'),
+                  child: const Text('Back to trips'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
     }
     final labels = segmentLabelsForLegs([for (final saved in _savedLegs) saved.resolved]);
     final errorStyle = TextStyle(color: Theme.of(context).colorScheme.error);
@@ -432,7 +517,7 @@ class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
             Semantics(
               identifier: 'trip_save',
               child: FilledButton(
-                onPressed: () => unawaited(_saveTrip()),
+                onPressed: _saving ? null : () => unawaited(_saveTrip()),
                 child: const Text('Save trip'),
               ),
             ),
