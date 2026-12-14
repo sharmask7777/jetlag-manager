@@ -1,7 +1,11 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:circadian_engine/circadian_engine.dart' as eng;
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:jetlag_manager/app.dart';
 import 'package:jetlag_manager/core/plan_controller.dart';
 import 'package:jetlag_manager/core/providers.dart';
@@ -15,6 +19,7 @@ import 'package:jetlag_manager/data/repositories/plan_repository.dart';
 import 'package:jetlag_manager/data/repositories/profile_repository.dart';
 import 'package:jetlag_manager/data/repositories/trip_repository.dart';
 import 'package:jetlag_manager/features/disruption/disruption_modal.dart';
+import 'package:jetlag_manager/features/timeline/timeline_screen.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite3pkg;
 
@@ -667,7 +672,8 @@ void main() {
     });
 
     testWidgets('block detail sheet logs adherence for the tapped block', (tester) async {
-      clockMs = depMs - hourMs;
+      // Block already started (adherence gates on start <= now, I2).
+      clockMs = depMs + hourMs ~/ 2;
       final trip = await makeTrip(legs: [mustLeg()]);
       final plan = await seedPlan(
         trip.id,
@@ -753,7 +759,9 @@ void main() {
     }
 
     testWidgets('mismatch dialog: canceling leaves plan and legs untouched', (tester) async {
-      clockMs = depMs - 12 * hourMs;
+      // Clock sits inside the earlier leg's window so the edit passes the
+      // entirely-past gate (I3) and reaches the mismatch dialog.
+      clockMs = DateTime.utc(2026, 12, 18, 12).millisecondsSinceEpoch;
       final trip = await makeTrip(legs: [mustLeg()]);
       final seeded = await seedPlan(
         trip.id,
@@ -773,7 +781,8 @@ void main() {
     });
 
     testWidgets('mismatch dialog: Regenerate fresh replaces the plan', (tester) async {
-      clockMs = depMs - 12 * hourMs;
+      // Clock inside the earlier leg's window (see cancel case above).
+      clockMs = DateTime.utc(2026, 12, 18, 12).millisecondsSinceEpoch;
       final trip = await makeTrip(legs: [mustLeg()]);
       final seeded = await seedPlan(
         trip.id,
@@ -825,6 +834,321 @@ void main() {
       expect(currents.single.id, isNot(seeded.id));
       expect(byId('timeline_list'), findsOneWidget);
       expect(bundledTzdataVersion, isNotEmpty);
+    });
+  });
+
+  group('fix round 1 (C1/I1-I4)', () {
+    testWidgets('C1: builder save after modal cancel keeps the leg CANCELED', (tester) async {
+      clockMs = midTripMs;
+      final trip = await makeTrip(legs: [mustLeg(), returnLeg()]);
+      await seedPlan(
+        trip.id,
+        locked: true,
+        blocks: [blk(depMs, depMs + hourMs, 'SEEK_LIGHT', 'GROUND_DAY', 'seek_light')],
+      );
+
+      await pumpPlan(tester, trip, controller: makeController(fake: true));
+      await tapId(tester, 'disruption_open');
+      await tapId(tester, 'disruption_leg_1');
+      await tapId(tester, 'disruption_cancel_leg');
+      await tapId(tester, 'disruption_apply');
+      expect((await TripRepository(db).getLegsForTrip(trip.id))[1].status, 'CANCELED');
+
+      // Open the trip builder for the same trip: the canceled leg must be
+      // badged, and a (title-only) builder save must not resurrect it.
+      final context = tester.element(find.byType(TimelineScreen));
+      unawaited(GoRouter.of(context).push('/trips/${trip.id}'));
+      await settle(tester);
+      expect(find.text('CANCELED'), findsWidgets);
+
+      await tapId(tester, 'trip_save');
+      final stored = await TripRepository(db).getLegsForTrip(trip.id);
+      expect(stored, hasLength(2));
+      expect(stored[0].status, 'SCHEDULED');
+      expect(stored[1].status, 'CANCELED');
+    });
+
+    test('I1: onPriorMismatch throwing still rolls back legs and surfaces mismatch', () async {
+      clockMs = depMs - 12 * hourMs;
+      final trip = await makeTrip(legs: [mustLeg()]);
+      final first = await makeController().generate(trip.id);
+      final settings = planSettingsFromSnapshotJson(first.plans.first.profileSnapshotJson);
+      final rollback = await persistedUpserts(trip.id);
+      final newLegs = [LegUpsert(id: rollback[0].id, legOrder: 0, resolved: earlierOutboundLeg())];
+
+      await expectLater(
+        persistAndReplanDisruption(
+          tripRepository: TripRepository(db),
+          planController: makeController(),
+          trip: trip,
+          newLegs: newLegs,
+          rollbackLegs: rollback,
+          settings: settings,
+          onPriorMismatch: () async => throw StateError('dialog exploded'),
+        ),
+        throwsA(isA<eng.PriorPlanMismatchError>()),
+      );
+
+      final stored = await TripRepository(db).getLegsForTrip(trip.id);
+      expect(stored.single.depLocalWall, '2026-12-20T22:15');
+      final currents = await PlanRepository(db).getCurrentPlans(trip.id);
+      expect(currents.single.id, first.plans.single.id);
+    });
+
+    test('I2: repository rejects adherence for a block that has not started', () async {
+      clockMs = depMs - hourMs;
+      final trip = await makeTrip(legs: [mustLeg()]);
+      final plan = await seedPlan(
+        trip.id,
+        blocks: [blk(depMs, depMs + hourMs, 'SEEK_LIGHT', 'GROUND_DAY', 'seek_light')],
+      );
+      final blockId = (await PlanRepository(db).getPlanBlocks(plan.id)).single.id;
+      final repo = PlanRepository(db, nowUtcMs: () => clockMs);
+
+      await expectLater(repo.updateAdherence(blockId, 'FOLLOWED'), throwsArgumentError);
+      var blocks = await PlanRepository(db).getPlanBlocks(plan.id);
+      expect(blocks.single.adherenceStatus, isNull);
+      final outbox = await (db.select(
+        db.syncOutbox,
+      )..where((row) => row.entityType.equals('ADHERENCE'))).get();
+      expect(outbox, isEmpty);
+
+      // At the block start the gate opens.
+      clockMs = depMs;
+      expect(await repo.updateAdherence(blockId, 'FOLLOWED'), isTrue);
+      blocks = await PlanRepository(db).getPlanBlocks(plan.id);
+      expect(blocks.single.adherenceStatus, 'FOLLOWED');
+    });
+
+    testWidgets('I2: future block row shows locked adherence controls', (tester) async {
+      clockMs = depMs - hourMs;
+      final trip = await makeTrip(legs: [mustLeg()]);
+      final plan = await seedPlan(
+        trip.id,
+        blocks: [blk(depMs, depMs + hourMs, 'SEEK_LIGHT', 'GROUND_DAY', 'seek_light')],
+      );
+
+      await pumpPlan(tester, trip);
+      expect(find.textContaining('Adherence unlocks'), findsWidgets);
+      final button = tester.widget<FilledButton>(
+        find.widgetWithText(FilledButton, 'Followed').first,
+      );
+      expect(button.onPressed, isNull);
+      final blocks = await PlanRepository(db).getPlanBlocks(plan.id);
+      expect(blocks.single.adherenceStatus, isNull);
+    });
+
+    testWidgets('I3: editing a leg entirely in the past is rejected inline', (tester) async {
+      clockMs = depMs + 20 * hourMs;
+      final trip = await makeTrip(legs: [mustLeg()]);
+      await seedPlan(
+        trip.id,
+        locked: true,
+        blocks: [blk(depMs, depMs + hourMs, 'SEEK_LIGHT', 'GROUND_DAY', 'seek_light')],
+      );
+
+      await pumpPlan(tester, trip, controller: makeController(fake: true));
+      await tapId(tester, 'disruption_open');
+      await tapId(tester, 'disruption_leg_0');
+      await tapId(tester, 'disruption_edit_leg');
+      await enterByKey(tester, 'leg_dep_wall', '2026-12-19T22:15');
+      await enterByKey(tester, 'leg_arr_wall', '2026-12-20T01:45');
+      await tapId(tester, 'disruption_save_leg');
+
+      expect(find.textContaining('entirely in the past'), findsWidgets);
+      final stored = await TripRepository(db).getLegsForTrip(trip.id);
+      expect(stored.single.depLocalWall, '2026-12-20T22:15');
+    });
+
+    testWidgets('I3: inserting a leg entirely in the past is rejected inline', (tester) async {
+      clockMs = depMs + hourMs;
+      final trip = await makeTrip(legs: [mustLeg()]);
+      await seedPlan(
+        trip.id,
+        locked: true,
+        blocks: [blk(depMs, depMs + hourMs, 'SEEK_LIGHT', 'GROUND_DAY', 'seek_light')],
+      );
+
+      await pumpPlan(tester, trip, controller: makeController(fake: true));
+      await tapId(tester, 'disruption_open');
+      await tapId(tester, 'disruption_insert_leg');
+      await enterByKey(tester, 'leg_origin', 'SFO');
+      await enterByKey(tester, 'leg_dest', 'JFK');
+      await enterByKey(tester, 'leg_dep_wall', '2026-12-19T10:45');
+      await enterByKey(tester, 'leg_arr_wall', '2026-12-19T19:05');
+      await tapId(tester, 'disruption_save_leg');
+
+      expect(find.textContaining('entirely in the past'), findsWidgets);
+      final stored = await TripRepository(db).getLegsForTrip(trip.id);
+      expect(stored, hasLength(1));
+    });
+
+    testWidgets('I3: delaying an in-flight leg (dep < now < arr) stays allowed', (tester) async {
+      clockMs = depMs + 2 * hourMs;
+      final trip = await makeTrip(legs: [mustLeg()]);
+      await seedPlan(
+        trip.id,
+        locked: true,
+        blocks: [blk(depMs, depMs + hourMs, 'SEEK_LIGHT', 'GROUND_DAY', 'seek_light')],
+      );
+
+      await pumpPlan(tester, trip, controller: makeController(fake: true));
+      await tapId(tester, 'disruption_open');
+      await tapId(tester, 'disruption_leg_0');
+      await tapId(tester, 'disruption_edit_leg');
+      await enterByKey(tester, 'leg_dep_wall', '2026-12-20T21:15');
+      await tapId(tester, 'disruption_save_leg');
+      await tapId(tester, 'disruption_apply');
+
+      final stored = await TripRepository(db).getLegsForTrip(trip.id);
+      expect(stored.single.depLocalWall, '2026-12-20T21:15');
+      expect(stored.single.status, 'DELAYED');
+    });
+
+    test('I4a: adherence on a frozen past block survives a disruption replan', () async {
+      clockMs = midTripMs;
+      final trip = await makeTrip(legs: [mustLeg(), returnLeg()]);
+      final first = await makeController().generate(trip.id);
+      final settings = planSettingsFromSnapshotJson(first.plans.first.profileSnapshotJson);
+      final pastBlock = (await currentBlocks(trip.id)).firstWhere((b) => b.endUtcMs <= clockMs);
+      final loggingRepo = PlanRepository(db, nowUtcMs: () => clockMs);
+      expect(await loggingRepo.updateAdherence(pastBlock.id, 'FOLLOWED'), isTrue);
+
+      final rollback = await persistedUpserts(trip.id);
+      final outcome = await persistAndReplanDisruption(
+        tripRepository: TripRepository(db),
+        planController: makeController(),
+        trip: trip,
+        newLegs: [
+          rollback[0],
+          LegUpsert(
+            id: rollback[1].id,
+            legOrder: 1,
+            status: 'DELAYED',
+            resolved: delayedReturnLeg(),
+          ),
+        ],
+        rollbackLegs: rollback,
+        settings: settings,
+        onPriorMismatch: () async => fail('delay must not mismatch'),
+      );
+      expect(outcome, isNotNull);
+
+      final preserved = (await currentBlocks(trip.id)).firstWhere(
+        (b) =>
+            b.startUtcMs == pastBlock.startUtcMs &&
+            b.endUtcMs == pastBlock.endUtcMs &&
+            b.actionType == pastBlock.actionType &&
+            b.contextEnv == pastBlock.contextEnv,
+      );
+      expect(preserved.adherenceStatus, 'FOLLOWED');
+      expect(preserved.adherenceLoggedMs, pastBlock.adherenceLoggedMs ?? clockMs);
+    });
+
+    test('I4b: fresh-decline rolls back staged cancel + insert (legs/status restored)', () async {
+      clockMs = depMs - 12 * hourMs;
+      final trip = await makeTrip(legs: [mustLeg(), returnLeg()]);
+      final first = await makeController().generate(trip.id);
+      final settings = planSettingsFromSnapshotJson(first.plans.first.profileSnapshotJson);
+      final rollback = await persistedUpserts(trip.id);
+      final inserted = mustLeg(
+        origin: 'SFO',
+        dest: 'JFK',
+        depTz: 'America/Los_Angeles',
+        depWall: '2026-12-19T10:45',
+        arrTz: 'America/New_York',
+        arrWall: '2026-12-19T19:05',
+      );
+      final outcome = await persistAndReplanDisruption(
+        tripRepository: TripRepository(db),
+        planController: makeController(),
+        trip: trip,
+        newLegs: [
+          LegUpsert(id: rollback[0].id, legOrder: 0, resolved: earlierOutboundLeg()),
+          LegUpsert(legOrder: 1, resolved: inserted),
+          LegUpsert(
+            id: rollback[1].id,
+            legOrder: 2,
+            status: 'CANCELED',
+            resolved: rollback[1].resolved,
+          ),
+        ],
+        rollbackLegs: rollback,
+        settings: settings,
+        onPriorMismatch: () async => false,
+      );
+      expect(outcome, isNull);
+
+      // Content restored: original two legs, both SCHEDULED, no insert.
+      // (Trip revision/outbox grow by the persist+rollback — documented
+      // semantics, deliberately not asserted equal.)
+      final stored = await TripRepository(db).getLegsForTrip(trip.id);
+      expect(stored, hasLength(2));
+      expect(stored.map((l) => l.status), ['SCHEDULED', 'SCHEDULED']);
+      expect(stored.map((l) => l.destIata), ['SFO', 'BLR']);
+      expect(stored[0].depLocalWall, '2026-12-20T22:15');
+      final currents = await PlanRepository(db).getCurrentPlans(trip.id);
+      expect(currents.map((p) => p.id), first.plans.map((p) => p.id));
+    });
+
+    test('I4c: disruption replan follows SNAPSHOT toggles, not flipped profile defaults', () async {
+      clockMs = midTripMs;
+      final trip = await makeTrip(legs: [mustLeg(), returnLeg()]);
+      final first = await makeController().generate(
+        trip.id,
+        settings: const PlanSettings(useNaps: false),
+      );
+      final snapshotJson = first.plans.first.profileSnapshotJson;
+
+      // Flip ONLY the profile defaults (melatonin on + consent, naps on).
+      await ProfileRepository(db).upsert(
+        ProfileUpsert(
+          id: profile.id,
+          sleepStartMin: profile.sleepStartMin,
+          sleepEndMin: profile.sleepEndMin,
+          chronotype: profile.chronotype,
+          ageYears: profile.ageYears,
+          sex: profile.sex,
+          caffeineMetabolism: profile.caffeineMetabolism,
+          defaultUseMelatonin: true,
+          melatoninConsentUtc: clockMs,
+          displayTzMode: profile.displayTzMode,
+        ),
+      );
+
+      final rollback = await persistedUpserts(trip.id);
+      final outcome = await persistAndReplanDisruption(
+        tripRepository: TripRepository(db),
+        planController: makeController(),
+        trip: trip,
+        newLegs: [
+          rollback[0],
+          LegUpsert(
+            id: rollback[1].id,
+            legOrder: 1,
+            status: 'DELAYED',
+            resolved: delayedReturnLeg(),
+          ),
+        ],
+        rollbackLegs: rollback,
+        settings: planSettingsFromSnapshotJson(snapshotJson),
+        onPriorMismatch: () async => fail('delay must not mismatch'),
+      );
+      expect(outcome, isNotNull);
+
+      final snapshot = jsonDecode(outcome!.plans.first.profileSnapshotJson) as Map<String, dynamic>;
+      final toggles = snapshot['toggles'] as Map<String, dynamic>;
+      expect(toggles['use_melatonin'], isFalse);
+      expect(toggles['use_naps'], isFalse);
+      final blocks = await currentBlocks(trip.id);
+      expect(blocks.any((b) => b.actionType == 'MELATONIN'), isFalse);
+      expect(blocks.any((b) => b.actionType == 'NAP'), isFalse);
+
+      // Counterfactual: a profile-defaults generation now DOES emit them,
+      // proving the toggles discriminate snapshot vs profile.
+      await makeController().generate(trip.id, confirmRegenerate: true);
+      final profileBlocks = await currentBlocks(trip.id);
+      expect(profileBlocks.any((b) => b.actionType == 'MELATONIN'), isTrue);
     });
   });
 }

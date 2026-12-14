@@ -59,6 +59,18 @@ Future<void> tapId(WidgetTester tester, String id) async {
   await settle(tester);
 }
 
+/// Taps a block row's title (the row now also carries adherence controls,
+/// so tapping the row Semantics' center can land on those instead).
+Future<void> tapBlockTitle(WidgetTester tester, int index, String actionType) async {
+  final finder = find.descendant(
+    of: byId('timeline_block_$index'),
+    matching: find.text(actionType),
+  );
+  await ensureVisibleSlow(tester, finder);
+  await tester.tap(finder);
+  await settle(tester);
+}
+
 AirportDatabase makeAirportDb() {
   final raw = sqlite3pkg.sqlite3.openInMemory()
     ..execute('''
@@ -849,7 +861,7 @@ void main() {
       );
 
       await pumpPlan(tester, trip);
-      await tapId(tester, 'timeline_block_0');
+      await tapBlockTitle(tester, 0, 'SLEEP');
       await pumpUntilFound(tester, find.textContaining('Sleep now in a dark, cool room'));
 
       expect(byId('block_detail_sheet'), findsOneWidget);
@@ -868,7 +880,7 @@ void main() {
       );
 
       await pumpPlan(tester, trip);
-      await tapId(tester, 'timeline_block_0');
+      await tapBlockTitle(tester, 0, 'SLEEP');
       await pumpUntilFound(tester, find.textContaining('Guidance unavailable'));
 
       expect(byId('block_detail_sheet'), findsOneWidget);

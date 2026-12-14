@@ -40,9 +40,10 @@ final tripRepositoryProvider = Provider<TripRepository>(
 );
 
 /// Generated-plan persistence (FR-02 snapshots). Wired to
-/// [appDatabaseProvider].
+/// [appDatabaseProvider] and the injectable clock, so adherence stamps and
+/// the future-block adherence guard share the app clock seam.
 final planRepositoryProvider = Provider<PlanRepository>(
-  (ref) => PlanRepository(ref.watch(appDatabaseProvider)),
+  (ref) => PlanRepository(ref.watch(appDatabaseProvider), nowUtcMs: ref.watch(nowUtcMsProvider)),
 );
 
 /// Plan generation (FR-02): loads trip/profile/legs, solves via the engine

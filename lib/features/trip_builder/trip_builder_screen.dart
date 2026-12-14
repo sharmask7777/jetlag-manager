@@ -24,6 +24,11 @@ const int segmentSplitLayoverMs = 36 * Duration.millisecondsPerHour;
 /// [segmentSplitLayoverMs]; a single-segment trip is all `OUTBOUND`, in a
 /// multi-segment trip the first run is `OUTBOUND`, the last `HOMEBOUND`,
 /// and every middle run `STOPOVER`. Empty input yields an empty list.
+///
+/// Canceled legs are excluded by callers before calling this: the builder
+/// labels them `CANCELED` (badged/struck on their row) and the solver
+/// excludes them from its input likewise — a canceled leg never contributes
+/// a segment (C1).
 List<String> segmentLabelsForLegs(List<ResolvedLeg> legs) {
   if (legs.isEmpty) {
     return const [];
@@ -104,13 +109,28 @@ class TripsListScreen extends ConsumerWidget {
 }
 
 /// A leg as held by the builder before the trip is written: the resolved
-/// dual-store leg plus its optional carrier/flight number.
+/// dual-store leg plus its optional carrier/flight number, its persisted id
+/// (null for a newly added leg) and its persisted status. Status and id are
+/// carried through load → save verbatim (C1): a leg canceled in the
+/// disruption modal stays CANCELED across a builder save — the builder never
+/// implicitly resurrects it (un-cancel happens only via the disruption
+/// modal's explicit restore).
 final class _SavedLeg {
-  const new({required this.resolved, this.carrierIata, this.flightNumber});
+  const new({
+    required this.resolved,
+    this.carrierIata,
+    this.flightNumber,
+    this.id,
+    this.status = 'SCHEDULED',
+  });
 
   final ResolvedLeg resolved;
   final String? carrierIata;
   final String? flightNumber;
+  final String? id;
+
+  /// SCHEDULED | DELAYED | CANCELED (persisted leg status).
+  final String status;
 }
 
 /// Create/edit trip screen (FR-03/FR-04/FR-05): title + home IANA timezone,
@@ -179,6 +199,8 @@ class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
       final dest = await airports.byIata(leg.destIata);
       saved.add(
         _SavedLeg(
+          id: leg.id,
+          status: leg.status,
           carrierIata: leg.carrierIata,
           flightNumber: leg.flightNumber,
           resolved: ResolvedLeg(
@@ -290,10 +312,12 @@ class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
     final legUpserts = [
       for (var i = 0; i < _savedLegs.length; i++)
         LegUpsert(
+          id: _savedLegs[i].id,
           legOrder: i,
           resolved: _savedLegs[i].resolved,
           carrierIata: _savedLegs[i].carrierIata,
           flightNumber: _savedLegs[i].flightNumber,
+          status: _savedLegs[i].status,
         ),
     ];
     final repository = ref.read(tripRepositoryProvider);
@@ -372,17 +396,43 @@ class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
     context.go('/trips');
   }
 
+  /// Per-leg display labels: segment labels computed over the non-canceled
+  /// legs only; canceled legs are labeled `CANCELED` and excluded from the
+  /// segment computation (mirroring solver exclusion, C1).
+  List<String> _displayLabels() {
+    final activeLabels = segmentLabelsForLegs([
+      for (final saved in _savedLegs)
+        if (saved.status != 'CANCELED') saved.resolved,
+    ]);
+    final labels = <String>[];
+    var activeIndex = 0;
+    for (final saved in _savedLegs) {
+      if (saved.status == 'CANCELED') {
+        labels.add('CANCELED');
+      } else {
+        labels.add(activeLabels[activeIndex++]);
+      }
+    }
+    return labels;
+  }
+
   Widget _savedLegCard(int index, String segmentLabel) {
-    final leg = _savedLegs[index].resolved;
+    final saved = _savedLegs[index];
+    final leg = saved.resolved;
+    final isCanceled = saved.status == 'CANCELED';
     return Semantics(
       identifier: 'saved_leg_$index',
       child: Card(
         child: ListTile(
-          title: Text('${leg.originIata} → ${leg.destIata}'),
+          title: Text(
+            '${leg.originIata} → ${leg.destIata}',
+            style: isCanceled ? const TextStyle(decoration: TextDecoration.lineThrough) : null,
+          ),
           subtitle: Text('${leg.depWall} → ${leg.arrWall}'),
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (saved.status == 'DELAYED') const Chip(label: Text('DELAYED')),
               Chip(label: Text(segmentLabel)),
               Semantics(
                 identifier: 'leg_remove_$index',
@@ -436,7 +486,7 @@ class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
         ),
       );
     }
-    final labels = segmentLabelsForLegs([for (final saved in _savedLegs) saved.resolved]);
+    final labels = _displayLabels();
     final errorStyle = TextStyle(color: Theme.of(context).colorScheme.error);
     final canAddLeg = _savedLegs.length < _maxLegs && !_showLegForm;
     return Scaffold(

@@ -47,9 +47,13 @@ TripUpsert _tripFields(Trip trip) {
 /// [eng.PriorPlanMismatchError]; [onPriorMismatch] asks the user whether to
 /// regenerate from scratch. Declining (or any other failure) rolls the leg
 /// changes back from [rollbackLegs] — the persisted plan was never touched
-/// (generation only persists after a successful solve), so cancel leaves
-/// plan and legs exactly as they were. Returns null when the user declined
-/// the fresh regeneration.
+/// (generation only persists after a successful solve). Rollback semantics
+/// are revision-ordered, not identical-state: leg/trip content returns to
+/// the [rollbackLegs] set, but the trip revision advances and TRIP outbox
+/// rows accumulate for the persist + rollback writes. Rollback is
+/// exception-safe: it runs even when [onPriorMismatch] itself throws, in
+/// which case the original mismatch error is surfaced. Returns null when
+/// the user declined the fresh regeneration.
 Future<GeneratePlanOutcome?> persistAndReplanDisruption({
   required TripRepository tripRepository,
   required PlanController planController,
@@ -62,17 +66,36 @@ Future<GeneratePlanOutcome?> persistAndReplanDisruption({
   Future<void> persist(List<LegUpsert> legs) =>
       tripRepository.updateTrip(trip.id, _tripFields(trip), legs: legs);
 
+  // Best-effort rollback: a rollback failure must never mask the original
+  // error being surfaced to the caller.
+  Future<void> rollback() async {
+    try {
+      await persist(rollbackLegs);
+    } on Object {
+      // Swallowed deliberately — the caller gets the original failure.
+    }
+  }
+
   await persist(newLegs);
   try {
     return await planController.generate(trip.id, settings: settings, confirmRegenerate: true);
   } on Object catch (error) {
     // Typed mismatch check (not a typed catch: the error extends StateError).
     if (error is! eng.PriorPlanMismatchError) {
-      await persist(rollbackLegs);
+      await rollback();
       rethrow;
     }
-    if (!await onPriorMismatch()) {
-      await persist(rollbackLegs);
+    final bool fresh;
+    try {
+      fresh = await onPriorMismatch();
+    } on Object {
+      // The confirmation callback failed: restore the original legs, then
+      // surface the original mismatch (not the callback's error).
+      await rollback();
+      throw eng.PriorPlanMismatchError(error.toString());
+    }
+    if (!fresh) {
+      await rollback();
       return null;
     }
     try {
@@ -83,7 +106,7 @@ Future<GeneratePlanOutcome?> persistAndReplanDisruption({
         freshSolveOnMismatch: true,
       );
     } on Object {
-      await persist(rollbackLegs);
+      await rollback();
       rethrow;
     }
   }
@@ -243,13 +266,25 @@ class _DisruptionModalState extends ConsumerState<DisruptionModal> {
     });
   }
 
+  /// History guard (I3): a leg that has already fully elapsed
+  /// (`arr <= now`) is history — editing, inserting, or canceling it would
+  /// rewrite the frozen past. An in-flight leg (`dep < now < arr`) remains
+  /// editable/delayable.
+  bool _isEntirelyPast(ResolvedLeg leg) => leg.arrUtcMs <= ref.read(nowUtcMsProvider)();
+
+  static const _pastLegError = 'This leg is entirely in the past and cannot be changed.';
+
   void _toggleCancelLeg() {
     final index = _selectedIndex;
     if (index == null) {
       return;
     }
+    final leg = _pending[index];
+    if (!leg.isCanceled && _isEntirelyPast(leg.resolved)) {
+      setState(() => _error = _pastLegError);
+      return;
+    }
     setState(() {
-      final leg = _pending[index];
       if (leg.isCanceled) {
         leg.status = leg.statusBeforeCancel ?? 'SCHEDULED';
         leg.statusBeforeCancel = null;
@@ -257,13 +292,19 @@ class _DisruptionModalState extends ConsumerState<DisruptionModal> {
         leg.statusBeforeCancel = leg.status;
         leg.status = 'CANCELED';
       }
+      _error = null;
     });
   }
 
   /// Stages a validated leg from the shared form: edits replace the selected
   /// leg (a time change marks it DELAYED unless it is canceled), inserts
-  /// append a new SCHEDULED leg.
+  /// append a new SCHEDULED leg. Entirely-past arrivals are rejected inline
+  /// (form stays open) per the history guard.
   void _stageLeg(ResolvedLeg leg, String? carrier, String? number) {
+    if (_isEntirelyPast(leg)) {
+      setState(() => _error = _pastLegError);
+      return;
+    }
     setState(() {
       if (_formMode == _FormMode.insert) {
         _pending = [

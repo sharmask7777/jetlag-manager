@@ -320,7 +320,10 @@ class PlanRepository {
   /// Records adherence for a block (FR-18): sets `adherence_status` and
   /// `adherence_logged_ms`, and enqueues an ADHERENCE/UPSERT outbox row in
   /// the same transaction. Returns false (and enqueues nothing) when the
-  /// block does not exist.
+  /// block does not exist. Throws [ArgumentError] when the block has not
+  /// started yet (`start > now` on the repository clock) — adherence can
+  /// only be logged for started blocks (defense in depth behind the UI
+  /// gate); nothing is written in that case.
   Future<bool> updateAdherence(String blockId, String status) {
     return _db.transaction(() async {
       final block = await (_db.select(
@@ -330,6 +333,13 @@ class PlanRepository {
         return false;
       }
       final now = _outbox.now();
+      if (block.startUtcMs > now) {
+        throw ArgumentError.value(
+          blockId,
+          'blockId',
+          'cannot log adherence before the block starts',
+        );
+      }
       await (_db.update(_db.actionBlocks)..where((row) => row.id.equals(blockId))).write(
         ActionBlocksCompanion(adherenceStatus: Value(status), adherenceLoggedMs: Value(now)),
       );
