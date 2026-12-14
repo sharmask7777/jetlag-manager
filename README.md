@@ -159,19 +159,24 @@ A full-world import is a documented follow-up. Guidance copy lives in
 
 ### NFR-06 status (encryption at rest)
 
-- Android: **active when a key is supplied** through the `DbKeyProvider` seam
-  (`AppDatabase.open(file, keyProvider: ..., sqlCipher: true)`). A test asserts the keyed DB
-  is unreadable with a wrong or missing key, and another asserts `PRAGMA cipher_version` is
-  non-empty so a silent fallback to plain SQLite cannot fake encryption.
-- **Pending Task 12 wiring (loud gap):** app bootstrap (`lib/main.dart`) opens the user DB
-  **plaintext** through `NoDbKeyProvider` — this is a documented seam-only state, not encryption
-  at rest. The production Keystore/Keychain-backed `DbKeyProvider` (per-install random key,
-  `sqlCipher: true`) lands with the Task 12 platform work; until then do not claim NFR-06
-  encryption for the shipped app. Passing a key without the SQLCipher assertion throws instead
-  of silently storing plaintext.
-- iOS: `applyIosFileProtection` (`lib/data/db/db_key_provider.dart`) is the documented hook for
-  `NSFileProtectionCompleteUntilFirstUserAuthentication`; it throws loudly until the native
-  `jetlag_manager/file_protection` handler is registered in `ios/Runner` (Task 12).
+- Android + iOS (Task 12 wired): app bootstrap (`lib/main.dart`) opens the user DB through
+  `PlatformDbKeyProvider` (`jetlag_manager/db_key` channel) with `sqlCipher: true`. Android
+  generates a per-install random passphrase once, wraps it with an AndroidKeyStore AES-GCM key
+  (`DbKeyChannel.kt`), and stores only the wrapped blob in SharedPreferences; iOS holds the same
+  passphrase in the Keychain (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`,
+  `JetlagPlatformChannels.swift`). The passphrase crosses into Dart only at DB-open time. Tests
+  assert the keyed DB is unreadable with a wrong/missing key and that `PRAGMA cipher_version`
+  is non-empty (no silent plain-SQLite fallback).
+- iOS files: bootstrap applies `NSFileProtectionCompleteUntilFirstUserAuthentication` to the DB
+  and its `-wal`/`-shm` sidecars after first open (`applyIosFileProtection` +
+  `jetlag_manager/file_protection` channel); where no handler exists (desktop/tests) the hook
+  still throws loudly.
+- Loud gaps that remain: (1) no plaintext→encrypted migration — pre-Task-12 dev installs hold a
+  plaintext file a keyed open cannot read (the app has not shipped, so this is a reinstall, not
+  a migration); (2) desktop/test builds intentionally use the plaintext `NoDbKeyProvider` seam
+  when the native channel is absent; (3) on-device verification of key custody lands with the
+  Task 14 smoke. Passing a key without the SQLCipher assertion still throws instead of silently
+  storing plaintext.
 
 ## App shell + onboarding (Task 8)
 
@@ -186,8 +191,8 @@ intervention toggles, melatonin consent sheet), `/trips` (Task 9 trips list), `/
 `/trips/:id` (Task 9 trip builder: 1–12 offline legs, IATA autocomplete, DST validation with
 ambiguous-time chooser, >36 h layover segment preview), `/trips/:id/plan` (Task 10 plan screen:
 Now view + full timeline + generation), and `/survey/:planId` (inert placeholder for Task 13).
-The `clockGuardProvider` is stubbed to Trusted until Task 12 wires the native monotonic
-source. No golden screenshot is committed for onboarding: `flutter test` renders with the
+The `clockGuardProvider` is wired to the native monotonic source in Task 12 (below). No golden
+screenshot is committed for onboarding: `flutter test` renders with the
 Ahem test font and host-dependent rasterization, so a golden would be flaky across machines
 (see task-8 report); widget tests pin layout-relevant semantics and copy instead.
 
@@ -249,6 +254,55 @@ Maestro `Semantics(identifier:)` contract from Task 10:
 `settings_naps_toggle`, `now_current_action`, `now_next_action`, `timeline_list`,
 `timeline_block_<i>`, `timeline_generate_plan`, `regenerate_plan`, `regenerate_confirm`,
 `regenerate_cancel`, `tz_toggle`, `block_detail_sheet`.
+
+## Notifications + platform channels (Task 12)
+
+`lib/core/notifications/rolling_scheduler.dart` keeps the OS pending queue at ≤55 alerts + 1
+sentinel (NFR-04): every future START transition for SEEK_LIGHT/AVOID_LIGHT/SLEEP/NAP/
+MELATONIN/CAFFEINE_CUTOFF and every 15-min PRE_ALERT for AVOID_LIGHT/SLEEP competes for the
+55 slots (earliest trigger first; pre-alerts count against the same cap). When a 56th
+candidate exists, slot 56 is a sentinel at `candidate[55].trigger − 30 min` ("Open app to
+load your next jet lag alerts") owned by that candidate's plan. Rows persist in
+`scheduled_notifications` (`PRE_ALERT`/`START`/`SENTINEL`); `os_notif_id`s are allocated
+monotonically past the ledger max and matched rows keep their id across reconciles, while
+superseded rows (e.g. after plan regeneration demotes the old plan) are canceled at the OS
+and marked `CANCELED` (rows whose trigger already passed are marked `FIRED`). The plugin
+sits behind `NotificationGateway` (`notification_gateway.dart`, faked in tests); Android
+uses `exactAllowWhileIdle` when `canScheduleExactNotifications()` holds and falls back to
+`inexactAllowWhileIdle` with the timeline `exact_alarm_banner`. Reconcile triggers: plan
+generation completion (`PlanController.onPlanGenerated`), timeline load, app resume
+(`app.dart`), and a 12 h workmanager periodic top-up (`background_tasks.dart` —
+`Workmanager().initialize(callbackDispatcher)` + `registerPeriodicTask`, 0.10.x API; the
+top-level `@pragma('vm:entry-point') callbackDispatcher` lives there). Failures at the
+non-critical triggers (generation/resume/load) are swallowed and converge on the next pass.
+
+Clock guard (NFR-05): `jetlag_manager/clock` returns `{uptimeMs, bootSessionId}` from
+`SystemClock.elapsedRealtime` + `BOOT_COUNT` (Android, API 28+) / `ProcessInfo.systemUptime`
++ `kern.boottime` (iOS). `ClockSkewService` compares against the persisted `clock_anchors`
+row (Task 6 pure logic; an empty boot id always resets) and `clockGuardProvider` feeds the
+timeline `clock_skew_banner` on tampering. No channel (desktop/tests) yields
+`ClockGuardUnavailable` — no banner, nothing persisted.
+
+Platform setup: `AndroidManifest.xml` declares `POST_NOTIFICATIONS` +
+`SCHEDULE_EXACT_ALARM` (chosen over `USE_EXACT_ALARM` so users can grant exact timing in
+Settings; denied → inexact + banner) + `RECEIVE_BOOT_COMPLETED` and the plugin's two
+scheduled-notification receivers; permission is requested once at first launch
+(`PluginNotificationGateway.requestNotificationsPermission` from `main()`). iOS
+`Info.plist` carries `BGTaskSchedulerPermittedIdentifiers` (`jetlag.rolling_top_up`) +
+`UIBackgroundModes` (fetch/processing) for the top-up; the
+`UNUserNotificationCenter` delegate is set in `AppDelegate`. Local notifications need no
+plist usage-description key (runtime authorization). Minimum iOS target is 15.0
+(`Podfile` platform + `IPHONEOS_DEPLOYMENT_TARGET`, NFR-08).
+
+Verify the native builds (Task 14 re-runs them on device):
+
+```sh
+flutter build apk --debug
+flutter build ios --simulator --debug --no-codesign
+```
+
+Maestro `Semantics(identifier:)` contract from Task 12:
+`clock_skew_banner`, `exact_alarm_banner`.
 
 ## Repository layout
 

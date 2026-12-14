@@ -49,6 +49,21 @@
 	</dict>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
+	<!-- Task 12: workmanager 0.10 periodic top-up (BGAppRefreshTask).
+	     The identifier must match rollingTopUpTask in
+	     lib/core/notifications/background_tasks.dart. "processing" is
+	     included for BGProcessingTask-based scheduling on newer iOS. -->
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>jetlag.rolling_top_up</string>
+	</array>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>fetch</string>
+		<string>processing</string>
+	</array>
+	<!-- Local notifications need no usage-description key: iOS asks for
+	     authorization at runtime (requested from Dart at first launch). -->
 	<key>UILaunchStoryboardName</key>
 	<string>LaunchScreen</string>
 	<key>UIMainStoryboardFile</key>

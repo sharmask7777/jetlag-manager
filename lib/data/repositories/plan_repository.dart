@@ -301,6 +301,19 @@ class PlanRepository {
     return sorted;
   }
 
+  /// Every current plan across all non-deleted trips, each with its blocks
+  /// (the rolling notification scheduler's input, FR-17/NFR-04). Plans of
+  /// soft-deleted trips are excluded, matching [getCurrentPlans].
+  Future<List<({CircadianPlan plan, List<ActionBlock> blocks})>>
+  getAllCurrentPlansWithBlocks() async {
+    final rows = await (_db.select(_db.circadianPlans).join([
+      innerJoin(_db.trips, _db.circadianPlans.tripId.equalsExp(_db.trips.id)),
+    ])..where(_db.trips.deletedAtUtcMs.isNull() & _db.circadianPlans.isCurrent.equals(1))).get();
+    final plans = [for (final row in rows) row.readTable(_db.circadianPlans)]
+      ..sort((a, b) => a.horizonStartUtcMs.compareTo(b.horizonStartUtcMs));
+    return [for (final plan in plans) (plan: plan, blocks: await getPlanBlocks(plan.id))];
+  }
+
   /// Blocks of [planId], ordered by start time.
   Future<List<ActionBlock>> getPlanBlocks(String planId) {
     return (_db.select(_db.actionBlocks)

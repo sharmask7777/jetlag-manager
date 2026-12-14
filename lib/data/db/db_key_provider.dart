@@ -41,16 +41,18 @@ final class StaticDbKeyProvider implements DbKeyProvider {
 
 const _fileProtectionChannel = MethodChannel('jetlag_manager/file_protection');
 
-/// iOS-ready hook: asks the native Runner to apply
+/// iOS hook: asks the native Runner to apply
 /// `NSFileProtectionCompleteUntilFirstUserAuthentication` to [file]
 /// (design §9a / NFR-06), so the user DB stays protected at rest until the
 /// first unlock after boot.
 ///
 /// Dart cannot set `NSFileProtection` itself; the native side of
-/// `jetlag_manager/file_protection` must be registered in `ios/Runner`
-/// (wired with the Task 10 app bootstrap). Until then this fails loudly with
-/// a [StateError] instead of silently pretending the file is protected —
-/// on any platform lacking the native handler, including desktops/tests.
+/// `jetlag_manager/file_protection` is registered in `ios/Runner`
+/// (`JetlagPlatformChannels`, Task 12) and resolves silently for paths
+/// that do not exist yet (nothing to protect; bootstrap re-applies after
+/// the first open). Where no handler is registered at all (desktops,
+/// tests) this still fails loudly with a [StateError] instead of silently
+/// pretending the file is protected.
 Future<void> applyIosFileProtection(File file) async {
   try {
     await _fileProtectionChannel.invokeMethod<void>('protectFile', {'path': file.path});

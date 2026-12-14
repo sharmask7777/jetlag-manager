@@ -475,7 +475,8 @@ void main() {
       expect(() => container.read(airportDatabaseProvider), throwsStateError);
     });
 
-    test('providers wire repositories, clock, and stub clock guard', () async {
+    test('providers wire repositories, clock, and the real clock guard', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
       final db = AppDatabase.memory();
       addTearDown(db.close);
       final airportDb = AirportDatabase.forFile(File('assets/db/airports_ref_v1.sqlite'));
@@ -494,9 +495,14 @@ void main() {
       expect(container.read(planRepositoryProvider), isNotNull);
       expect(container.read(airportRepositoryProvider), isNotNull);
       expect(container.read(nowUtcMsProvider)(), _fixedNowMs);
-      // Task 12 supplies the native monotonic source; until then the guard
-      // provider is documented as stubbed to Trusted.
-      expect(container.read(clockGuardProvider), isA<ClockTrusted>());
+      // Task 12 wired the native monotonic channel; in the test VM there is
+      // no handler, so the guard reports Unavailable (no evidence either
+      // way) instead of the old stubbed Trusted.
+      expect(await container.read(clockGuardProvider.future), isA<ClockGuardUnavailable>());
+      expect(container.read(clockSkewServiceProvider), isNotNull);
+      expect(container.read(notificationGatewayProvider), isNotNull);
+      expect(container.read(rollingSchedulerProvider), isNotNull);
+      expect(container.read(exactAlarmDeniedProvider), isFalse);
     });
   });
 }

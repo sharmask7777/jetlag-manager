@@ -1,11 +1,15 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:jetlag_manager/core/notifications/notification_gateway.dart';
+import 'package:jetlag_manager/core/notifications/rolling_scheduler.dart';
 import 'package:jetlag_manager/core/plan_controller.dart';
 import 'package:jetlag_manager/core/time/clock_skew_guard.dart';
+import 'package:jetlag_manager/core/time/clock_skew_service.dart';
 import 'package:jetlag_manager/data/db/airport_database.dart';
 // The drift row class for `clock_anchors` shares the name ClockAnchor with
 // the Task 6 guard value type; this file only needs the database type.
 import 'package:jetlag_manager/data/db/app_database.dart' hide ClockAnchor;
 import 'package:jetlag_manager/data/repositories/airport_repository.dart';
+import 'package:jetlag_manager/data/repositories/clock_anchor_repository.dart';
 import 'package:jetlag_manager/data/repositories/plan_repository.dart';
 import 'package:jetlag_manager/data/repositories/profile_repository.dart';
 import 'package:jetlag_manager/data/repositories/repository_support.dart';
@@ -49,6 +53,11 @@ final planRepositoryProvider = Provider<PlanRepository>(
 /// Plan generation (FR-02): loads trip/profile/legs, solves via the engine
 /// isolate facade and persists per-segment current plans. Wired to the
 /// repositories above and the injectable [nowUtcMsProvider] clock.
+///
+/// On successful generation the rolling notification queue is reconciled
+/// (FR-17) and the exact-alarm banner flag refreshed; reconcile failures
+/// are swallowed by [PlanController] (the plan is already persisted, and
+/// resume/12 h top-ups converge the queue).
 final planControllerProvider = Provider<PlanController>(
   (ref) => PlanController(
     tripRepository: ref.watch(tripRepositoryProvider),
@@ -56,6 +65,10 @@ final planControllerProvider = Provider<PlanController>(
     planRepository: ref.watch(planRepositoryProvider),
     airportRepository: ref.watch(airportRepositoryProvider),
     nowUtcMs: ref.watch(nowUtcMsProvider),
+    onPlanGenerated: () async {
+      final result = await ref.read(rollingSchedulerProvider).reconcileQueue();
+      ref.read(exactAlarmDeniedProvider.notifier).state = result.exactAlarmsDenied;
+    },
   ),
 );
 
@@ -80,21 +93,57 @@ final flightLookupTimeoutProvider = Provider<Duration>((ref) => defaultFlightLoo
 /// timestamps and other UI stamps go through this so tests can pin time.
 final nowUtcMsProvider = Provider<NowUtcMsProvider>((ref) => systemNowUtcMs);
 
-/// Clock-skew guard state (NFR-05).
-///
-/// Task 12 gap (loud): the native monotonic source (`SystemClock.elapsedRealtime`
-/// on Android, `ProcessInfo.systemUptime` on iOS) is not wired yet, so this
-/// provider is stubbed to a [ClockTrusted] result with a placeholder anchor.
-/// The pure evaluation logic already lives in
-/// `evaluateClockAnchor` (Task 6); Task 12 replaces this stub with the real
-/// channel-backed check and must not let the app claim tamper detection
-/// before then.
-final clockGuardProvider = Provider<ClockGuardResult>(
-  (ref) => const ClockTrusted(
-    anchor: ClockAnchor(
-      lastTrustedUtcMs: 0,
-      monotonicUptimeMs: 0,
-      bootSessionId: 'unregistered-task-12',
-    ),
+/// Native monotonic clock source (`jetlag_manager/clock` channel:
+/// `SystemClock.elapsedRealtime` on Android, `ProcessInfo.systemUptime`
+/// on iOS). Tests fake it.
+final monotonicClockSourceProvider = Provider<MonotonicClockSource>(
+  (ref) => const MethodChannelMonotonicClockSource(),
+);
+
+/// `clock_anchors` persistence (NFR-05). Wired to [appDatabaseProvider].
+final clockAnchorRepositoryProvider = Provider<ClockAnchorRepository>(
+  (ref) => ClockAnchorRepository(ref.watch(appDatabaseProvider)),
+);
+
+/// Clock-skew service (NFR-05): one `checkNow()` compares the native
+/// monotonic reading with the persisted anchor and advances trust per the
+/// guard contract.
+final clockSkewServiceProvider = Provider<ClockSkewService>(
+  (ref) => ClockSkewService(
+    anchors: ref.watch(clockAnchorRepositoryProvider),
+    monotonic: ref.watch(monotonicClockSourceProvider),
+    nowUtcMs: ref.watch(nowUtcMsProvider),
   ),
 );
+
+/// Clock-skew guard state (NFR-05): runs [ClockSkewService.checkNow] and
+/// exposes the verdict to the timeline banner. Where the native channel is
+/// absent (desktop/tests) the verdict is [ClockGuardUnavailable] — no
+/// banner, no persisted anchor.
+final clockGuardProvider = FutureProvider<ClockGuardResult>(
+  (ref) => ref.watch(clockSkewServiceProvider).checkNow(),
+);
+
+/// OS notification adapter behind the rolling scheduler (FR-17). Tests
+/// override with a fake gateway.
+final notificationGatewayProvider = Provider<NotificationGateway>(
+  (ref) => PluginNotificationGateway(),
+);
+
+/// Rolling notification scheduler (FR-17/NFR-04). Reconcile triggers:
+/// plan-generation completion (see [planControllerProvider]), timeline
+/// load, app resume (`app.dart`), and the 12 h workmanager top-up
+/// (`background_tasks.dart`).
+final rollingSchedulerProvider = Provider<RollingScheduler>(
+  (ref) => RollingScheduler(
+    db: ref.watch(appDatabaseProvider),
+    planRepository: ref.watch(planRepositoryProvider),
+    gateway: ref.watch(notificationGatewayProvider),
+    nowUtcMs: ref.watch(nowUtcMsProvider),
+  ),
+);
+
+/// Whether Android exact alarms are currently denied (last reconcile
+/// fell back to inexact scheduling); drives the timeline
+/// `exact_alarm_banner` (spec §5.4.2).
+final exactAlarmDeniedProvider = StateProvider<bool>((ref) => false);

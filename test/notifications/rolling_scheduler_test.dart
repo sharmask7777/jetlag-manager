@@ -1,0 +1,416 @@
+import 'package:drift/drift.dart' show OrderingTerm;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:jetlag_manager/core/notifications/background_tasks.dart';
+import 'package:jetlag_manager/core/notifications/notification_gateway.dart';
+import 'package:jetlag_manager/core/notifications/rolling_scheduler.dart';
+import 'package:jetlag_manager/data/db/app_database.dart';
+import 'package:jetlag_manager/data/repositories/plan_repository.dart';
+import 'package:jetlag_manager/data/repositories/profile_repository.dart';
+import 'package:jetlag_manager/data/repositories/trip_repository.dart';
+
+final class FakeNotificationGateway implements NotificationGateway {
+  bool canExact = true;
+  bool initialized = false;
+  bool permissionRequested = false;
+  final scheduled =
+      <({int id, String title, String body, int triggerUtcMs, bool exact, String? payload})>[];
+  final canceled = <int>[];
+
+  @override
+  Future<void> initialize() async => initialized = true;
+
+  @override
+  Future<bool> canScheduleExactNotifications() async => canExact;
+
+  @override
+  Future<void> zonedSchedule({
+    required int id,
+    required String title,
+    required String body,
+    required int triggerUtcMs,
+    required bool exact,
+    String? payload,
+  }) async {
+    scheduled.add((
+      id: id,
+      title: title,
+      body: body,
+      triggerUtcMs: triggerUtcMs,
+      exact: exact,
+      payload: payload,
+    ));
+  }
+
+  @override
+  Future<void> cancel(int id) async => canceled.add(id);
+
+  @override
+  Future<void> requestNotificationsPermission() async => permissionRequested = true;
+}
+
+final class _ThrowingGateway implements NotificationGateway {
+  @override
+  Future<void> initialize() async => throw StateError('plugin unavailable');
+
+  @override
+  Future<bool> canScheduleExactNotifications() async => throw StateError('plugin unavailable');
+
+  @override
+  Future<void> zonedSchedule({
+    required int id,
+    required String title,
+    required String body,
+    required int triggerUtcMs,
+    required bool exact,
+    String? payload,
+  }) async => throw StateError('plugin unavailable');
+
+  @override
+  Future<void> cancel(int id) async => throw StateError('plugin unavailable');
+
+  @override
+  Future<void> requestNotificationsPermission() async => throw StateError('plugin unavailable');
+}
+
+const int _hourMs = Duration.millisecondsPerHour;
+const int _minuteMs = Duration.millisecondsPerMinute;
+
+void main() {
+  late AppDatabase db;
+  late FakeNotificationGateway gateway;
+  late PlanRepository plans;
+  late RollingScheduler scheduler;
+  late int nowMs;
+  final t0 = DateTime.utc(2026, 12).millisecondsSinceEpoch;
+
+  setUp(() async {
+    db = AppDatabase.memory();
+    addTearDown(db.close);
+    gateway = FakeNotificationGateway();
+    plans = PlanRepository(db);
+    nowMs = t0;
+    scheduler = RollingScheduler(
+      db: db,
+      planRepository: plans,
+      gateway: gateway,
+      nowUtcMs: () => nowMs,
+    );
+    await ProfileRepository(db).upsert(
+      const ProfileUpsert(
+        id: 'profile-1',
+        sleepStartMin: 1380,
+        sleepEndMin: 420,
+        chronotype: 'INTERMEDIATE',
+        ageYears: 30,
+        sex: 'FEMALE',
+      ),
+    );
+    await TripRepository(db).createTrip(
+      const TripUpsert(
+        id: 'trip-1',
+        profileId: 'profile-1',
+        title: 'BLR to SFO',
+        status: 'UPCOMING',
+        homeIanaTz: 'Asia/Kolkata',
+      ),
+    );
+  });
+
+  BlockUpsert blk(String id, int startMs, int endMs, String type) {
+    return BlockUpsert(
+      id: id,
+      startUtcMs: startMs,
+      endUtcMs: endMs,
+      actionType: type,
+      contextEnv: 'GROUND_DAY',
+      guidanceCode: 'test_guidance',
+    );
+  }
+
+  Future<CircadianPlan> seedPlan(String planId, List<BlockUpsert> blocks) {
+    final start = blocks.first.startUtcMs;
+    final end = blocks.map((b) => b.endUtcMs).reduce((a, b) => a > b ? a : b);
+    return plans.savePlan(
+      PlanUpsert(
+        id: planId,
+        tripId: 'trip-1',
+        segmentType: 'OUTBOUND',
+        strategy: 'SHIFT_ADVANCE',
+        engineVersion: 'test-engine',
+        profileSnapshotJson: '{}',
+        horizonStartUtcMs: start,
+        horizonEndUtcMs: end,
+      ),
+      blocks: blocks,
+    );
+  }
+
+  Future<List<ScheduledNotification>> pendingRows() {
+    return (db.select(db.scheduledNotifications)
+          ..where((row) => row.status.equals('PENDING'))
+          ..orderBy([(row) => OrderingTerm.asc(row.triggerUtcMs)]))
+        .get();
+  }
+
+  test('80 future transitions schedule exactly 55 + sentinel (56 pending max)', () async {
+    final blocks = [
+      for (var i = 0; i < 80; i++)
+        blk('b$i', t0 + (i + 1) * _hourMs, t0 + (i + 1) * _hourMs + 30 * _minuteMs, 'SEEK_LIGHT'),
+    ];
+    await seedPlan('plan-1', blocks);
+
+    final result = await scheduler.reconcileQueue();
+
+    expect(result.pendingCount, 56);
+    expect(result.sentinelScheduled, isTrue);
+    expect(result.exactAlarmsDenied, isFalse);
+    expect(scheduler.exactAlarmsDenied, isFalse);
+    expect(gateway.scheduled, hasLength(56));
+    expect(gateway.scheduled.every((entry) => entry.exact), isTrue);
+
+    final rows = await pendingRows();
+    expect(rows, hasLength(56));
+    expect(rows.where((row) => row.notifKind == 'START'), hasLength(55));
+    final sentinel = rows.singleWhere((row) => row.notifKind == 'SENTINEL');
+    // Sentinel fires 30 min before the first unscheduled transition (index 55).
+    expect(sentinel.triggerUtcMs, blocks[55].startUtcMs - 30 * _minuteMs);
+    expect(sentinel.blockId, isNull);
+    final sentinelCall = gateway.scheduled.singleWhere((entry) => entry.id == sentinel.osNotifId);
+    expect(sentinelCall.body, 'Open app to load your next jet lag alerts');
+    expect(sentinelCall.triggerUtcMs, sentinel.triggerUtcMs);
+  });
+
+  test('pre-alerts only for AVOID_LIGHT/SLEEP at start-15m; unnotified types skipped', () async {
+    const types = [
+      'SEEK_LIGHT',
+      'AVOID_LIGHT',
+      'SLEEP',
+      'NAP',
+      'MELATONIN',
+      'CAFFEINE_CUTOFF',
+      'CAFFEINE_OK',
+      'NEUTRAL',
+    ];
+    final blocks = [
+      for (var i = 0; i < types.length; i++)
+        blk(
+          'b$i',
+          t0 + (i + 1) * _hourMs,
+          types[i] == 'MELATONIN' || types[i] == 'CAFFEINE_CUTOFF'
+              ? t0 + (i + 1) * _hourMs
+              : t0 + (i + 1) * _hourMs + 30 * _minuteMs,
+          types[i],
+        ),
+    ];
+    await seedPlan('plan-1', blocks);
+
+    final result = await scheduler.reconcileQueue();
+
+    expect(result.pendingCount, 8); // 6 START + 2 PRE_ALERT, no sentinel.
+    expect(result.sentinelScheduled, isFalse);
+    final rows = await pendingRows();
+    final startsByBlock = {
+      for (final row in rows.where((row) => row.notifKind == 'START')) row.blockId!: row,
+    };
+    expect(startsByBlock.keys, containsAll(['b0', 'b1', 'b2', 'b3', 'b4', 'b5']));
+    expect(startsByBlock.keys, isNot(contains('b6')));
+    expect(startsByBlock.keys, isNot(contains('b7')));
+    expect(startsByBlock['b1']!.triggerUtcMs, blocks[1].startUtcMs);
+    // AVOID_LIGHT (b1) and SLEEP (b2) pre-alerts exactly 15 min early.
+    final preAlerts = rows.where((row) => row.notifKind == 'PRE_ALERT').toList();
+    expect(preAlerts.map((row) => row.blockId), containsAll(['b1', 'b2']));
+    expect(preAlerts, hasLength(2));
+    for (final row in preAlerts) {
+      final block = blocks.singleWhere((b) => b.id == row.blockId);
+      expect(row.triggerUtcMs, block.startUtcMs - 15 * _minuteMs);
+    }
+  });
+
+  test('heavy pre-alert load still caps at 56 pending (55 candidates + sentinel)', () async {
+    final blocks = [
+      for (var i = 0; i < 40; i++)
+        blk('b$i', t0 + (i + 1) * _hourMs, t0 + (i + 1) * _hourMs + 30 * _minuteMs, 'SLEEP'),
+    ];
+    await seedPlan('plan-1', blocks);
+
+    final result = await scheduler.reconcileQueue();
+
+    expect(result.pendingCount, 56);
+    expect(gateway.scheduled, hasLength(56));
+    // Candidate stream interleaves pre-alerts and starts; the sentinel sits
+    // 30 min before candidate index 55.
+    final candidates = <int>[
+      for (final b in blocks) ...[b.startUtcMs - 15 * _minuteMs, b.startUtcMs],
+    ]..sort();
+    final sentinel = gateway.scheduled.singleWhere(
+      (entry) => entry.body == 'Open app to load your next jet lag alerts',
+    );
+    expect(sentinel.triggerUtcMs, candidates[55] - 30 * _minuteMs);
+  });
+
+  test('regeneration cancels prior pending ids and allocates fresh stable ids', () async {
+    await seedPlan('plan-1', [
+      blk('a0', t0 + _hourMs, t0 + _hourMs + 30 * _minuteMs, 'SEEK_LIGHT'),
+      blk('a1', t0 + 2 * _hourMs, t0 + 2 * _hourMs + 30 * _minuteMs, 'SLEEP'),
+    ]);
+    await scheduler.reconcileQueue();
+    final oldIds = (await pendingRows()).map((row) => row.osNotifId).toSet();
+    expect(oldIds, hasLength(3)); // 2 START + 1 PRE_ALERT.
+
+    // Regenerate: savePlan demotes plan-1 and inserts entirely new blocks.
+    await seedPlan('plan-2', [
+      blk('c0', t0 + 5 * _hourMs, t0 + 5 * _hourMs + 30 * _minuteMs, 'SEEK_LIGHT'),
+      blk('c1', t0 + 6 * _hourMs, t0 + 6 * _hourMs + 30 * _minuteMs, 'NAP'),
+    ]);
+    final result = await scheduler.reconcileQueue();
+
+    expect(result.canceledCount, oldIds.length);
+    expect(gateway.canceled, containsAll(oldIds));
+    final oldRows = await db.select(db.scheduledNotifications).get();
+    for (final row in oldRows.where((row) => oldIds.contains(row.osNotifId))) {
+      expect(row.status, 'CANCELED');
+    }
+    final newRows = await pendingRows();
+    expect(newRows, hasLength(2));
+    // Fresh ids continue past the previous maximum (stable allocation).
+    final newIds = newRows.map((row) => row.osNotifId).toSet();
+    expect(newIds.intersection(oldIds), isEmpty);
+    expect(newIds.every((id) => id > oldIds.reduce((a, b) => a > b ? a : b)), isTrue);
+  });
+
+  test('denied exact alarms fall back to inexact and raise the denied flag', () async {
+    gateway.canExact = false;
+    await seedPlan('plan-1', [
+      blk('b0', t0 + _hourMs, t0 + _hourMs + 30 * _minuteMs, 'SEEK_LIGHT'),
+    ]);
+
+    final result = await scheduler.reconcileQueue();
+
+    expect(result.exactAlarmsDenied, isTrue);
+    expect(scheduler.exactAlarmsDenied, isTrue);
+    expect(gateway.scheduled.single.exact, isFalse);
+  });
+
+  test('reconcile is idempotent: identical desired set cancels/schedules nothing', () async {
+    await seedPlan('plan-1', [
+      blk('b0', t0 + _hourMs, t0 + _hourMs + 30 * _minuteMs, 'SLEEP'),
+      blk('b1', t0 + 2 * _hourMs, t0 + 2 * _hourMs + 30 * _minuteMs, 'SEEK_LIGHT'),
+    ]);
+    await scheduler.reconcileQueue();
+    final idsAfterFirst = (await pendingRows()).map((row) => row.osNotifId).toSet();
+    final scheduledAfterFirst = gateway.scheduled.length;
+
+    final second = await scheduler.reconcileQueue();
+
+    expect(second.scheduledCount, 0);
+    expect(second.canceledCount, 0);
+    expect(gateway.scheduled, hasLength(scheduledAfterFirst));
+    expect((await pendingRows()).map((row) => row.osNotifId).toSet(), idsAfterFirst);
+  });
+
+  test('past blocks ignored; pre-alert dropped when its trigger already passed', () async {
+    await seedPlan('plan-1', [
+      blk('past', t0 - _hourMs, t0 - 30 * _minuteMs, 'SEEK_LIGHT'),
+      blk('soon', t0 + 10 * _minuteMs, t0 + 40 * _minuteMs, 'SLEEP'),
+    ]);
+
+    final result = await scheduler.reconcileQueue();
+
+    // Only the imminent SLEEP START (pre-alert would be t0-5m, in the past).
+    expect(result.pendingCount, 1);
+    final rows = await pendingRows();
+    expect(rows.single.notifKind, 'START');
+    expect(rows.single.blockId, 'soon');
+  });
+
+  test('pending rows past their trigger are marked FIRED, not re-canceled', () async {
+    await seedPlan('plan-1', [
+      blk('b0', t0 + _hourMs, t0 + _hourMs + 30 * _minuteMs, 'SEEK_LIGHT'),
+      blk('b1', t0 + 3 * _hourMs, t0 + 3 * _hourMs + 30 * _minuteMs, 'SEEK_LIGHT'),
+    ]);
+    await scheduler.reconcileQueue();
+    final firedId = (await pendingRows()).firstWhere((row) => row.blockId == 'b0').osNotifId;
+
+    nowMs = t0 + 2 * _hourMs; // b0's trigger is now in the past.
+    await scheduler.reconcileQueue();
+
+    final fired = await (db.select(
+      db.scheduledNotifications,
+    )..where((row) => row.osNotifId.equals(firedId))).getSingle();
+    expect(fired.status, 'FIRED');
+    expect(gateway.canceled, isNot(contains(firedId)));
+    expect((await pendingRows()).map((row) => row.blockId), ['b1']);
+  });
+
+  test('sentinel skipped when its trigger would already be in the past', () async {
+    // 56 SEEK starts 20 seconds apart: candidate 55 fires ~19 min from now,
+    // so slot55-30m is past and no sentinel may be scheduled in the past.
+    final blocks = [
+      for (var i = 0; i < 56; i++)
+        blk(
+          'b$i',
+          t0 + Duration(seconds: 60 + i * 20).inMilliseconds,
+          t0 + Duration(seconds: 60 + i * 20).inMilliseconds + 10 * _minuteMs,
+          'SEEK_LIGHT',
+        ),
+    ];
+    await seedPlan('plan-1', blocks);
+
+    final result = await scheduler.reconcileQueue();
+
+    expect(result.pendingCount, 55);
+    expect(result.sentinelScheduled, isFalse);
+  });
+
+  test('soft-deleted trip plans contribute no candidates', () async {
+    await TripRepository(db).createTrip(
+      const TripUpsert(
+        id: 'trip-2',
+        profileId: 'profile-1',
+        title: 'Gone soon',
+        status: 'UPCOMING',
+        homeIanaTz: 'Asia/Kolkata',
+      ),
+    );
+    await plans.savePlan(
+      PlanUpsert(
+        id: 'plan-gone',
+        tripId: 'trip-2',
+        segmentType: 'OUTBOUND',
+        strategy: 'SHIFT_ADVANCE',
+        engineVersion: 'test-engine',
+        profileSnapshotJson: '{}',
+        horizonStartUtcMs: t0 + _hourMs,
+        horizonEndUtcMs: t0 + 2 * _hourMs,
+      ),
+      blocks: [blk('gone0', t0 + _hourMs, t0 + _hourMs + 30 * _minuteMs, 'SEEK_LIGHT')],
+    );
+    await TripRepository(db).softDelete('trip-2');
+
+    final result = await scheduler.reconcileQueue();
+
+    expect(result.pendingCount, 0);
+  });
+
+  test('runRollingTopUp returns true on success and false when the pass fails', () async {
+    await seedPlan('plan-1', [
+      blk('b0', t0 + _hourMs, t0 + _hourMs + 30 * _minuteMs, 'SEEK_LIGHT'),
+    ]);
+    expect(
+      await runRollingTopUp(db: db, planRepository: plans, gateway: gateway, nowUtcMs: () => t0),
+      isTrue,
+    );
+    expect(gateway.initialized, isTrue);
+    expect(gateway.scheduled, hasLength(1));
+
+    expect(
+      await runRollingTopUp(
+        db: db,
+        planRepository: plans,
+        gateway: _ThrowingGateway(),
+        nowUtcMs: () => t0,
+      ),
+      isFalse,
+    );
+  });
+}

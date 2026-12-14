@@ -78,6 +78,14 @@ final class ClockAnchorReset extends ClockGuardResult {
   final ClockAnchor anchor;
 }
 
+/// The monotonic source was unavailable (no native channel on this platform,
+/// e.g. desktop/tests, or the channel failed). No anchor was read or written
+/// and there is no evidence either way about the wall clock; the UI shows no
+/// banner for this state.
+final class ClockGuardUnavailable extends ClockGuardResult {
+  const new();
+}
+
 /// Pure tamper test for callers that already hold raw readings: true when
 /// `|(nowUtc - lastTrustedUtc) - (nowMono - lastMono)|` exceeds
 /// [clockSkewThresholdMs]. Only meaningful within one boot session;
@@ -95,13 +103,18 @@ bool isClockTampered({
 /// Compares the current readings ([nowUtcMs], [nowMonoMs], [bootSessionId],
 /// supplied by Task 12's native monotonic channel) against the persisted
 /// [anchor] and decides whether it is safe to trust the wall clock (NFR-05).
+///
+/// An empty incoming [bootSessionId] always resets: the platform failed to
+/// identify its boot session, so no cross-reading skew math is meaningful —
+/// including the degenerate empty-vs-empty case, which must never be treated
+/// as "same boot session" (Task 12 wiring fix).
 ClockGuardResult evaluateClockAnchor({
   required ClockAnchor anchor,
   required int nowUtcMs,
   required int nowMonoMs,
   required String bootSessionId,
 }) {
-  if (bootSessionId != anchor.bootSessionId) {
+  if (bootSessionId.isEmpty || bootSessionId != anchor.bootSessionId) {
     return ClockAnchorReset(
       anchor: ClockAnchor(
         lastTrustedUtcMs: nowUtcMs,

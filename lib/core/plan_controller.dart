@@ -167,6 +167,12 @@ final class GeneratePlanOutcome {
 /// to the caller — the past is never silently abandoned. Only an explicit
 /// `freshSolveOnMismatch: true` (the user's "Regenerate from scratch?"
 /// confirmation) discards the prior plan and solves fresh.
+///
+/// [onPlanGenerated] (Task 12) runs after a successful generation+promotion
+/// — production wires it to the rolling notification scheduler so new
+/// plans schedule their alerts immediately. Its failures are swallowed:
+/// the plan is already persisted, and the next reconcile trigger
+/// (timeline load, app resume, 12 h top-up) converges the queue.
 final class PlanController {
   const new({
     required this.tripRepository,
@@ -175,6 +181,7 @@ final class PlanController {
     required this.airportRepository,
     required this.nowUtcMs,
     this.solve,
+    this.onPlanGenerated,
   });
 
   final TripRepository tripRepository;
@@ -185,6 +192,10 @@ final class PlanController {
 
   /// Null selects the isolate facade ([eng.computeTripPlanOffline]).
   final PlanSolver? solve;
+
+  /// Post-generation hook (rolling-scheduler reconcile in production);
+  /// errors are swallowed by [generate].
+  final Future<void> Function()? onPlanGenerated;
 
   /// Generates, persists and returns the current plans for [tripId].
   ///
@@ -247,6 +258,15 @@ final class PlanController {
       priorBlockRows: prior?.rows ?? const [],
     );
     await _promoteDraft(trip);
+    final hook = onPlanGenerated;
+    if (hook != null) {
+      try {
+        await hook();
+      } on Object {
+        // Notifications are best-effort refreshes of an already-persisted
+        // plan; the next reconcile trigger converges the queue.
+      }
+    }
     return outcome;
   }
 

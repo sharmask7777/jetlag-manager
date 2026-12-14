@@ -4,11 +4,13 @@ import 'package:circadian_engine/circadian_engine.dart' as eng;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:jetlag_manager/core/plan_controller.dart';
 import 'package:jetlag_manager/core/providers.dart';
+import 'package:jetlag_manager/core/time/clock_skew_guard.dart';
 import 'package:jetlag_manager/data/db/app_database.dart';
 import 'package:jetlag_manager/data/repositories/profile_repository.dart';
 import 'package:jetlag_manager/features/disruption/disruption_modal.dart';
 import 'package:jetlag_manager/features/timeline/adherence_controls.dart';
 import 'package:jetlag_manager/features/timeline/block_detail_sheet.dart';
+import 'package:jetlag_manager/features/timeline/clock_skew_banner.dart';
 import 'package:jetlag_manager/features/timeline/generate_plan_sheet.dart';
 import 'package:jetlag_manager/features/timeline/now_view.dart';
 import 'package:material_ui/material_ui.dart';
@@ -185,6 +187,10 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
           _tzInitialised = true;
         }
       });
+      // Top up the rolling notification queue on every timeline load
+      // (spec §5.4.1 reconcile triggers; generation completion hooks the
+      // same reconcile via PlanController.onPlanGenerated).
+      unawaited(_reconcileNotifications());
       if (plans.isEmpty && !_generateSheetShown) {
         _generateSheetShown = true;
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -200,6 +206,21 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
           _loading = false;
         });
       }
+    }
+  }
+
+  /// Reconciles the rolling notification queue after a load and refreshes
+  /// the exact-alarm banner flag. Best-effort: failures defer to the next
+  /// reconcile trigger (generation, resume, 12 h top-up) and never fail
+  /// the timeline load.
+  Future<void> _reconcileNotifications() async {
+    try {
+      final result = await ref.read(rollingSchedulerProvider).reconcileQueue();
+      if (mounted) {
+        ref.read(exactAlarmDeniedProvider.notifier).state = result.exactAlarmsDenied;
+      }
+    } on Object {
+      // See above: notification top-up failure must not break the screen.
     }
   }
 
@@ -511,11 +532,23 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
         ),
       );
     }
+    final guard = ref.watch(clockGuardProvider);
     return Scaffold(
       appBar: AppBar(title: Text(_trip?.title ?? 'Plan')),
       body: Column(
         children: [
           Padding(padding: const EdgeInsets.fromLTRB(16, 16, 16, 0), child: _tzToggle()),
+          // NFR-05 tamper banner + §5.4.2 exact-alarm fallback banner.
+          if (guard case AsyncData(:final value) when value is ClockTampered)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: ClockSkewBanner(result: value),
+            ),
+          if (ref.watch(exactAlarmDeniedProvider))
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: ExactAlarmBanner(denied: true),
+            ),
           Expanded(child: _plans.isEmpty ? _emptyState() : _content()),
         ],
       ),
