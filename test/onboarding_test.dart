@@ -428,7 +428,7 @@ void main() {
     });
   });
 
-  group('router routes (Task 9 builder, Task 10 plan, stub for Task 13)', () {
+  group('router routes (Task 9 builder, Task 10 plan, Task 13 survey)', () {
     late AppDatabase db;
 
     setUp(() {
@@ -450,12 +450,11 @@ void main() {
       expect(find.text('Trip not found'), findsOneWidget);
     });
 
-    testWidgets('survey stub shows plan id', (tester) async {
+    testWidgets('survey route shows plan-not-found for an unknown plan id', (tester) async {
       await seedProfile(db);
       await pumpApp(tester, db, initialLocation: '/survey/plan-9');
 
-      expect(find.textContaining('plan-9'), findsOneWidget);
-      expect(find.textContaining('Task 13'), findsOneWidget);
+      expect(find.text('Plan not found'), findsOneWidget);
     });
 
     testWidgets('unknown route shows not-found screen', (tester) async {

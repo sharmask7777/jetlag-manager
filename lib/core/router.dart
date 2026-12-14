@@ -2,7 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:jetlag_manager/core/providers.dart';
 import 'package:jetlag_manager/features/onboarding/onboarding_screen.dart';
-import 'package:jetlag_manager/features/placeholder_screens.dart';
+import 'package:jetlag_manager/features/survey/survey_screen.dart';
 import 'package:jetlag_manager/features/timeline/timeline_screen.dart';
 import 'package:jetlag_manager/features/trip_builder/trip_builder_screen.dart';
 import 'package:material_ui/material_ui.dart';
@@ -21,8 +21,10 @@ typedef HasProfile = Future<bool> Function();
 /// - `/trips` is the Task 9 trips list; `/trips/new` creates and
 ///   `/trips/:id` edits a trip (Task 9 trip builder);
 /// - `/trips/:id/plan` is the Task 10 plan screen (Now view + full timeline
-///   + generation sheet) and `/survey/:planId` is an inert placeholder until
-///   Task 13 replaces it — see `placeholder_screens.dart`.
+///   + generation sheet);
+/// - `/survey/:planId` is the Task 13 post-trip survey (FR-18), reachable
+///   from the timeline once 48 h past final arrival (or manually for a
+///   COMPLETED trip).
 GoRouter createAppRouter({required HasProfile hasProfile, String initialLocation = '/'}) {
   return GoRouter(
     initialLocation: initialLocation,

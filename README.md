@@ -320,13 +320,15 @@ Maestro `Semantics(identifier:)` contract from Task 12:
 ```text
 lib/                 Flutter app: main.dart bootstrap + app.dart shell + core/ (router, providers,
                      plan_controller, time layer) + data layer + features/onboarding (Task 8) +
-                     features/trip_builder (Task 9) + features/timeline (Task 10); the survey
-                     screen remains a Task 13 placeholder (lib/features/placeholder_screens.dart)
+                     features/trip_builder (Task 9) + features/timeline (Task 10) +
+                     features/survey (Task 13); data/sync holds the optional §4 Dio clients
+                     (sync/flight-lookup/reference-manifest, typed-offline by default)
 packages/            circadian_engine: pure-Dart JFK/melatonin/sleep solver, isolate facade +
                      jetlag_platform_plugin: clock/db_key/file-protection channels on every engine
 test/                widget/unit tests, including test/onboarding_test.dart, test/timeline_test.dart,
                      test/tool for the gate tooling and test/data
 tool/                cognitive-complexity gate (analyzer-based, no runtime deps) + airport seed generator
+                     + jetlag_engine_cli (engine golden/latency/scenario harness: dart run tool/jetlag_engine_cli.dart golden)
 assets/              bundled airport seed DB + DRAFT guidance cards (en)
 scripts/             check.sh, coverage_gate.sh, complexity.sh, gate self-tests
 .githooks/           pre-commit, pre-push (installed by make hooks)

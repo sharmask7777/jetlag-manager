@@ -2,12 +2,14 @@ import 'dart:async';
 
 import 'package:circadian_engine/circadian_engine.dart' as eng;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:jetlag_manager/core/plan_controller.dart';
 import 'package:jetlag_manager/core/providers.dart';
 import 'package:jetlag_manager/core/time/clock_skew_guard.dart';
 import 'package:jetlag_manager/data/db/app_database.dart';
 import 'package:jetlag_manager/data/repositories/profile_repository.dart';
 import 'package:jetlag_manager/features/disruption/disruption_modal.dart';
+import 'package:jetlag_manager/features/survey/survey_screen.dart';
 import 'package:jetlag_manager/features/timeline/adherence_controls.dart';
 import 'package:jetlag_manager/features/timeline/block_detail_sheet.dart';
 import 'package:jetlag_manager/features/timeline/clock_skew_banner.dart';
@@ -120,6 +122,10 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
   List<ActionBlock> _blocks = const [];
   DisplayTzMode _tzMode = DisplayTzMode.auto;
 
+  /// Plan id eligible for the post-trip survey entry (FR-18), or null
+  /// when no entry should show (not due, or already submitted).
+  String? _surveyPlanId;
+
   @override
   void initState() {
     super.initState();
@@ -172,6 +178,7 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
         final byStart = a.startUtcMs.compareTo(b.startUtcMs);
         return byStart != 0 ? byStart : a.priority.compareTo(b.priority);
       });
+      final surveyPlanId = await _pendingSurveyPlanId(trip, legs, plans);
       if (!mounted) {
         return;
       }
@@ -181,6 +188,7 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
         _legs = legs;
         _plans = plans;
         _blocks = blocks;
+        _surveyPlanId = surveyPlanId;
         _loading = false;
         if (!_tzInitialised) {
           _tzMode = DisplayTzMode.fromDbValue(profile?.displayTzMode ?? 'AUTO');
@@ -207,6 +215,32 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
         });
       }
     }
+  }
+
+  /// The final segment's plan id when the post-trip survey entry should
+  /// show (FR-18): due (now ≥ final arrival + 48 h) and not yet submitted
+  /// for that plan. Manual access: a COMPLETED trip also surfaces the
+  /// entry before the 48 h mark (the survey screen itself never blocks).
+  /// [plans] arrive in segment order, so the last is the final segment.
+  Future<String?> _pendingSurveyPlanId(
+    Trip trip,
+    List<FlightLeg> legs,
+    List<CircadianPlan> plans,
+  ) async {
+    if (plans.isEmpty || legs.isEmpty) {
+      return null;
+    }
+    final finalArrivalMs = legs.map((leg) => leg.arrUtcMs).reduce((a, b) => a > b ? a : b);
+    final due = isSurveyDue(
+      nowUtcMs: ref.read(nowUtcMsProvider)(),
+      finalArrivalUtcMs: finalArrivalMs,
+    );
+    if (!due && trip.status != 'COMPLETED') {
+      return null;
+    }
+    final planId = plans.last.id;
+    final existing = await ref.read(surveyRepositoryProvider).latestForPlan(planId);
+    return existing == null ? planId : null;
   }
 
   /// Reconciles the rolling notification queue after a load and refreshes
@@ -481,6 +515,14 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
                   child: const Text('Regenerate plan'),
                 ),
               ),
+              if (_surveyPlanId != null)
+                Semantics(
+                  identifier: 'timeline_survey_open',
+                  child: TextButton(
+                    onPressed: () => context.push('/survey/$_surveyPlanId'),
+                    child: const Text('Complete post-trip survey'),
+                  ),
+                ),
             ],
           ),
         ),

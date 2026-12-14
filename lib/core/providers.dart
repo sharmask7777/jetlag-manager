@@ -13,8 +13,12 @@ import 'package:jetlag_manager/data/repositories/clock_anchor_repository.dart';
 import 'package:jetlag_manager/data/repositories/plan_repository.dart';
 import 'package:jetlag_manager/data/repositories/profile_repository.dart';
 import 'package:jetlag_manager/data/repositories/repository_support.dart';
+import 'package:jetlag_manager/data/repositories/survey_repository.dart';
 import 'package:jetlag_manager/data/repositories/trip_repository.dart';
+import 'package:jetlag_manager/data/sync/api_client.dart';
 import 'package:jetlag_manager/data/sync/flight_lookup_service.dart';
+import 'package:jetlag_manager/data/sync/reference_manifest_service.dart';
+import 'package:jetlag_manager/data/sync/sync_service.dart';
 
 /// Writable user database. Overridden in `main()` bootstrap with the on-disk
 /// database and in tests with `AppDatabase.memory()`. Reading it without an
@@ -78,12 +82,70 @@ final airportRepositoryProvider = Provider<AirportRepository>(
   (ref) => AirportRepository(ref.watch(airportDatabaseProvider)),
 );
 
-/// Online flight lookup (FR-06). Defaults to the offline
-/// [FakeFlightLookupService] (throws [FlightLookupUnavailable]) until the
-/// Task 13 Dio implementation is wired in `main()`; tests override it.
-final flightLookupServiceProvider = Provider<FlightLookupService>(
-  (ref) => const FakeFlightLookupService(),
+/// Post-trip survey persistence (FR-18). Wired to [appDatabaseProvider]
+/// and the injectable clock, matching the other repositories.
+final surveyRepositoryProvider = Provider<SurveyRepository>(
+  (ref) => SurveyRepository(ref.watch(appDatabaseProvider), nowUtcMs: ref.watch(nowUtcMsProvider)),
 );
+
+/// Bearer-token source for the optional online services (spec §4). No
+/// auth backend is wired yet — the default returns null (no user signed
+/// in), which makes sync typed-unavailable rather than unauthenticated.
+/// A production token store (secure storage) replaces this provider;
+/// there are deliberately no hardcoded secrets.
+final authTokenProvider = Provider<AuthTokenProvider>(
+  (ref) =>
+      () => null,
+);
+
+/// Sync cursor store (in-memory; see [InMemorySyncCursorStore] docs for
+/// the restart/replay limitation and the persistence follow-up).
+final syncCursorStoreProvider = Provider<InMemorySyncCursorStore>(
+  (ref) => InMemorySyncCursorStore(),
+);
+
+/// Offline-first delta sync (§4.2). When no backend base URL is
+/// configured (`JETLAG_API_BASE_URL` unset) this is the typed-offline
+/// [OfflineSyncService]; otherwise the Dio client sends against
+/// [appDatabaseProvider] with [authTokenProvider] credentials.
+final syncServiceProvider = Provider<SyncService>((ref) {
+  if (configuredApiBaseUrl.isEmpty) {
+    return const OfflineSyncService();
+  }
+  return DioSyncService(
+    baseUrl: configuredApiBaseUrl,
+    db: ref.watch(appDatabaseProvider),
+    authTokenProvider: ref.watch(authTokenProvider),
+    cursorStore: ref.watch(syncCursorStoreProvider),
+  );
+});
+
+/// Reference-data delta check (§4.3). Typed-offline when unconfigured;
+/// the bundled reference DB is always usable meanwhile.
+final referenceManifestServiceProvider = Provider<ReferenceManifestService>((ref) {
+  if (configuredApiBaseUrl.isEmpty) {
+    return const OfflineReferenceManifestService();
+  }
+  return DioReferenceManifestService(
+    baseUrl: configuredApiBaseUrl,
+    authTokenProvider: ref.watch(authTokenProvider),
+  );
+});
+
+/// Online flight lookup (FR-06). Without a configured backend base URL
+/// this stays the offline [FakeFlightLookupService] (throws
+/// [FlightLookupUnavailable] — never a fabricated schedule; tests/dev
+/// only). Configuring `--dart-define JETLAG_API_BASE_URL=...` switches
+/// to [DioFlightLookupService]; tests override this provider directly.
+final flightLookupServiceProvider = Provider<FlightLookupService>((ref) {
+  if (configuredApiBaseUrl.isEmpty) {
+    return const FakeFlightLookupService();
+  }
+  return DioFlightLookupService(
+    baseUrl: configuredApiBaseUrl,
+    authTokenProvider: ref.watch(authTokenProvider),
+  );
+});
 
 /// FR-06 lookup budget (default 4 s), injectable so widget tests can
 /// exercise the timeout path without waiting real seconds.
