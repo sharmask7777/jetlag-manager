@@ -889,6 +889,44 @@ void main() {
       expect(find.textContaining('your entries were kept'), findsOneWidget);
     });
 
+    testWidgets('editing carrier during lookup flight blocks the stale result', (tester) async {
+      await pumpApp(
+        tester,
+        lookupService: const FakeFlightLookupService(
+          result: lookupResult,
+          delay: Duration(milliseconds: 300),
+        ),
+        lookupTimeout: const Duration(seconds: 5),
+      );
+      await tapId(tester, 'trip_add_leg');
+      await enterByKey(tester, 'leg_origin', 'JFK');
+      await enterByKey(tester, 'lookup_carrier', 'UA');
+      await enterByKey(tester, 'lookup_number', '838');
+
+      final button = find.descendant(
+        of: byId('lookup_button'),
+        matching: find.byType(FilledButton),
+      );
+      await ensureVisibleSlow(tester, button);
+      await tester.tap(button);
+      await tester.pump(const Duration(milliseconds: 50));
+      final carrierFinder = find.descendant(
+        of: find.byKey(const ValueKey('lookup_carrier')),
+        matching: find.byType(EditableText),
+      );
+      await tester.enterText(carrierFinder, 'LH');
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pump(const Duration(seconds: 1));
+      await settle(tester);
+
+      // The UA result must not overwrite the manual leg: the query the
+      // user now sees (LH) no longer matches the flight that was queried.
+      expect(fieldText(tester, 'leg_origin'), 'JFK');
+      expect(fieldText(tester, 'leg_dest'), '');
+      expect(fieldText(tester, 'lookup_carrier'), 'LH');
+      expect(find.textContaining('your entries were kept'), findsOneWidget);
+    });
+
     testWidgets('offline lookup falls back to manual entry preserving state', (tester) async {
       await pumpApp(tester, lookupService: const FakeFlightLookupService());
       await tapId(tester, 'trip_add_leg');

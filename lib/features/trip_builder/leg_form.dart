@@ -180,19 +180,29 @@ class _LegFormState extends ConsumerState<LegForm> {
     return (airport: airport, error: null);
   }
 
-  /// Snapshot of the four manual leg fields, captured by the lookup field
-  /// when a lookup starts (see `FlightLookupField.snapshotLegFields`).
+  /// Snapshot of everything the lookup result interacts with: the four
+  /// manual leg fields AND the query fields (carrier, flight number,
+  /// departure date), captured by the lookup field when a lookup starts
+  /// (see `FlightLookupField.snapshotLegFields`). The query fields are
+  /// part of the token because the leg persists the live carrier/number
+  /// at save time — applying a result fetched for a different query
+  /// would silently pair route/times from one flight with the carrier
+  /// of another.
   String _legSnapshot() => [
     _originController.text,
     _destController.text,
     _depController.text,
     _arrController.text,
+    _carrierController.text,
+    _flightNumberController.text,
+    _lookupDateController.text,
   ].join('|');
 
-  /// Applies a lookup result only when the manual fields still match the
-  /// snapshot taken at lookup start. Edits made while the lookup was in
-  /// flight win: the result is dropped (the lookup field shows a
-  /// non-blocking notice) instead of silently clobbering typed values.
+  /// Applies a lookup result only when the leg/query fields still match
+  /// the snapshot taken at lookup start. Edits made while the lookup was
+  /// in flight win: the result is dropped (the lookup field shows a
+  /// non-blocking notice) instead of silently clobbering typed values
+  /// or mismatching the queried flight.
   bool _applyLookupResult(FlightLookupResult result, String snapshot) {
     if (snapshot != _legSnapshot()) {
       return false;
