@@ -30,10 +30,10 @@ class ContextLuxBounds {
 /// IN_FLIGHT and a block starting at arr is post-arrival transit.
 /// Transit windows are [dep-120m, dep) and [arr, arr+60m); the aircraft
 /// windows are [dep, dep+30m) and [arr-30m, arr) (TAKEOFF_LANDING) and
-/// [dep+30m, arr-30m) (IN_FLIGHT). Aircraft phases of any leg take
-/// precedence over transit windows of other legs (a traveller still on
-/// a landing aircraft is not yet in the next airport), and within a leg
-/// TAKEOFF_LANDING takes precedence over IN_FLIGHT, which also keeps
+/// [dep+30m, arr-30m) (IN_FLIGHT). Global precedence, independent of
+/// leg list order: TAKEOFF_LANDING of any leg wins over IN_FLIGHT of
+/// any leg, which wins over transit windows (a traveller still on a
+/// landing aircraft is not yet in the next airport). This also keeps
 /// sub-60-minute flights entirely in TAKEOFF_LANDING.
 ///
 /// Outside every flight window the slot is GROUND_DAY when the solar
@@ -74,10 +74,14 @@ abstract final class ContextMask {
   }) {
     _validateCoordinates(lat, lon);
     final slotMs = slotUtc.millisecondsSinceEpoch;
+    // Global precedence, independent of leg list order: takeoff/landing
+    // of any leg, then in-flight of any leg, then transit of any leg.
     for (final leg in legs) {
       if (_isTakeoffOrLanding(slotMs, leg)) {
         return ContextEnv.takeoffLanding;
       }
+    }
+    for (final leg in legs) {
       if (_isInFlight(slotMs, leg)) {
         return ContextEnv.inFlight;
       }

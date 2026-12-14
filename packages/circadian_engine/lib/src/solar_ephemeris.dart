@@ -42,13 +42,15 @@ void _validateCoordinates(double latDeg, double lonDeg) {
   final declinationRad = math.asin(declinationSin);
 
   final y = math.pow(math.tan(obliquityDeg * math.pi / 360), 2).toDouble();
-  final equationOfTimeMin =
-      4 *
-      (y * _sinDeg(2 * meanLongitudeDeg) -
-          2 * eccentricity * _sinDeg(meanAnomalyDeg) +
-          4 * eccentricity * y * _sinDeg(meanAnomalyDeg) * _cosDeg(2 * meanLongitudeDeg) -
-          0.5 * y * y * _sinDeg(4 * meanLongitudeDeg) -
-          1.25 * eccentricity * eccentricity * _sinDeg(2 * meanAnomalyDeg));
+  // The NOAA series below is in radians; converting to minutes is
+  // 4 * (180/pi) * series (degrees of solar time x 4 min/deg).
+  final equationOfTimeSeriesRad =
+      y * _sinDeg(2 * meanLongitudeDeg) -
+      2 * eccentricity * _sinDeg(meanAnomalyDeg) +
+      4 * eccentricity * y * _sinDeg(meanAnomalyDeg) * _cosDeg(2 * meanLongitudeDeg) -
+      0.5 * y * y * _sinDeg(4 * meanLongitudeDeg) -
+      1.25 * eccentricity * eccentricity * _sinDeg(2 * meanAnomalyDeg);
+  final equationOfTimeMin = 4 * equationOfTimeSeriesRad * 180 / math.pi;
 
   return (declinationRad: declinationRad, equationOfTimeMin: equationOfTimeMin);
 }
@@ -68,9 +70,11 @@ void _validateCoordinates(double latDeg, double lonDeg) {
 /// atmospheric refraction or semidiameter correction is applied, so
 /// almanac sunrise (upper limb on the apparent horizon) corresponds to
 /// roughly -0.83 degrees here. The context mask thresholds at 0 degrees
-/// exactly as spec S2.4 states. Accuracy is NOAA-class
-/// (~0.01 deg in declination); tests anchor against published solstice
-/// altitudes with >= 1 degree tolerance.
+/// exactly as spec S2.4 states. Accuracy claim is scoped to what the
+/// tests support: agreement within ~0.15 deg with published solstice/
+/// equinox altitudes at the tested instants, and solar-noon timing
+/// within 2 minutes at the equation-of-time extrema (Feb 11 / Nov 3).
+/// No general 0.01 deg accuracy is claimed.
 ///
 /// Throws [ArgumentError] for non-finite coordinates or latitude outside
 /// [-90, 90] / longitude outside [-180, 180].

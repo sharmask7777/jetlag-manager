@@ -115,6 +115,33 @@ void main() {
       expect(elev, closeTo(66.56, 1.5));
     });
 
+    test('equation of time shifts solar noon at EoT extrema (Feb 11 / Nov 3)', () {
+      // Published NOAA equation-of-time extrema: about -14.23 min on
+      // Feb 11 and +16.49 min on Nov 3. At lon 0 the apparent solar noon
+      // therefore falls at ~12:14 UTC on Feb 11 and ~11:44 UTC on Nov 3,
+      // not at 12:00. The scan finds each day's elevation maximum at the
+      // equator (declination only scales the peak, it does not move it).
+      int solarNoonMinute(int month, int day) {
+        var bestMinute = -1;
+        var bestElevation = -double.infinity;
+        for (var minute = 0; minute < 1440; minute++) {
+          final elev = solarElevationDeg(
+            latDeg: 0,
+            lonDeg: 0,
+            utcMs: _utcMs(2026, month, day) + minute * 60000,
+          );
+          if (elev > bestElevation) {
+            bestElevation = elev;
+            bestMinute = minute;
+          }
+        }
+        return bestMinute;
+      }
+
+      expect(solarNoonMinute(2, 11), closeTo(720 + 14.23, 2));
+      expect(solarNoonMinute(11, 3), closeTo(720 - 16.49, 2));
+    });
+
     test('antimeridian longitudes -180 and 180 agree', () {
       final west = solarElevationDeg(latDeg: 10, lonDeg: -180, utcMs: _utcMs(2026, 9, 23, 3, 30));
       final east = solarElevationDeg(latDeg: 10, lonDeg: 180, utcMs: _utcMs(2026, 9, 23, 3, 30));
@@ -221,6 +248,23 @@ void main() {
       expect(at2(DateTime.utc(2026, 6, 21, 17, 45)), ContextEnv.takeoffLanding);
       expect(at2(DateTime.utc(2026, 6, 21, 18, 30)), ContextEnv.airportTransit);
       expect(at2(DateTime.utc(2026, 6, 21, 19, 30)), ContextEnv.inFlight);
+    });
+
+    test('overlapping legs: TAKEOFF_LANDING beats IN_FLIGHT in both leg orders', () {
+      // Physically impossible overlap constructed only to pin precedence:
+      // at 13:15 leg B is in its takeoff window while leg A is in flight.
+      final legA = _leg(DateTime.utc(2026, 6, 21, 10), DateTime.utc(2026, 6, 21, 18));
+      final legB = _leg(DateTime.utc(2026, 6, 21, 13), DateTime.utc(2026, 6, 21, 21));
+      final slot = DateTime.utc(2026, 6, 21, 13, 15);
+      for (final legs in [
+        [legA, legB],
+        [legB, legA],
+      ]) {
+        expect(
+          ContextMask.forSlot(slotUtc: slot, legs: legs, lat: 51.5074, lon: -0.1278),
+          ContextEnv.takeoffLanding,
+        );
+      }
     });
 
     test('classification uses the absolute instant, not the DateTime zone', () {
