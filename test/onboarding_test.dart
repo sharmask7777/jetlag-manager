@@ -376,6 +376,48 @@ void main() {
       expect(storedPlan!.profileSnapshotJson, '{"age_years":45}');
       expect(storedPlan.settingsLocked, 1);
     });
+
+    testWidgets('save with melatonin ON and null consent requires consent sheet', (tester) async {
+      // Inconsistent stored row: melatonin on, no consent timestamp. Editing
+      // alone must never persist that state untouched (FR-12): the save
+      // gate presents the sheet, decline blocks the save, acknowledge
+      // stamps consent and only then saves.
+      final profiles = ProfileRepository(db, nowUtcMs: () => _fixedNowMs);
+      final seeded = await profiles.upsert(
+        const ProfileUpsert(
+          sleepStartMin: 1380,
+          sleepEndMin: 420,
+          chronotype: 'INTERMEDIATE',
+          ageYears: 30,
+          sex: 'FEMALE',
+          defaultUseMelatonin: true,
+        ),
+      );
+      expect(seeded.melatoninConsentUtc, isNull);
+
+      await pumpApp(tester, db, initialLocation: '/onboarding');
+      expect(switchValue(tester, 'melatonin_toggle'), isTrue);
+
+      await tapId(tester, 'onboarding_save');
+      expect(find.text('Melatonin safety check'), findsOneWidget);
+
+      await tapId(tester, 'consent_decline');
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('onboarding_age')), findsOneWidget);
+      var stored = await profiles.getSingle();
+      expect(stored!.revision, seeded.revision);
+      expect(stored.melatoninConsentUtc, isNull);
+
+      await tapId(tester, 'onboarding_save');
+      expect(find.text('Melatonin safety check'), findsOneWidget);
+      await tapId(tester, 'consent_acknowledge');
+
+      expect(find.text('Trip builder coming soon — Task 9'), findsOneWidget);
+      stored = await profiles.getSingle();
+      expect(stored!.defaultUseMelatonin, 1);
+      expect(stored.melatoninConsentUtc, _fixedNowMs);
+      expect(stored.revision, seeded.revision + 1);
+    });
   });
 
   group('router placeholder routes (stubs for Tasks 9/10/13)', () {

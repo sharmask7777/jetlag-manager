@@ -211,6 +211,20 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     }
   }
 
+  /// Presents the contraindication sheet and, on explicit acknowledge,
+  /// stamps `_melatoninConsentUtc` from the injected clock. Returns false
+  /// when declined/dismissed (or unmounted), leaving consent unset. Shared
+  /// by the toggle handler and the save-time gate below so both enforce the
+  /// same FR-12 rule through one path.
+  Future<bool> _obtainMelatoninConsent() async {
+    final acknowledged = await showMelatoninConsent(context);
+    if (!mounted || !acknowledged) {
+      return false;
+    }
+    setState(() => _melatoninConsentUtc = ref.read(nowUtcMsProvider)());
+    return true;
+  }
+
   /// Melatonin may only switch on once consent is on file (FR-12): an
   /// existing consent timestamp (from a saved profile, or acknowledged
   /// earlier this session) enables immediately; otherwise the
@@ -225,14 +239,9 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
       setState(() => _useMelatonin = true);
       return;
     }
-    final acknowledged = await showMelatoninConsent(context);
-    if (!mounted || !acknowledged) {
-      return;
+    if (await _obtainMelatoninConsent()) {
+      setState(() => _useMelatonin = true);
     }
-    setState(() {
-      _melatoninConsentUtc = ref.read(nowUtcMsProvider)();
-      _useMelatonin = true;
-    });
   }
 
   Future<void> _save() async {
@@ -246,6 +255,17 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     if (_sex == null) {
       setState(() => _sexError = true);
       return;
+    }
+    // Save-time consent invariant (FR-12): melatonin must never persist
+    // without a consent timestamp, however the ON state arose — toggle,
+    // session, or preload of an inconsistent stored row (melatonin ON,
+    // consent NULL) which the toggle handler never re-checks. Present the
+    // sheet and block the save until acknowledged (which stamps consent
+    // above); declining leaves the DB untouched.
+    if (_useMelatonin && _melatoninConsentUtc == null) {
+      if (!await _obtainMelatoninConsent()) {
+        return;
+      }
     }
     await ref
         .read(profileRepositoryProvider)
