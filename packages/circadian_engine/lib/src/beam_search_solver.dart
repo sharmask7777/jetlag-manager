@@ -49,9 +49,17 @@ class AirportLocation {
 /// * [phase] = 1.0 is the reference scale: a 1 h phase error costs
 ///   (2π/24)² ≈ 0.069/slot, a 12 h error ≈ 9.9/slot, so misalignment
 ///   dominates switch/context costs whenever it exceeds ~2 h.
-/// * [amplitude] = 25: at r = 0.5 the guard costs 25·0.0625 ≈ 1.6/slot,
-///   strongly steering away from the Winfree singularity (r→0) while costing
-///   exactly 0 for r ≥ 0.75.
+/// * [amplitude] = 1000: soft quadratic guard, exactly 0 for r ≥ 0.75. At
+///   r = 0.65 the shortfall is 0.10 and the cost is 1000·0.01 = 10/slot —
+///   above the maximum possible phase term (~9.9/slot) — and at r = 0.5 it
+///   is 62.5/slot, so deep amplitude collapse is never worth a phase gain.
+///   (The Task 4 original weight of 25 cost only ~0.055/slot at the flagship
+///   fixture's measured r = 0.703 dip — negligible steering; 1000 was
+///   calibrated against that measurement: BLR→SFO hourly-checkpoint min
+///   r = 0.771 ≥ the 0.75 spec floor, with adaptation −10.33 h vs the
+///   −10.5 h target, inside the tested band. The guard remains a penalty,
+///   not a hard constraint: per-slot states between hourly checkpoints can
+///   dip modestly below checkpoint minima.)
 /// * [sleepDebt] = 4: SleepDebt = max(0, S_eff − 0.65) (builder definition,
 ///   §2.4 leaves it open; 0.65 matches the FR-11/FR-13 high-pressure
 ///   threshold). At S = 1 awake the cost is 4·0.35² ≈ 0.49/slot, comparable
@@ -65,7 +73,7 @@ class AirportLocation {
 class SolverWeights {
   const new({
     this.phase = 1.0,
-    this.amplitude = 25.0,
+    this.amplitude = 1000.0,
     this.sleepDebt = 4.0,
     this.context = 1.0,
     this.switchPenalty = 0.5,
@@ -102,10 +110,15 @@ class SolverWeights {
 /// before `nowUtcMs` are frozen (the boundary extends to the end of a
 /// straddling prior block), their actions are replayed from the spin-up
 /// state to reconstruct the state at the boundary, and only slots at or
-/// after the boundary are re-optimized. Without a prior plan the solver
-/// falls back to a full deterministic resolve; because the beam is causal
-/// the prefix is still preserved whenever inputs before `nowUtcMs` are
-/// unchanged.
+/// after the boundary are re-optimized. The prior plan must cover the new
+/// horizon from its start up to the freeze boundary; if the new horizon
+/// predates prior coverage (e.g. an earlier-departure reroute shifting
+/// the horizon start before the prior plan's first block) or the boundary
+/// extends past the new horizon, `solve` throws [PriorPlanMismatchError]
+/// instead of silently abandoning preservation. Without a prior plan the
+/// solver falls back to a full deterministic resolve; because the beam is
+/// causal the prefix is still preserved whenever inputs before
+/// `nowUtcMs` are unchanged.
 class SolverInput {
   new({
     required this.profile,
@@ -131,6 +144,14 @@ class SolverInput {
   /// Pre-travel shift window when `profile.usePreTravel` is true (FR-02:
   /// 0–3 days). Ignored (treated as 0) when the toggle is off.
   final int preTravelDays;
+}
+
+/// Thrown by `solve` when a replan's prior plan does not cover the new
+/// horizon up to the freeze boundary (see [SolverInput] replan contract).
+/// Typed so callers can distinguish "regenerate from scratch" from other
+/// solver failures instead of silently losing FR-07 preservation.
+class PriorPlanMismatchError extends StateError {
+  new(super.message);
 }
 
 void _validateSolverInput(SolverInput input) {
@@ -1081,8 +1102,14 @@ class _Prepared {
     _FrozenPrefix empty,
   ) {
     final count = (boundaryMs - slots.first.startMs) ~/ _slotMs;
-    if (count <= 0 || count > slots.length) {
+    if (count <= 0) {
       return empty;
+    }
+    if (count > slots.length) {
+      throw PriorPlanMismatchError(
+        'prior plan freeze boundary $boundaryMs lies past the new horizon end '
+        '${slots.last.startMs + _slotMs}; regenerate the plan from scratch',
+      );
     }
     final actions = List<ActionType>.of(empty.actions);
     final doses = List<double>.of(empty.doses);
@@ -1093,7 +1120,10 @@ class _Prepared {
         p++;
       }
       if (p >= priorPrimaries.length || priorPrimaries[p].startUtcMs > slotStart) {
-        return empty;
+        throw PriorPlanMismatchError(
+          'prior plan does not cover slot starting $slotStart (new horizon predates '
+          'prior coverage or has a gap); regenerate the plan from scratch',
+        );
       }
       actions[i] = priorPrimaries[p].type;
       doses[i] = _priorDoseAt(input.priorPlan!, slotStart);

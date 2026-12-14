@@ -74,6 +74,27 @@ SolverInput _input({
 
 T? _firstOrNull<T>(Iterable<T> items) => items.isEmpty ? null : items.first;
 
+/// Fragment invariant (I2): no priority-1 block shorter than 60 min except
+/// NAP (30 or 90 min). Applied to every solver e2e fixture below.
+void _expectNoShortPrimaryFragments(PlanResult r) {
+  for (final block in _primary(r)) {
+    final durMs = block.endUtcMs - block.startUtcMs;
+    if (block.type == ActionType.nap) {
+      expect(durMs, anyOf(30 * 60000, 90 * 60000), reason: 'NAP duration $durMs');
+    } else {
+      expect(
+        durMs,
+        greaterThanOrEqualTo(60 * 60000),
+        reason: '${block.type} fragment ${durMs ~/ 60000}min at ${block.startUtcMs}',
+      );
+    }
+  }
+}
+
+List<ActionBlock> _coreSleeps(PlanResult r) =>
+    _ofType(r, ActionType.sleep).where((s) => s.endUtcMs - s.startUtcMs >= 3 * _hourMs).toList()
+      ..sort((a, b) => a.startUtcMs.compareTo(b.startUtcMs));
+
 bool _sameBlock(ActionBlock a, ActionBlock b) =>
     a.startUtcMs == b.startUtcMs &&
     a.endUtcMs == b.endUtcMs &&
@@ -139,16 +160,7 @@ void main() {
     });
 
     test('no primary fragment shorter than 60 min except NAP', () {
-      for (final block in _primary(blrSfo)) {
-        if (block.type == ActionType.nap) {
-          continue;
-        }
-        expect(
-          block.endUtcMs - block.startUtcMs,
-          greaterThanOrEqualTo(2 * _slotMs),
-          reason: '${block.type} at ${block.startUtcMs} too short',
-        );
-      }
+      _expectNoShortPrimaryFragments(blrSfo);
     });
 
     test('optimizer is not degenerate NEUTRAL and shifts phase toward target', () {
@@ -196,7 +208,10 @@ void main() {
         expect(cp.predictedCbtminMs - cp.timestampUtcMs, lessThanOrEqualTo(25 * _hourMs));
       }
       final minR = cps.map((c) => c.state.r).reduce((a, b) => a < b ? a : b);
-      expect(minR, greaterThanOrEqualTo(0.7), reason: 'amplitude guard r>=0.75 target');
+      // I4: with the raised amplitude weight the flagship hourly-checkpoint
+      // minimum radius must stay at/above the spec guard floor 0.75 (the
+      // per-slot term is a soft quadratic penalty; see SolverWeights docs).
+      expect(minR, greaterThanOrEqualTo(0.75), reason: 'amplitude guard min r=$minR');
     });
 
     test('SLEEP blocks carry the FR-10 dark-fallback guidance', () {
@@ -269,6 +284,7 @@ void main() {
       final destMinute = _localMinuteOfDay(r.checkpoints.last.predictedCbtminMs, -300);
       final adaptation = _clockShiftH(destMinute, 1044);
       expect(adaptation, greaterThanOrEqualTo(4.0), reason: 'adaptation $adaptation h');
+      _expectNoShortPrimaryFragments(r);
     });
   });
 
@@ -303,37 +319,59 @@ void main() {
   });
 
   group('caffeine rules (FR-13)', () {
-    test('CAFFEINE_CUTOFF markers are >=6h before next core SLEEP with <=15% residual', () {
-      final cutoffs = _ofType(blrSfo, ActionType.caffeineCutoff);
-      // FR-13 timing is defined against the next *core* SLEEP (>=3 h).
-      final sleeps =
-          _ofType(
-              blrSfo,
-              ActionType.sleep,
-            ).where((s) => s.endUtcMs - s.startUtcMs >= 3 * _hourMs).toList()
-            ..sort((a, b) => a.startUtcMs.compareTo(b.startUtcMs));
+    test('exactly one CAFFEINE_CUTOFF per core SLEEP, >=6h/<=15% semantics (I1)', () {
+      final cutoffs = _ofType(blrSfo, ActionType.caffeineCutoff)
+        ..sort((a, b) => a.startUtcMs.compareTo(b.startUtcMs));
+      final sleeps = _coreSleeps(blrSfo);
+      expect(sleeps, isNotEmpty);
+      expect(
+        cutoffs.length,
+        sleeps.length,
+        reason: 'one cutoff marker per core sleep (cores=${sleeps.length})',
+      );
+      final cutoffH = SleepCaffeine.fr13CutoffH(
+        doseMg: 80,
+        metabolism: CaffeineMetabolism.normal,
+        bodyWeightKg: 70,
+      );
       final peak = SleepCaffeine.singleDosePeakMgL(
         doseMg: 80,
         metabolism: CaffeineMetabolism.normal,
       );
-      for (final c in cutoffs) {
-        final nextSleep = _firstOrNull(sleeps.where((s) => s.startUtcMs > c.startUtcMs));
-        expect(nextSleep, isNotNull, reason: 'cutoff without a following sleep');
-        final hoursToSleep = (nextSleep!.startUtcMs - c.startUtcMs) / _hourMs;
-        expect(hoursToSleep, greaterThanOrEqualTo(6));
-        // An 80 mg reference dose taken at the cutoff must decay to <=15%
-        // of peak by sleep onset (FR-13 semantics via fr13CutoffH).
-        final residual = SleepCaffeine.concentrationAt(
-          doses: [const CaffeineDose(atH: 0, mg: 80)],
-          atH: hoursToSleep,
-          metabolism: CaffeineMetabolism.normal,
-        );
-        expect(
-          residual / peak,
-          lessThanOrEqualTo(0.15 + 1e-9),
-          reason: 'cutoff at ${c.startUtcMs}',
-        );
+      final prim = _primary(blrSfo);
+      final horizonStart = prim.first.startUtcMs;
+      for (var i = 0; i < sleeps.length; i++) {
+        final core = sleeps[i];
+        final marker = cutoffs[i];
+        final rawMs = core.startUtcMs - (cutoffH * _hourMs).round();
+        final rawFloored = (rawMs ~/ _slotMs) * _slotMs;
+        if (rawFloored >= horizonStart) {
+          // True cutoff instant (may fall inside the previous sleep block):
+          // marker == raw instant, >=6h before onset, <=15% residual.
+          expect(marker.startUtcMs, rawFloored, reason: 'marker for core $i');
+          final hoursToSleep = (core.startUtcMs - marker.startUtcMs) / _hourMs;
+          expect(hoursToSleep, greaterThanOrEqualTo(6), reason: 'core $i');
+          final residual = SleepCaffeine.concentrationAt(
+            doses: [const CaffeineDose(atH: 0, mg: 80)],
+            atH: hoursToSleep,
+            metabolism: CaffeineMetabolism.normal,
+          );
+          expect(residual / peak, lessThanOrEqualTo(0.15 + 1e-9), reason: 'core $i');
+        } else {
+          // Clamped-first-core case (documented): raw cutoff precedes the
+          // horizon, so the marker sits at the first wake slot start.
+          expect(i, 0, reason: 'only the first core sleep can clamp');
+          final firstWake = prim.firstWhere(
+            (b) =>
+                b.type == ActionType.seekLight ||
+                b.type == ActionType.avoidLight ||
+                b.type == ActionType.neutral,
+          );
+          expect(marker.startUtcMs, firstWake.startUtcMs, reason: 'clamped marker');
+        }
       }
+      // Non-emptiness (M8-adjacent): the flagship must actually advise caffeine.
+      expect(_ofType(blrSfo, ActionType.caffeineOk), isNotEmpty);
     });
 
     test('CAFFEINE_OK blocks overlay wake primaries only', () {
@@ -398,6 +436,7 @@ void main() {
         reason: 'expected delay >=2.5h, got $adaptation',
       );
       expect(adaptation, lessThanOrEqualTo(6.0));
+      _expectNoShortPrimaryFragments(r);
     });
   });
 
@@ -472,6 +511,28 @@ void main() {
         expect(match, isNotNull);
         expect(_sameBlock(match!, ob), isTrue, reason: 'prefix block at ${ob.startUtcMs} changed');
       }
+    });
+
+    test('earlier-departure reroute with prior plan throws typed mismatch (I3)', () {
+      // Whole leg shifted one day earlier: the new horizon starts before
+      // the prior plan's coverage, so the covered-overlap freeze contract
+      // cannot hold — the solver must fail loudly, never silently resolve.
+      final earlier = FlightLegUtc(
+        originIata: 'BLR',
+        destIata: 'SFO',
+        depUtcMs: _ms(_dep.subtract(const Duration(days: 1))),
+        arrUtcMs: _ms(_arr.subtract(const Duration(days: 1))),
+        depTzOffsetMin: 330,
+        arrTzOffsetMin: -480,
+        tzdataVersion: '2026a',
+      );
+      final now = _ms(_dep.add(const Duration(hours: 2)));
+      expect(
+        () => solver.solve(
+          _input(legs: [earlier], nowUtcMs: now, replanFromNow: true, priorPlan: blrSfo),
+        ),
+        throwsA(isA<PriorPlanMismatchError>()),
+      );
     });
 
     test('solve is deterministic: identical input gives identical blocks', () {
@@ -698,6 +759,105 @@ void main() {
           reason: 'CAFFEINE_OK must end by the cutoff',
         );
       }
+    });
+
+    test('insertNaps leaves no stubs: middle-only high S in neutral x3 (I2 probe)', () {
+      const t0 = 0;
+      final starts = [for (var i = 0; i < 7; i++) t0 + i * _slotMs];
+      final actions = <ActionType>[
+        ActionType.seekLight,
+        ActionType.seekLight,
+        ActionType.neutral,
+        ActionType.neutral,
+        ActionType.neutral,
+        ActionType.seekLight,
+        ActionType.seekLight,
+      ];
+      final s = [0.1, 0.1, 0.1, 0.9, 0.1, 0.1, 0.1];
+      final result = PostPass.insertNaps(
+        actions: actions,
+        contexts: List.filled(7, ContextEnv.groundDay),
+        slotStartsMs: starts,
+        sleepPressureAtSlotStart: s,
+      );
+      expect(result, actions, reason: 'a nap here would stub both neighbours');
+    });
+
+    test('insertNaps requires >=2 neutral slots on each side (I2)', () {
+      const t0 = 0;
+      final starts = [for (var i = 0; i < 10; i++) t0 + i * _slotMs];
+      final actions = <ActionType>[
+        ActionType.seekLight,
+        ActionType.seekLight,
+        ActionType.neutral,
+        ActionType.neutral,
+        ActionType.neutral,
+        ActionType.neutral,
+        ActionType.neutral,
+        ActionType.neutral,
+        ActionType.seekLight,
+        ActionType.seekLight,
+      ];
+      final s = <double>[for (var i = 0; i < 4; i++) 0.1, 0.9, for (var i = 5; i < 10; i++) 0.1];
+      final result = PostPass.insertNaps(
+        actions: actions,
+        contexts: List.filled(10, ContextEnv.groundDay),
+        slotStartsMs: starts,
+        sleepPressureAtSlotStart: s,
+      );
+      expect(result[4], ActionType.nap);
+      expect(result.sublist(2, 4), everyElement(ActionType.neutral));
+      expect(result.sublist(5, 8), everyElement(ActionType.neutral));
+    });
+
+    test('caffeineBlocks emits cutoff inside previous sleep + clamped first core (I1)', () {
+      const t0 = 0;
+      // Slots: neutral 0..5, sleep core1 6..29, neutral 30..53, sleep
+      // core2 54..77, neutral 78..95. Core2's raw cutoff (~15.6h before
+      // slot54) lands inside core1; core1's raw cutoff precedes horizon.
+      final starts = [for (var i = 0; i < 96; i++) t0 + i * _slotMs];
+      final actions = <ActionType>[
+        for (var i = 0; i < 6; i++) ActionType.neutral,
+        for (var i = 6; i < 30; i++) ActionType.sleep,
+        for (var i = 30; i < 54; i++) ActionType.neutral,
+        for (var i = 54; i < 78; i++) ActionType.sleep,
+        for (var i = 78; i < 96; i++) ActionType.neutral,
+      ];
+      final blocks = PostPass.caffeineBlocks(
+        actions: actions,
+        contexts: List.filled(96, ContextEnv.groundNight),
+        slotStartsMs: starts,
+        sleepPressureAtSlotStart: List.filled(96, 0.9),
+        metabolism: CaffeineMetabolism.normal,
+        bodyWeightKg: 70,
+      );
+      final cutoffs = blocks.where((b) => b.type == ActionType.caffeineCutoff).toList()
+        ..sort((a, b) => a.startUtcMs.compareTo(b.startUtcMs));
+      expect(cutoffs.map((b) => b.startUtcMs), hasLength(2), reason: 'one per core sleep');
+      // Core1 clamped to the first wake slot at/after horizon start (slot 0).
+      expect(cutoffs[0].startUtcMs, starts[0]);
+      // Core2 at its true raw cutoff instant, inside core1's sleep window.
+      final cutoffH = SleepCaffeine.fr13CutoffH(
+        doseMg: 80,
+        metabolism: CaffeineMetabolism.normal,
+        bodyWeightKg: 70,
+      );
+      final expected2 = ((starts[54] - (cutoffH * _hourMs).round()) ~/ _slotMs) * _slotMs;
+      expect(cutoffs[1].startUtcMs, expected2);
+      expect(cutoffs[1].startUtcMs, greaterThanOrEqualTo(starts[6]));
+      expect(cutoffs[1].startUtcMs, lessThan(starts[30]), reason: 'inside core1 sleep');
+      final hoursBefore = (starts[54] - cutoffs[1].startUtcMs) / _hourMs;
+      expect(hoursBefore, greaterThanOrEqualTo(6));
+      final peak = SleepCaffeine.singleDosePeakMgL(
+        doseMg: 80,
+        metabolism: CaffeineMetabolism.normal,
+      );
+      final residual = SleepCaffeine.concentrationAt(
+        doses: [const CaffeineDose(atH: 0, mg: 80)],
+        atH: hoursBefore,
+        metabolism: CaffeineMetabolism.normal,
+      );
+      expect(residual / peak, lessThanOrEqualTo(0.15 + 1e-9));
     });
 
     test('melatoninBlocks drops transit doses, enforces 24h spacing, caps dose', () {
