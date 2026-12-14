@@ -17,6 +17,9 @@ dependencies:
   go_router: ^14.6.0
   material_ui: ^1.13.0
   path_provider: ^2.1.5
+  # Direct use in lib/ (read-only seed opening in airport_database.dart)
+  # and in tool/build_airports_db.dart.
+  sqlite3: ^3.9.3
   sqlite3_flutter_libs: ^0.5.28
   timezone: ^0.10.0
   uuid: ^4.5.1
@@ -32,5 +35,13 @@ dev_dependencies:
     sdk: flutter
   very_good_analysis: ^11.1.0
 
+hooks:
+  user_defines:
+    sqlite3:
+      source: sqlcipher
+
 flutter:
   uses-material-design: true
+  assets:
+    - assets/db/airports_ref_v1.sqlite
+    - assets/copy/guidance_cards_en.json

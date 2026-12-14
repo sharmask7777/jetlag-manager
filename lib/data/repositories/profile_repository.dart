@@ -1,0 +1,114 @@
+import 'dart:convert';
+
+import 'package:drift/drift.dart';
+import 'package:jetlag_manager/data/db/app_database.dart';
+import 'package:jetlag_manager/data/repositories/repository_support.dart';
+
+/// Input for [ProfileRepository.upsert], mirroring `user_profiles` (§3.2)
+/// minus the server-managed `revision`/`updated_at_utc_ms`. Flag fields are
+/// bools here and stored as the schema's INTEGER 0/1 values.
+class ProfileUpsert {
+  const new({
+    required this.sleepStartMin,
+    required this.sleepEndMin,
+    required this.chronotype,
+    required this.ageYears,
+    required this.sex,
+    this.id,
+    this.caffeineMetabolism = 'NORMAL',
+    this.defaultUseMelatonin = false,
+    this.melatoninConsentUtc,
+    this.defaultUseCaffeine = true,
+    this.defaultUsePreTravel = true,
+    this.defaultUseNaps = true,
+    this.displayTzMode = 'AUTO',
+  });
+
+  /// Null generates a fresh UUIDv7 on insert; set to update an existing row.
+  final String? id;
+  final int sleepStartMin;
+  final int sleepEndMin;
+
+  /// EXTREME_MORNING | MODERATE_MORNING | INTERMEDIATE | MODERATE_EVENING |
+  /// EXTREME_EVENING (enforced by the column CHECK).
+  final String chronotype;
+  final int ageYears;
+  final String sex;
+  final String caffeineMetabolism;
+  final bool defaultUseMelatonin;
+  final int? melatoninConsentUtc;
+  final bool defaultUseCaffeine;
+  final bool defaultUsePreTravel;
+  final bool defaultUseNaps;
+  final String displayTzMode;
+}
+
+/// CRUD + sync-outbox enqueue for the local user profile (FR-01/FR-02).
+class ProfileRepository {
+  new(AppDatabase db, {NowUtcMsProvider? nowUtcMs, IdGenerator? newId})
+    : _db = db,
+      _outbox = OutboxWriter(db, nowUtcMs: nowUtcMs, newId: newId),
+      _newId = newId ?? newUuidV7;
+
+  final AppDatabase _db;
+  final OutboxWriter _outbox;
+  final IdGenerator _newId;
+
+  /// Inserts a new profile (revision 1) or replaces the row with
+  /// [ProfileUpsert.id] (revision +1), atomically with its PROFILE/UPSERT
+  /// sync-outbox row. Returns the stored row.
+  Future<UserProfile> upsert(ProfileUpsert value) {
+    return _db.transaction(() async {
+      final now = _outbox.now();
+      final id = value.id ?? _newId();
+      final existing = await get(id);
+      final revision = (existing?.revision ?? 0) + 1;
+      final companion = UserProfilesCompanion.insert(
+        id: id,
+        sleepStartMin: value.sleepStartMin,
+        sleepEndMin: value.sleepEndMin,
+        chronotype: value.chronotype,
+        ageYears: value.ageYears,
+        sex: value.sex,
+        caffeineMetabolism: Value(value.caffeineMetabolism),
+        defaultUseMelatonin: Value(flagToInt(value.defaultUseMelatonin)),
+        melatoninConsentUtc: Value(value.melatoninConsentUtc),
+        defaultUseCaffeine: Value(flagToInt(value.defaultUseCaffeine)),
+        defaultUsePreTravel: Value(flagToInt(value.defaultUsePreTravel)),
+        defaultUseNaps: Value(flagToInt(value.defaultUseNaps)),
+        displayTzMode: Value(value.displayTzMode),
+        revision: Value(revision),
+        updatedAtUtcMs: now,
+      );
+      if (existing == null) {
+        await _db.into(_db.userProfiles).insert(companion);
+      } else {
+        await (_db.update(_db.userProfiles)..where((row) => row.id.equals(id))).write(companion);
+      }
+      // Invariant: the row was just inserted/updated above in this transaction.
+      final stored = (await get(id))!;
+      await _outbox.enqueue(
+        entityType: 'PROFILE',
+        entityId: id,
+        operation: 'UPSERT',
+        payloadJson: jsonEncode(stored.toJson()),
+      );
+      return stored;
+    });
+  }
+
+  /// The profile with [id], or null when absent.
+  Future<UserProfile?> get(String id) {
+    return (_db.select(_db.userProfiles)..where((row) => row.id.equals(id))).getSingleOrNull();
+  }
+
+  /// The (single, local-first) profile row, or null before onboarding.
+  Future<UserProfile?> getSingle() {
+    return _db.select(_db.userProfiles).getSingleOrNull();
+  }
+
+  /// Reactive profile by id (null when absent).
+  Stream<UserProfile?> watch(String id) {
+    return (_db.select(_db.userProfiles)..where((row) => row.id.equals(id))).watchSingleOrNull();
+  }
+}

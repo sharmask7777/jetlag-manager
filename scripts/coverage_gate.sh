@@ -11,6 +11,13 @@
 #   engine package-local report: every DA record counts toward the engine floor. Used by
 #          scripts/package_gate.sh on packages/circadian_engine/coverage/lcov.info.
 #
+# Generated files (*.g.dart, *.freezed.dart, *.gr.dart, *.pb.dart, *.mapper.dart — the same
+# suffixes analysis_options.yaml excludes from the analyzer) are not counted: their many
+# boilerplate lines (e.g. drift's generated table/row classes) are machine-written, so
+# counting them would measure the generator, not the hand-written code the floor protects.
+# Declarative drift schema files additionally use // coverage:ignore-start/end around the
+# table declarations for the same reason; their executable logic stays counted.
+#
 # Usage: scripts/coverage_gate.sh [lcov-file]   (default: coverage/lcov.info)
 # Env overrides (used by the gate tests): OVERALL_MIN, ENGINE_MIN, ENGINE_DIR, LCOV_SCOPE.
 set -euo pipefail
@@ -40,8 +47,12 @@ fi
 # for the circadian engine subtree. Paths in lcov are absolute; match on the suffix.
 read -r covered total engine_covered engine_total < <(
   awk -v prefix="${ENGINE_PREFIX}" '
-    /^SF:/ { file = substr($0, 4) }
-    /^DA:/ {
+    /^SF:/ {
+      file = substr($0, 4)
+      skip = (file ~ /\.g\.dart$/ || file ~ /\.freezed\.dart$/ || file ~ /\.gr\.dart$/ ||
+              file ~ /\.pb\.dart$/ || file ~ /\.mapper\.dart$/)
+    }
+    /^DA:/ && !skip {
       split(substr($0, 4), fields, ",")
       hits = fields[2] + 0
       total++

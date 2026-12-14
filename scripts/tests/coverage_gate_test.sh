@@ -136,6 +136,31 @@ expect_exit 0 'engine scope 95% package passes' "${WORK}/pkg_ok.info" \
 expect_exit 1 'engine scope with no DA records fails loudly' "${WORK}/empty.info" \
   env LCOV_SCOPE=engine ENGINE_DIR="${WORK}/no_engine_here" "${GATE}"
 
+# 13. Generated *.g.dart records are excluded (mirrors the analyzer exclude list):
+# 9/10 hand-written hits pass even with 0/100 generated hits alongside.
+{
+  printf 'SF:%s/lib/main.dart\n' "${WORK}"
+  for ((i = 0; i < 10; i++)); do
+    hits=0
+    if [[ "${i}" -lt 9 ]]; then hits=1; fi
+    printf 'DA:%d,%d\n' "$((i + 1))" "${hits}"
+  done
+  printf 'end_of_record\nSF:%s/lib/data/db/app_database.g.dart\n' "${WORK}"
+  for ((i = 0; i < 100; i++)); do
+    printf 'DA:%d,0\n' "$((i + 1))"
+  done
+  printf 'end_of_record\n'
+} >"${WORK}/with_generated.info"
+expect_exit 0 'generated .g.dart records excluded from the floor' "${WORK}/with_generated.info" \
+  env LCOV_SCOPE=root ENGINE_DIR="${WORK}/no_engine_here" "${GATE}"
+
+# 14. An lcov with ONLY generated records counts as no records and fails loudly.
+{
+  printf 'SF:%s/lib/data/db/app_database.g.dart\nDA:1,1\nend_of_record\n' "${WORK}"
+} >"${WORK}/only_generated.info"
+expect_exit 1 'only-generated lcov fails loudly' "${WORK}/only_generated.info" \
+  env LCOV_SCOPE=root ENGINE_DIR="${WORK}/no_engine_here" "${GATE}"
+
 if [[ "${failures}" -ne 0 ]]; then
   printf '\n%d coverage gate test(s) failed\n' "${failures}" >&2
   exit 1

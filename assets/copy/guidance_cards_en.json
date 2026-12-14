@@ -1,0 +1,210 @@
+{
+  "_meta": {
+    "status": "DRAFT - pending user clinical review",
+    "locale": "en",
+    "version": 1,
+    "source": "Authored from jetlag-manager-specs.md sections 1-2 (FR-09 to FR-17) for the FR-16 education cards. DRAFT: clinical review by the user is still pending before any medical claim is made."
+  },
+  "cards": {
+    "SEEK_LIGHT_GROUND_DAY": {
+      "instruction": "Get outside into daylight, or sit by the brightest window available. Aim for outdoor daylight where the plan calls for strong light.",
+      "why_now": "Bright light at this circadian phase sends a strong timing signal through retinal photoreceptors (Process L) that shifts the master clock in the direction your plan needs and anchors alertness.",
+      "tips": [
+        "Outdoor daylight is far brighter than indoor lighting, even on a cloudy day.",
+        "A short walk works better than staring at a lamp indoors.",
+        "Leave sunglasses off during this block."
+      ]
+    },
+    "SEEK_LIGHT_GROUND_NIGHT": {
+      "instruction": "When it is dark outside, use the brightest indoor light you can: overhead lights on, curtains open to lit streets, or a bright desk lamp close to your face.",
+      "why_now": "At night the achievable light is indoor-level, but sustained bright light still drives the photic signal that moves your clock toward the target schedule.",
+      "tips": [
+        "Sit near the brightest lamp in the room rather than in a dim corner.",
+        "Avoid scrolling in a dark room with only a phone screen for light."
+      ]
+    },
+    "SEEK_LIGHT_IN_FLIGHT": {
+      "instruction": "Open your window shade, use the reading light, and look towards the cabin light. If you can, choose a window seat row with light coming in.",
+      "why_now": "In-flight ambient light is capped by the cabin environment, so every extra lux you admit helps the light signal reach the level the plan assumes.",
+      "tips": [
+        "Ask the crew before opening a shade fully during cabin rest periods.",
+        "A window seat or an aisle seat facing the light both work; darkness does not."
+      ]
+    },
+    "SEEK_LIGHT_AIRPORT_TRANSIT": {
+      "instruction": "Walk through the brightest parts of the terminal and sit near windows or bright lighting while you wait.",
+      "why_now": "Terminal lighting during transit is your main light source; seeking it keeps the photic drive aligned with the plan instead of idling in a dim gate area.",
+      "tips": [
+        "Pick a gate seat by the windows rather than in a dim lounge corner.",
+        "A short brisk walk beats sitting still in low light."
+      ]
+    },
+    "AVOID_LIGHT_GROUND_DAY": {
+      "instruction": "Keep light dim: stay indoors away from windows, wear dark sunglasses if you must go out, and avoid bright screens close to your face.",
+      "why_now": "Light at this phase would push your clock the wrong way and suppress your body's own evening melatonin rise. Darkness preserves the shift direction the plan is building.",
+      "tips": [
+        "Sunglasses are a feature, not a fashion choice, during this block.",
+        "Step outside only when needed and keep trips brief."
+      ]
+    },
+    "AVOID_LIGHT_GROUND_NIGHT": {
+      "instruction": "Keep the room dim: use low lamps instead of overheads, and bring screens down to low brightness at arm's length.",
+      "why_now": "Even ordinary room light at night can blunt melatonin onset and fight the darkness signal your plan is using to move the clock.",
+      "tips": [
+        "Warm, dim lamp light is easier on the signal than bright white ceiling lights.",
+        "If you wake during this block, keep lights off and screens dark."
+      ]
+    },
+    "AVOID_LIGHT_IN_FLIGHT": {
+      "instruction": "Close the window shade, turn the reading light off, and use an eye mask if cabin light or screens are bright around you.",
+      "why_now": "Cabin light during this block would send a wake-up timing signal at exactly the phase where the plan needs darkness to protect sleep pressure and melatonin.",
+      "tips": [
+        "An eye mask is more reliable than hoping the cabin goes dark.",
+        "Point partner screens away or ask for the shade to stay closed."
+      ]
+    },
+    "AVOID_LIGHT_AIRPORT_TRANSIT": {
+      "instruction": "Avoid bright light where you safely can: choose a dimmer waiting area, wear sunglasses indoors, and keep the eye mask ready. Never wear dark glasses while walking through crowds or stairs.",
+      "why_now": "Bright terminal light during transit would counteract the darkness block, but safety comes first: take the dimmer route, do not obscure your vision while moving.",
+      "tips": [
+        "Sunglasses while seated are fine; take them off to walk through busy areas.",
+        "Lower screen brightness while you wait."
+      ]
+    },
+    "SLEEP_GROUND_NIGHT": {
+      "instruction": "Sleep now in a dark, cool room. Use an eye mask or blackout curtains if any light leaks in.",
+      "why_now": "This is your core sleep block: total darkness protects endogenous melatonin and lets sleep pressure dissipate on the schedule the plan is anchoring to.",
+      "tips": [
+        "If unable to sleep, remain in darkness / keep eye mask on",
+        "Keep the room cool and the phone face-down far from the bed."
+      ],
+      "fallback": "If unable to sleep, remain in darkness / keep eye mask on"
+    },
+    "SLEEP_IN_FLIGHT": {
+      "instruction": "Recline, close the shade, put the eye mask on and sleep. Keep the reading light off.",
+      "why_now": "In-flight sleep during this block discharges sleep pressure at the planned rate while darkness keeps the circadian dark signal intact despite cabin bustle.",
+      "tips": [
+        "If unable to sleep, remain in darkness / keep eye mask on",
+        "Earplugs or noise-cancelling headphones protect the block from cabin noise."
+      ],
+      "fallback": "If unable to sleep, remain in darkness / keep eye mask on"
+    },
+    "SLEEP_GROUND_DAY": {
+      "instruction": "Sleep now even though it is daytime outside: blackout curtains or an eye mask, cool room, phone silenced.",
+      "why_now": "Your plan sometimes places core sleep in local daytime after a long-haul crossing. The darkness signal, not the clock on the wall, is what the engine is using.",
+      "tips": [
+        "If unable to sleep, remain in darkness / keep eye mask on",
+        "Tell contacts you are on a sleep block so calls do not interrupt it.",
+        "Keep the room dark for the whole block, not just until you first drift off."
+      ],
+      "fallback": "If unable to sleep, remain in darkness / keep eye mask on"
+    },
+    "NAP_GROUND_DAY": {
+      "instruction": "Take this short planned nap now (20-30 minutes, or the full-cycle length shown), in dim light, before the nap window closes.",
+      "why_now": "The engine only inserts naps when modeled sleep pressure is high and the nap ends well before your next core sleep, so a short nap lowers pressure without stealing tonight's sleep.",
+      "tips": [
+        "Set an alarm for the end of the block; dozing past it blunts the benefit.",
+        "Dim light and an eye mask help you actually reach light sleep quickly.",
+        "A chair recline is fine; lying flat in bed makes oversleeping more likely."
+      ]
+    },
+    "NAP_IN_FLIGHT": {
+      "instruction": "Take the planned short nap in your seat: mask on, shade closed, alarm set for the block length.",
+      "why_now": "In-flight naps are placed only when sleep pressure is high enough to need relief and far from the next core sleep block, so this nap supports alertness without destabilizing the plan.",
+      "tips": [
+        "If unable to sleep, remain in darkness / keep eye mask on",
+        "Keep the nap to the block shown; long unplanned dozes count against tonight's sleep."
+      ]
+    },
+    "MELATONIN_GROUND_NIGHT": {
+      "instruction": "Take the dose shown (immediate-release, melatonin only) now, then keep light dim. Do not drive or drink alcohol for 8 hours after taking it.",
+      "why_now": "Timed in the productive window a few hours before habitual bedtime (advance) or shortly after habitual wake time (delay), melatonin produces a clean phase-shift pulse peaking about 45-60 minutes after the dose.",
+      "tips": [
+        "More is not better: the plan already caps the dose; take exactly what is shown.",
+        "If this is your first melatonin use, review the contraindications (pregnancy, anticoagulants/SSRIs) before confirming.",
+        "Keep lights dim after the dose so light does not cancel the signal."
+      ]
+    },
+    "MELATONIN_GROUND_DAY": {
+      "instruction": "Take the small dose shown now, stay in dim light, and do not drive for 8 hours afterwards.",
+      "why_now": "A daytime dose is only scheduled inside the productive phase window, where even a low dose nudges the clock the way the plan intends; outside that window melatonin would push the wrong way.",
+      "tips": [
+        "The dose is capped small when it sits more than 2 hours before a sleep block; do not top it up.",
+        "Plan transport so you are not the driver after the dose."
+      ]
+    },
+    "MELATONIN_IN_FLIGHT": {
+      "instruction": "Take the dose shown during the flight, then put the mask on and keep light low. The crew rules still apply: no driving after landing for 8 hours from the dose.",
+      "why_now": "In-flight dosing is allowed (unlike airport transit or take-off/landing) because the timing relative to your target bedtime is what matters, and the cabin keeps distractions low.",
+      "tips": [
+        "Take it with a small sip of water when the marker appears, not at meal service by habit.",
+        "Extended-release tablets blur the timing pulse; the plan assumes immediate-release."
+      ]
+    },
+    "CAFFEINE_OK_IN_FLIGHT": {
+      "instruction": "Caffeine is allowed in this window: small repeated doses (about 0.6 mg/kg every 2 hours, e.g. a coffee or tea) rather than one large one.",
+      "why_now": "During high-sleepiness wake blocks, caffeine antagonizes adenosine receptors and temporarily lowers effective sleep pressure, keeping you alert until the next planned sleep or light block.",
+      "tips": [
+        "Small and repeated beats one huge coffee: steadier alertness, less jitter.",
+        "Stop well before the caffeine cutoff time shown in your plan.",
+        "Count energy drinks and cola as caffeine too."
+      ]
+    },
+    "CAFFEINE_OK_GROUND_DAY": {
+      "instruction": "Caffeine is allowed now in small repeated doses. Keep total intake inside the window the plan shows.",
+      "why_now": "This daytime window is when caffeine helps most: modeled plasma levels support alertness during high sleep pressure without carrying enough residue into the next sleep block to fragment it.",
+      "tips": [
+        "Roughly 0.6 mg/kg every 2 hours is the modeled pattern; a typical coffee is about 80 mg.",
+        "Water alongside caffeine helps with the dehydration of travel days."
+      ]
+    },
+    "CAFFEINE_CUTOFF_GROUND_NIGHT": {
+      "instruction": "No more caffeine after this point. Switch to decaf or water.",
+      "why_now": "The cutoff is placed so that modeled plasma caffeine decays to at most 15% of peak by your next core sleep (at least 6 hours ahead), protecting sleep onset and depth.",
+      "tips": [
+        "Chocolate, tea, cola and painkillers with caffeine count after the cutoff too.",
+        "If you are a slow metabolizer your cutoff appears earlier; that is deliberate."
+      ]
+    },
+    "CAFFEINE_CUTOFF_IN_FLIGHT": {
+      "instruction": "Caffeine ends here for this flight: decline the coffee service from this point on.",
+      "why_now": "With cabin sleep ahead, late caffeine would still be circulating at sleep onset and would lighten the sleep the plan is counting on.",
+      "tips": [
+        "A small decaf or water keeps the ritual without the stimulant.",
+        "Tell travel companions you are past cutoff so they do not hand you a coffee."
+      ]
+    },
+    "CAFFEINE_CUTOFF_GROUND_DAY": {
+      "instruction": "Stop caffeine here. Anything caffeinated from now on works against the upcoming sleep block.",
+      "why_now": "The cutoff guarantees plasma caffeine is down to a small fraction of peak by sleep onset (minimum 6 hours), accounting for your metabolism setting (fast, normal or slow).",
+      "tips": [
+        "Check labels: some teas and sodas carry a full coffee's worth.",
+        "The earlier cutoff for slow metabolizers is modeled, not a penalty."
+      ]
+    },
+    "NEUTRAL_GROUND_DAY": {
+      "instruction": "No special light instruction right now: normal ambient light and normal activity are fine.",
+      "why_now": "At this phase the engine is not trying to move your clock, so ordinary light is harmless and the plan spends its effort on the surrounding blocks.",
+      "tips": [
+        "Normal daylight exposure during neutral blocks is fine; do not hide from windows.",
+        "Use the time for meals, walking and daylight errands."
+      ]
+    },
+    "NEUTRAL_IN_FLIGHT": {
+      "instruction": "Relax in normal cabin light: read, watch something, stretch when you can.",
+      "why_now": "This in-flight segment needs no photic intervention, so the plan leaves light unmanaged and focuses shifting effort on the blocks before and after.",
+      "tips": [
+        "Getting up to walk periodically helps more than any light trick here.",
+        "Hydrate steadily through the flight."
+      ]
+    },
+    "NEUTRAL_AIRPORT_TRANSIT": {
+      "instruction": "Normal transit behaviour: get to the gate, keep belongings handy, ambient terminal light is fine.",
+      "why_now": "During this transit window the plan is not using light as an intervention, so you can simply focus on making the connection comfortably.",
+      "tips": [
+        "Note the next block in your plan before boarding so there are no surprises.",
+        "A short walk around the terminal beats sitting still."
+      ]
+    }
+  }
+}

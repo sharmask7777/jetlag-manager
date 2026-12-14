@@ -79,6 +79,9 @@ Notes:
   `engine` (package report, every record counts toward the 95% floor), `all` (default, both
   when engine records are present). `check.sh` uses `root` for the app and the package gate
   uses `engine` per package.
+- Coverage counts hand-written code only: generated files (`*.g.dart` etc., the same suffixes
+  the analyzer excludes) are skipped by `coverage_gate.sh`, and declarative Drift schema
+  declarations use `// coverage:ignore-start/end` (their executable logic stays counted).
 - `public_member_api_docs` is off because this is an app, not a published package;
   `lines_longer_than_80_chars` is off because the formatter standard here is 100 columns.
 - Generated files (`*.g.dart`, `*.freezed.dart`, `*.gr.dart`, `*.pb.dart`, `*.mapper.dart`,
@@ -122,16 +125,58 @@ run` to stay true:
 | :--- | :--- | :--- | :--- |
 | `workmanager` | `^0.5.2` | `^0.10.10` | 0.5.2 does not compile on Flutter 3.50: `WorkmanagerPlugin.kt` references `PluginRegistrantCallback`, removed from the engine (`flutter build apk --debug` fails). Same background-top-up capability, current API. |
 | `flutter_local_notifications` | `^18.0.0` | `^18.0.0` (18.0.1) | Unchanged, but Android needs Java 8+ API desugaring: `isCoreLibraryDesugaringEnabled = true` plus `coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")` in `android/app/build.gradle.kts`. |
+| `sqlcipher_flutter_libs` | spec §5 / design §9a | `sqlite3` hooks `source: sqlcipher` | `sqlcipher_flutter_libs` is end-of-life (0.7.0+eol is a stub pointing at `package:sqlite3` 3.x). The supported setup selects SQLCipher NFR-06 encryption through pubspec `hooks.user_defines.sqlite3.source: sqlcipher`; verified on this host: `PRAGMA cipher_version` non-empty, keyed DB header is not `SQLite format 3`, wrong/no key fails to read, debug APK bundles `libsqlcipher.so` for all ABIs. |
 
 Android debug build is verified locally (`flutter build apk --debug`) because the CI
 `android-build` job would otherwise be red on the first PR.
 
+## Data layer (Task 7)
+
+Two Drift databases, per spec §3: the writable user DB (`lib/data/db/app_database.dart`,
+§3.2 tables, WAL, UUIDv7 PKs, FK cascades) and the read-only airport reference DB
+(`lib/data/db/airport_database.dart`, §3.1, opened with SQLite `mode=ro` after copying the
+bundled asset to a writable path). Repositories (`lib/data/repositories/`) own all writes:
+trip/profile/plan mutations bump `revision`, replace legs/plans inside one transaction and
+enqueue `sync_outbox` rows atomically.
+
+Always open the user DB through `AppDatabase.forFile` / `AppDatabase.memory` / `AppDatabase.open`,
+never a bare `NativeDatabase`: `PRAGMA foreign_keys` is a no-op inside drift's migration
+transaction, so the factories apply pragmas in the executor `setup` callback where they take
+effect (the test suite asserts `foreign_keys = 1` and cascade deletes).
+
+The airport seed is generated, not hand-maintained as a binary:
+
+```sh
+dart run tool/build_airports_db.dart   # tool/airports_seed.json -> assets/db/airports_ref_v1.sqlite
+```
+
+328 curated major airports (61,440 bytes, well under the 4 MB NFR-03 budget), validated at
+build time for IATA uniqueness, coordinate ranges and IANA zones resolvable by the bundled
+tzdata. Zone names follow the bundled tzdata exactly (e.g. `America/Godthab`, `Asia/Rangoon`).
+A full-world import is a documented follow-up. Guidance copy lives in
+`assets/copy/guidance_cards_en.json` and is **DRAFT pending user clinical review**.
+
+### NFR-06 status (encryption at rest)
+
+- Android: **active when a key is supplied** through the `DbKeyProvider` seam
+  (`AppDatabase.open(file, keyProvider: ..., sqlCipher: true)`). A test asserts the keyed DB
+  is unreadable with a wrong or missing key, and another asserts `PRAGMA cipher_version` is
+  non-empty so a silent fallback to plain SQLite cannot fake encryption.
+- **Pending Task 10 wiring (loud gap):** the production Keystore-backed `DbKeyProvider` and the
+  `sqlCipher: true` call site in app bootstrap do not exist yet; the default no-key path opens
+  plaintext and is for tests/dev only. Passing a key without the SQLCipher assertion throws
+  instead of silently storing plaintext.
+- iOS: `applyIosFileProtection` (`lib/data/db/db_key_provider.dart`) is the documented hook for
+  `NSFileProtectionCompleteUntilFirstUserAuthentication`; it throws loudly until the native
+  `jetlag_manager/file_protection` handler is registered in `ios/Runner` (Task 10).
+
 ## Repository layout
 
 ```text
-lib/                 Flutter app (main.dart placeholder until the UI tasks land)
-test/                widget/unit tests, including test/tool for the gate tooling
-tool/                cognitive-complexity gate (analyzer-based, no runtime deps)
+lib/                 Flutter app (main.dart placeholder until the UI tasks land) + core/time + data layer
+test/                widget/unit tests, including test/tool for the gate tooling and test/data
+tool/                cognitive-complexity gate (analyzer-based, no runtime deps) + airport seed generator
+assets/              bundled airport seed DB + DRAFT guidance cards (en)
 scripts/             check.sh, coverage_gate.sh, complexity.sh, gate self-tests
 .githooks/           pre-commit, pre-push (installed by make hooks)
 .github/workflows/   ci.yml, e2e.yml
