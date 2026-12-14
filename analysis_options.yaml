@@ -1,0 +1,37 @@
+include: package:very_good_analysis/analysis_options.11.1.0.yaml
+
+analyzer:
+  language:
+    strict-casts: true
+    strict-inference: true
+    strict-raw-types: true
+  exclude:
+    - build/**
+    - .dart_tool/**
+    - android/**
+    - ios/**
+    - macos/**
+    - linux/**
+    - windows/**
+    - web/**
+    - lib/generated/**
+    - "**/*.g.dart"
+    - "**/*.freezed.dart"
+    - "**/*.gr.dart"
+    - "**/*.pb.dart"
+    - "**/*.mapper.dart"
+
+linter:
+  rules:
+    # Project formatter standard is 100 columns (design §6), so the 80-column lint is off.
+    lines_longer_than_80_chars: false
+    # This is a shipping application, not a published package: there is no public API
+    # contract to document. Behaviour is covered by tests and review instead.
+    public_member_api_docs: false
+    # Generated paths are excluded above; these two stay on everywhere else.
+    always_put_required_named_parameters_first: true
+    avoid_redundant_argument_values: true
+
+formatter:
+  page_width: 100
+  trailing_commas: automate

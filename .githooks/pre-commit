@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Fast local gate: format the staged Dart files, re-stage them, then analyze the project.
+# Install with `make hooks` (sets core.hooksPath=.githooks).
+set -euo pipefail
+
+ROOT="$(git rev-parse --show-toplevel)"
+cd "${ROOT}"
+
+export PATH="${HOME}/flutter/bin:${HOME}/Library/Android/sdk/platform-tools:${PATH}"
+
+staged=()
+while IFS= read -r -d '' file; do
+  staged+=("${file}")
+done < <(git diff --cached --name-only -z --diff-filter=ACMR -- '*.dart')
+
+if [[ "${#staged[@]}" -eq 0 ]]; then
+  exit 0
+fi
+
+command -v dart >/dev/null 2>&1 || {
+  printf 'pre-commit: dart not found on PATH (expected %s/flutter/bin)\n' "${HOME}" >&2
+  exit 1
+}
+
+printf 'pre-commit: formatting %d staged Dart file(s) at 100 columns\n' "${#staged[@]}"
+dart format --line-length 100 "${staged[@]}"
+git add -- "${staged[@]}"
+
+printf 'pre-commit: flutter analyze --fatal-infos\n'
+flutter analyze --fatal-infos
