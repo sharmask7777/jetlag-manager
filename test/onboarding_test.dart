@@ -66,6 +66,14 @@ Future<void> pumpApp(WidgetTester tester, AppDatabase db, {String? initialLocati
     ),
   );
   await tester.pumpAndSettle();
+  // Drain pending drift-stream timers before the binding's invariant
+  // check: tests that end on the trips list (Task 9 watch stream) leave a
+  // scheduled stream-dispatch timer unless the tree is unmounted and fake
+  // time advanced past it.
+  addTearDown(() async {
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 1));
+  });
 }
 
 Future<UserProfile> seedProfile(AppDatabase db) {
@@ -98,7 +106,7 @@ void main() {
       await pumpApp(tester, db);
 
       expect(find.byKey(const ValueKey('onboarding_age')), findsOneWidget);
-      expect(find.text('Trip builder coming soon — Task 9'), findsNothing);
+      expect(find.text('No trips yet'), findsNothing);
     });
 
     testWidgets('no profile redirects /trips to onboarding', (tester) async {
@@ -107,11 +115,11 @@ void main() {
       expect(find.byKey(const ValueKey('onboarding_age')), findsOneWidget);
     });
 
-    testWidgets('existing profile redirects root to trips stub', (tester) async {
+    testWidgets('existing profile redirects root to trips list', (tester) async {
       await seedProfile(db);
       await pumpApp(tester, db);
 
-      expect(find.text('Trip builder coming soon — Task 9'), findsOneWidget);
+      expect(find.text('No trips yet'), findsOneWidget);
       expect(byId('trips_create'), findsOneWidget);
     });
 
@@ -158,7 +166,7 @@ void main() {
       await tapId(tester, 'naps_toggle');
       await tapId(tester, 'onboarding_save');
 
-      expect(find.text('Trip builder coming soon — Task 9'), findsOneWidget);
+      expect(find.text('No trips yet'), findsOneWidget);
       final profile = await ProfileRepository(db).getSingle();
       expect(profile, isNotNull);
       expect(profile!.sleepStartMin, 1350);
@@ -412,7 +420,7 @@ void main() {
       expect(find.text('Melatonin safety check'), findsOneWidget);
       await tapId(tester, 'consent_acknowledge');
 
-      expect(find.text('Trip builder coming soon — Task 9'), findsOneWidget);
+      expect(find.text('No trips yet'), findsOneWidget);
       stored = await profiles.getSingle();
       expect(stored!.defaultUseMelatonin, 1);
       expect(stored.melatoninConsentUtc, _fixedNowMs);
@@ -420,7 +428,7 @@ void main() {
     });
   });
 
-  group('router placeholder routes (stubs for Tasks 9/10/13)', () {
+  group('router routes (Task 9 builder, stubs for Tasks 10/13)', () {
     late AppDatabase db;
 
     setUp(() {
@@ -428,12 +436,11 @@ void main() {
       addTearDown(db.close);
     });
 
-    testWidgets('trip detail stub shows trip id', (tester) async {
+    testWidgets('unknown trip id shows trip not found in the builder', (tester) async {
       await seedProfile(db);
       await pumpApp(tester, db, initialLocation: '/trips/trip-123');
 
-      expect(find.textContaining('trip-123'), findsOneWidget);
-      expect(find.textContaining('Task 9'), findsOneWidget);
+      expect(find.text('Trip not found'), findsOneWidget);
     });
 
     testWidgets('plan stub shows trip id', (tester) async {

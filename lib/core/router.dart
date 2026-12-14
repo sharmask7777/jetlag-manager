@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:jetlag_manager/core/providers.dart';
 import 'package:jetlag_manager/features/onboarding/onboarding_screen.dart';
 import 'package:jetlag_manager/features/placeholder_screens.dart';
+import 'package:jetlag_manager/features/trip_builder/trip_builder_screen.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Whether any user profile exists yet. Checked on every navigation so the
@@ -16,9 +17,11 @@ typedef HasProfile = Future<bool> Function();
 /// - `/onboarding` is always reachable (creating or editing the profile);
 /// - every other route requires a profile and redirects to `/onboarding`
 ///   until one is saved, because trips/plans/surveys hang off the profile;
-/// - `/trips`, `/trips/:id`, `/trips/:id/plan`, `/survey/:planId` are inert
-///   placeholder screens until Tasks 9 (trip builder), 10 (plan/timeline)
-///   and 13 (survey) replace them — see `placeholder_screens.dart`.
+/// - `/trips` is the Task 9 trips list; `/trips/new` creates and
+///   `/trips/:id` edits a trip (Task 9 trip builder);
+/// - `/trips/:id/plan` and `/survey/:planId` are inert placeholder screens
+///   until Tasks 10 (plan/timeline) and 13 (survey) replace them — see
+///   `placeholder_screens.dart`.
 GoRouter createAppRouter({required HasProfile hasProfile, String initialLocation = '/'}) {
   return GoRouter(
     initialLocation: initialLocation,
@@ -35,9 +38,10 @@ GoRouter createAppRouter({required HasProfile hasProfile, String initialLocation
     routes: [
       GoRoute(path: '/onboarding', builder: (context, state) => const OnboardingScreen()),
       GoRoute(path: '/trips', builder: (context, state) => const TripsListScreen()),
+      GoRoute(path: '/trips/new', builder: (context, state) => const TripBuilderScreen()),
       GoRoute(
         path: '/trips/:id',
-        builder: (context, state) => TripDetailScreen(tripId: state.pathParameters['id']!),
+        builder: (context, state) => TripBuilderScreen(tripId: state.pathParameters['id']),
       ),
       GoRoute(
         path: '/trips/:id/plan',

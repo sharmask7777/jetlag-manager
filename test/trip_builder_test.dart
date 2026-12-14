@@ -1,0 +1,886 @@
+import 'dart:io';
+
+import 'package:drift/native.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:jetlag_manager/app.dart';
+import 'package:jetlag_manager/core/providers.dart';
+import 'package:jetlag_manager/core/router.dart';
+import 'package:jetlag_manager/core/time/dst_validation.dart';
+import 'package:jetlag_manager/core/time/tz_resolver.dart';
+import 'package:jetlag_manager/data/db/airport_database.dart';
+import 'package:jetlag_manager/data/db/app_database.dart';
+import 'package:jetlag_manager/data/repositories/airport_repository.dart';
+import 'package:jetlag_manager/data/repositories/profile_repository.dart';
+import 'package:jetlag_manager/data/repositories/trip_repository.dart';
+import 'package:jetlag_manager/data/sync/flight_lookup_service.dart';
+import 'package:jetlag_manager/features/trip_builder/trip_builder_screen.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:sqlite3/sqlite3.dart' as sqlite3pkg;
+
+Finder byId(String id) =>
+    find.byWidgetPredicate((widget) => widget is Semantics && widget.properties.identifier == id);
+
+/// Bounded pumpAndSettle: the unbounded default (10 fake minutes) turns a
+/// never-settling frame schedule into a multi-minute real-time hang.
+Future<void> settle(WidgetTester tester) {
+  return tester.pumpAndSettle(
+    const Duration(milliseconds: 100),
+    EnginePhase.sendSemanticsUpdate,
+    const Duration(seconds: 30),
+  );
+}
+
+/// ensureVisible's scroll animation is ticker-driven, so awaiting it
+/// without pumping deadlocks in fake-async when the target sits below
+/// the fold (the second leg form, trip_save). Kick it off, pump until
+/// settled, then await its completion.
+Future<void> ensureVisibleSlow(WidgetTester tester, Finder finder) async {
+  final visible = tester.ensureVisible(finder);
+  await settle(tester);
+  await visible;
+}
+
+Future<void> tapId(WidgetTester tester, String id) async {
+  final finder = byId(id);
+  await ensureVisibleSlow(tester, finder);
+  await tester.tap(finder);
+  await settle(tester);
+}
+
+Future<void> enterByKey(WidgetTester tester, String key, String text) async {
+  final finder = find.descendant(
+    of: find.byKey(ValueKey(key)),
+    matching: find.byType(EditableText),
+  );
+  await ensureVisibleSlow(tester, finder);
+  await tester.enterText(finder, text);
+  await settle(tester);
+}
+
+String fieldText(WidgetTester tester, String key) {
+  // EditableText sits below both TextFormField (keyed) and plain TextField
+  // (keyed) subtrees, so this works for every field kind in the builder.
+  return tester
+      .widget<EditableText>(
+        find.descendant(of: find.byKey(ValueKey(key)), matching: find.byType(EditableText)),
+      )
+      .controller
+      .text;
+}
+
+AirportDatabase makeAirportDb() {
+  final raw = sqlite3pkg.sqlite3.openInMemory()
+    ..execute('''
+    CREATE TABLE airports (
+      iata_code TEXT PRIMARY KEY CHECK (length(iata_code) = 3),
+      icao_code TEXT,
+      name TEXT NOT NULL,
+      city TEXT NOT NULL,
+      country_iso2 TEXT NOT NULL,
+      latitude REAL NOT NULL CHECK (latitude BETWEEN -90.0 AND 90.0),
+      longitude REAL NOT NULL CHECK (longitude BETWEEN -180.0 AND 180.0),
+      iana_timezone TEXT NOT NULL,
+      data_version INTEGER NOT NULL
+    );
+    ''')
+    ..execute(
+      'INSERT INTO airports VALUES '
+      " ('BLR','VOBL','Kempegowda International Airport','Bengaluru','IN',13.1986,77.7066,'Asia/Kolkata',1),"
+      " ('SFO','KSFO','San Francisco International','San Francisco','US',37.6213,-122.379,'America/Los_Angeles',1),"
+      " ('JFK','KJFK','John F. Kennedy International','New York','US',40.6413,-73.7781,'America/New_York',1),"
+      " ('LHR','EGLL','London Heathrow','London','GB',51.47,-0.4543,'Europe/London',1),"
+      " ('NRT','RJAA','Narita International','Narita','JP',35.772,140.3929,'Asia/Tokyo',1),"
+      " ('CHT',NULL,'Tuuta Airport','Chatham Islands','NZ',-43.8,-176.5,'Pacific/Chatham',1);",
+    );
+  return AirportDatabase(NativeDatabase.opened(raw, enableMigrations: false));
+}
+
+ResolvedLeg mustLeg({
+  String origin = 'BLR',
+  String dest = 'SFO',
+  String depTz = 'Asia/Kolkata',
+  String depWall = '2026-12-20T22:15',
+  String arrTz = 'America/Los_Angeles',
+  String arrWall = '2026-12-21T01:45',
+}) {
+  final result = validateLeg(
+    originIata: origin,
+    destIata: dest,
+    depIanaTz: depTz,
+    depLocalWall: depWall,
+    arrIanaTz: arrTz,
+    arrLocalWall: arrWall,
+  );
+  return switch (result) {
+    Valid(:final leg) => leg,
+    Invalid(:final reason) => fail('expected a valid leg but got $reason'),
+  };
+}
+
+final class _FailingTripRepository extends TripRepository {
+  new(super.db);
+
+  @override
+  Stream<List<Trip>> watchActiveTrips() => Stream<List<Trip>>.error(StateError('boom'));
+}
+
+void main() {
+  late AppDatabase db;
+  late AirportDatabase airportDb;
+  late UserProfile profile;
+
+  setUp(() async {
+    db = AppDatabase.memory();
+    airportDb = makeAirportDb();
+    addTearDown(db.close);
+    addTearDown(airportDb.close);
+    profile = await ProfileRepository(db).upsert(
+      const ProfileUpsert(
+        sleepStartMin: 1380,
+        sleepEndMin: 420,
+        chronotype: 'INTERMEDIATE',
+        ageYears: 30,
+        sex: 'FEMALE',
+      ),
+    );
+  });
+
+  Future<void> pumpApp(
+    WidgetTester tester, {
+    String initialLocation = '/trips/new',
+    FlightLookupService? lookupService,
+    Duration? lookupTimeout,
+    List<Override> extraOverrides = const [],
+  }) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          airportDatabaseProvider.overrideWithValue(airportDb),
+          routerProvider.overrideWithValue(
+            createAppRouter(
+              hasProfile: () async => await ProfileRepository(db).getSingle() != null,
+              initialLocation: initialLocation,
+            ),
+          ),
+          if (lookupService != null) flightLookupServiceProvider.overrideWithValue(lookupService),
+          if (lookupTimeout != null) flightLookupTimeoutProvider.overrideWithValue(lookupTimeout),
+          ...extraOverrides,
+        ],
+        child: const JetlagManagerApp(),
+      ),
+    );
+    await settle(tester);
+    // Drain pending drift-stream timers before the binding's invariant
+    // check: unmount the tree (cancels the trips stream subscription),
+    // then advance fake time so any scheduled dispatch timer fires.
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 1));
+    });
+  }
+
+  Future<void> enterLeg(
+    WidgetTester tester, {
+    required String origin,
+    required String dest,
+    required String dep,
+    required String arr,
+  }) async {
+    await tapId(tester, 'trip_add_leg');
+    await enterByKey(tester, 'leg_origin', origin);
+    await enterByKey(tester, 'leg_dest', dest);
+    await enterByKey(tester, 'leg_dep_wall', dep);
+    await enterByKey(tester, 'leg_arr_wall', arr);
+    await tapId(tester, 'leg_save');
+  }
+
+  Future<void> enterDefaultLeg(WidgetTester tester) => enterLeg(
+    tester,
+    origin: 'BLR',
+    dest: 'SFO',
+    dep: '2026-12-20T22:15',
+    arr: '2026-12-21T01:45',
+  );
+
+  group('trip list', () {
+    testWidgets('empty list shows create button that opens the builder', (tester) async {
+      await pumpApp(tester, initialLocation: '/trips');
+
+      expect(find.text('No trips yet'), findsOneWidget);
+      await tapId(tester, 'trips_create');
+      expect(find.byKey(const ValueKey('trip_title')), findsOneWidget);
+    });
+
+    testWidgets('lists active trips only and opens a trip for editing', (tester) async {
+      final trips = TripRepository(db);
+      final active = await trips.createTrip(
+        TripUpsert(
+          profileId: profile.id,
+          title: 'BLR to SFO',
+          status: 'UPCOMING',
+          homeIanaTz: 'Asia/Kolkata',
+        ),
+        legs: [LegUpsert(legOrder: 0, resolved: mustLeg())],
+      );
+      final deleted = await trips.createTrip(
+        TripUpsert(
+          profileId: profile.id,
+          title: 'Deleted trip',
+          status: 'UPCOMING',
+          homeIanaTz: 'Asia/Kolkata',
+        ),
+      );
+      await trips.softDelete(deleted.id);
+
+      await pumpApp(tester, initialLocation: '/trips');
+      expect(find.text('BLR to SFO'), findsOneWidget);
+      expect(find.text('Deleted trip'), findsNothing);
+
+      await tester.tap(find.text('BLR to SFO'));
+      await settle(tester);
+      expect(fieldText(tester, 'trip_title'), 'BLR to SFO');
+      expect(byId('saved_leg_0'), findsOneWidget);
+      expect(find.text('OUTBOUND'), findsOneWidget);
+      expect(active.id, isNotEmpty);
+    });
+
+    testWidgets('stream error shows a load failure message', (tester) async {
+      await pumpApp(
+        tester,
+        initialLocation: '/trips',
+        extraOverrides: [tripRepositoryProvider.overrideWithValue(_FailingTripRepository(db))],
+      );
+
+      expect(find.textContaining('Could not load trips'), findsOneWidget);
+    });
+  });
+
+  group('create trip with legs (FR-03)', () {
+    testWidgets('two legs persist wall + UTC + offsets + tzdata version', (tester) async {
+      await pumpApp(tester);
+      await enterByKey(tester, 'trip_title', 'Winter trip');
+      await enterDefaultLeg(tester);
+      await enterLeg(
+        tester,
+        origin: 'SFO',
+        dest: 'BLR',
+        dep: '2026-12-27T14:05',
+        arr: '2026-12-28T22:35',
+      );
+
+      expect(byId('saved_leg_0'), findsOneWidget);
+      expect(byId('saved_leg_1'), findsOneWidget);
+      // The return departs ~6 days after arrival (>36h layover), so the
+      // preview splits it into a HOMEBOUND segment (FR-05).
+      expect(find.text('OUTBOUND'), findsOneWidget);
+      expect(find.text('HOMEBOUND'), findsOneWidget);
+
+      await tapId(tester, 'trip_save');
+      expect(find.text('Winter trip'), findsOneWidget);
+
+      final trips = await TripRepository(db).listActive();
+      expect(trips.single.title, 'Winter trip');
+      expect(trips.single.homeIanaTz, isNotEmpty);
+      final legs = await TripRepository(db).getLegsForTrip(trips.single.id);
+      expect(legs, hasLength(2));
+      expect(legs.first.originIata, 'BLR');
+      expect(legs.first.destIata, 'SFO');
+      expect(legs.first.depLocalWall, '2026-12-20T22:15');
+      expect(legs.first.arrLocalWall, '2026-12-21T01:45');
+      // 22:15 IST (+05:30) = 16:45Z; 01:45 PST (-08:00) = 09:45Z next day.
+      expect(legs.first.depUtcMs, DateTime.utc(2026, 12, 20, 16, 45).millisecondsSinceEpoch);
+      expect(legs.first.arrUtcMs, DateTime.utc(2026, 12, 21, 9, 45).millisecondsSinceEpoch);
+      expect(legs.first.depTzOffsetMin, 330);
+      expect(legs.first.arrTzOffsetMin, -480);
+      expect(legs.first.tzdataVersion, bundledTzdataVersion);
+      expect(legs.last.originIata, 'SFO');
+      expect(legs.last.depTzOffsetMin, -480);
+      expect(legs.last.arrTzOffsetMin, 330);
+    });
+
+    testWidgets('trip save validation: title, home timezone, at least one leg', (tester) async {
+      await pumpApp(tester);
+
+      await tapId(tester, 'trip_save');
+      expect(find.text('Enter a trip title'), findsOneWidget);
+
+      await enterByKey(tester, 'trip_title', 'Some trip');
+      await enterByKey(tester, 'trip_home_tz', 'Nowhere/Special');
+      await tapId(tester, 'trip_save');
+      expect(find.textContaining('valid IANA timezone'), findsOneWidget);
+
+      await enterByKey(tester, 'trip_home_tz', 'Asia/Kolkata');
+      await tapId(tester, 'trip_save');
+      expect(find.text('Add at least one flight leg'), findsOneWidget);
+      expect(await TripRepository(db).listActive(), isEmpty);
+    });
+
+    testWidgets('builder without a profile cannot save', (tester) async {
+      final emptyDb = AppDatabase.memory();
+      addTearDown(emptyDb.close);
+      tester.view.physicalSize = const Size(1080, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDatabaseProvider.overrideWithValue(emptyDb),
+            airportDatabaseProvider.overrideWithValue(airportDb),
+          ],
+          child: const MaterialApp(home: TripBuilderScreen()),
+        ),
+      );
+      await settle(tester);
+
+      await enterByKey(tester, 'trip_title', 'No profile trip');
+      await enterDefaultLeg(tester);
+      await tapId(tester, 'trip_save');
+      expect(find.textContaining('profile first'), findsOneWidget);
+      expect(await TripRepository(emptyDb).listActive(), isEmpty);
+    });
+
+    testWidgets('saved leg can be removed and the leg form can be cancelled', (tester) async {
+      await pumpApp(tester);
+      await enterDefaultLeg(tester);
+      expect(byId('saved_leg_0'), findsOneWidget);
+
+      await tapId(tester, 'leg_remove_0');
+      expect(byId('saved_leg_0'), findsNothing);
+
+      await tapId(tester, 'trip_add_leg');
+      await enterByKey(tester, 'leg_origin', 'BLR');
+      await tapId(tester, 'leg_cancel');
+      expect(find.byKey(const ValueKey('leg_origin')), findsNothing);
+      expect(byId('trip_add_leg'), findsOneWidget);
+    });
+
+    testWidgets('the 13th leg is blocked at the 12-leg maximum', (tester) async {
+      await pumpApp(tester);
+      for (var i = 0; i < 12; i++) {
+        await enterDefaultLeg(tester);
+      }
+
+      expect(byId('saved_leg_11'), findsOneWidget);
+      expect(find.textContaining('Maximum of 12 legs'), findsOneWidget);
+      final addButton = tester.widget<FilledButton>(
+        find.descendant(of: byId('trip_add_leg'), matching: find.byType(FilledButton)),
+      );
+      expect(addButton.onPressed, isNull);
+      expect(find.byKey(const ValueKey('leg_origin')), findsNothing);
+    });
+  });
+
+  group('edit trip + generate plan navigation', () {
+    testWidgets('editing preloads, saves with new title, keeps status, generates nav', (
+      tester,
+    ) async {
+      final trips = TripRepository(db);
+      final seeded = await trips.createTrip(
+        TripUpsert(
+          profileId: profile.id,
+          title: 'Old title',
+          status: 'DRAFT',
+          homeIanaTz: 'Asia/Kolkata',
+        ),
+        legs: [LegUpsert(legOrder: 0, resolved: mustLeg())],
+      );
+
+      await pumpApp(tester, initialLocation: '/trips/${seeded.id}');
+      expect(fieldText(tester, 'trip_title'), 'Old title');
+      expect(fieldText(tester, 'trip_home_tz'), 'Asia/Kolkata');
+
+      await enterByKey(tester, 'trip_title', 'New title');
+      await tapId(tester, 'trip_save');
+      expect(find.text('New title'), findsOneWidget);
+
+      final stored = await trips.getById(seeded.id);
+      expect(stored!.title, 'New title');
+      expect(stored.status, 'DRAFT');
+      expect(stored.revision, seeded.revision + 1);
+      expect(await trips.getLegsForTrip(seeded.id), hasLength(1));
+
+      await tester.tap(find.text('New title'));
+      await settle(tester);
+      await tapId(tester, 'trip_generate_plan');
+      expect(find.textContaining('coming in Task 10'), findsOneWidget);
+    });
+
+    testWidgets('generate plan button is disabled on the create screen', (tester) async {
+      await pumpApp(tester);
+
+      final button = tester.widget<FilledButton>(
+        find.descendant(of: byId('trip_generate_plan'), matching: find.byType(FilledButton)),
+      );
+      expect(button.onPressed, isNull);
+    });
+
+    testWidgets('unknown trip id shows not found', (tester) async {
+      await pumpApp(tester, initialLocation: '/trips/ghost-id');
+
+      expect(find.text('Trip not found'), findsOneWidget);
+    });
+  });
+
+  group('leg validation (FR-04)', () {
+    testWidgets('DST-gap departure is rejected on the departure field', (tester) async {
+      await pumpApp(tester);
+      await tapId(tester, 'trip_add_leg');
+      await enterByKey(tester, 'leg_origin', 'JFK');
+      await enterByKey(tester, 'leg_dest', 'LHR');
+      await enterByKey(tester, 'leg_dep_wall', '2026-03-08T02:30');
+      await enterByKey(tester, 'leg_arr_wall', '2026-03-08T20:00');
+      await tapId(tester, 'leg_save');
+
+      expect(find.text('Departure time does not exist in this timezone (DST gap)'), findsOneWidget);
+      expect(byId('saved_leg_0'), findsNothing);
+    });
+
+    testWidgets('DST-gap arrival is rejected on the arrival field', (tester) async {
+      await pumpApp(tester);
+      await tapId(tester, 'trip_add_leg');
+      await enterByKey(tester, 'leg_origin', 'JFK');
+      await enterByKey(tester, 'leg_dest', 'JFK');
+      await enterByKey(tester, 'leg_dep_wall', '2026-03-07T08:00');
+      await enterByKey(tester, 'leg_arr_wall', '2026-03-08T02:30');
+      await tapId(tester, 'leg_save');
+
+      expect(find.text('Arrival time does not exist in this timezone (DST gap)'), findsOneWidget);
+      expect(byId('saved_leg_0'), findsNothing);
+    });
+
+    testWidgets('malformed departure and arrival walls are field errors', (tester) async {
+      await pumpApp(tester);
+      await tapId(tester, 'trip_add_leg');
+      await enterByKey(tester, 'leg_origin', 'BLR');
+      await enterByKey(tester, 'leg_dest', 'SFO');
+      await enterByKey(tester, 'leg_dep_wall', 'junk');
+      await enterByKey(tester, 'leg_arr_wall', '2026-12-21T01:45');
+      await tapId(tester, 'leg_save');
+      expect(find.text('Enter a valid departure date/time (YYYY-MM-DDTHH:mm)'), findsOneWidget);
+
+      await enterByKey(tester, 'leg_dep_wall', '2026-12-20T22:15');
+      await enterByKey(tester, 'leg_arr_wall', 'junk');
+      await tapId(tester, 'leg_save');
+      expect(find.text('Enter a valid arrival date/time (YYYY-MM-DDTHH:mm)'), findsOneWidget);
+      expect(byId('saved_leg_0'), findsNothing);
+    });
+
+    testWidgets('duration rules: not-after, too short, too long', (tester) async {
+      await pumpApp(tester);
+      await tapId(tester, 'trip_add_leg');
+      await enterByKey(tester, 'leg_origin', 'BLR');
+      await enterByKey(tester, 'leg_dest', 'BLR');
+      await enterByKey(tester, 'leg_dep_wall', '2026-12-20T10:00');
+      await enterByKey(tester, 'leg_arr_wall', '2026-12-20T09:00');
+      await tapId(tester, 'leg_save');
+      expect(find.text('Arrival must be after departure'), findsOneWidget);
+
+      await enterByKey(tester, 'leg_arr_wall', '2026-12-20T10:10');
+      await tapId(tester, 'leg_save');
+      expect(find.text('Flight duration must be at least 20 minutes'), findsOneWidget);
+
+      await enterByKey(tester, 'leg_arr_wall', '2026-12-21T11:00');
+      await tapId(tester, 'leg_save');
+      expect(find.text('Flight must not exceed 22 hours'), findsOneWidget);
+      expect(byId('saved_leg_0'), findsNothing);
+    });
+
+    testWidgets('unknown and malformed IATA codes never save', (tester) async {
+      await pumpApp(tester);
+      await tapId(tester, 'trip_add_leg');
+      await enterByKey(tester, 'leg_dep_wall', '2026-12-20T22:15');
+      await enterByKey(tester, 'leg_arr_wall', '2026-12-21T01:45');
+
+      await enterByKey(tester, 'leg_origin', 'BL');
+      await enterByKey(tester, 'leg_dest', 'SFO');
+      await tapId(tester, 'leg_save');
+      expect(find.text('Enter a 3-letter airport code'), findsOneWidget);
+
+      await enterByKey(tester, 'leg_origin', 'ZZZ');
+      await tapId(tester, 'leg_save');
+      expect(find.text('Unknown airport code ZZZ'), findsOneWidget);
+
+      await enterByKey(tester, 'leg_origin', 'BLR');
+      await enterByKey(tester, 'leg_dest', 'ZZZ');
+      await tapId(tester, 'leg_save');
+      expect(find.text('Unknown airport code ZZZ'), findsOneWidget);
+      expect(byId('saved_leg_0'), findsNothing);
+    });
+  });
+
+  group('ambiguous times (FR-04)', () {
+    testWidgets('ambiguous departure opens chooser and stores the chosen offset', (tester) async {
+      await pumpApp(tester);
+      await enterByKey(tester, 'trip_title', 'Fall back');
+      await tapId(tester, 'trip_add_leg');
+      await enterByKey(tester, 'leg_origin', 'JFK');
+      await enterByKey(tester, 'leg_dest', 'LHR');
+      await enterByKey(tester, 'leg_dep_wall', '2026-11-01T01:30');
+      await enterByKey(tester, 'leg_arr_wall', '2026-11-01T20:00');
+      await tapId(tester, 'leg_save');
+
+      expect(find.text('Departure time occurs twice'), findsOneWidget);
+      expect(find.textContaining('UTC-04:00'), findsOneWidget);
+      expect(find.textContaining('UTC-05:00'), findsOneWidget);
+      await tapId(tester, 'ambiguous_choice_1');
+      expect(find.text('Departure time occurs twice'), findsNothing);
+      expect(byId('saved_leg_0'), findsOneWidget);
+
+      await tapId(tester, 'trip_save');
+      final trips = await TripRepository(db).listActive();
+      final legs = await TripRepository(db).getLegsForTrip(trips.single.id);
+      expect(legs.single.depTzOffsetMin, -300);
+      expect(legs.single.depUtcMs, DateTime.utc(2026, 11, 1, 6, 30).millisecondsSinceEpoch);
+      expect(legs.single.depLocalWall, '2026-11-01T01:30');
+    });
+
+    testWidgets('ambiguous arrival chooser shows non-hour offsets', (tester) async {
+      await pumpApp(tester);
+      await tapId(tester, 'trip_add_leg');
+      await enterByKey(tester, 'leg_origin', 'CHT');
+      await enterByKey(tester, 'leg_dest', 'CHT');
+      await enterByKey(tester, 'leg_dep_wall', '2026-04-04T20:00');
+      await enterByKey(tester, 'leg_arr_wall', '2026-04-05T03:00');
+      await tapId(tester, 'leg_save');
+
+      expect(find.text('Arrival time occurs twice'), findsOneWidget);
+      expect(find.textContaining('UTC+13:45'), findsOneWidget);
+      expect(find.textContaining('UTC+12:45'), findsOneWidget);
+      await tapId(tester, 'ambiguous_choice_1');
+      expect(byId('saved_leg_0'), findsOneWidget);
+    });
+
+    testWidgets('cancelling the ambiguous chooser aborts the save with a field error', (
+      tester,
+    ) async {
+      await pumpApp(tester);
+      await tapId(tester, 'trip_add_leg');
+      await enterByKey(tester, 'leg_origin', 'JFK');
+      await enterByKey(tester, 'leg_dest', 'LHR');
+      await enterByKey(tester, 'leg_dep_wall', '2026-11-01T01:30');
+      await enterByKey(tester, 'leg_arr_wall', '2026-11-01T20:00');
+      await tapId(tester, 'leg_save');
+      expect(find.text('Departure time occurs twice'), findsOneWidget);
+
+      await tester.tap(find.text('Cancel'));
+      await settle(tester);
+      expect(find.textContaining('Choose which departure time'), findsOneWidget);
+      expect(byId('saved_leg_0'), findsNothing);
+    });
+  });
+
+  group('segment preview (FR-05)', () {
+    testWidgets('40h layovers label the middle segment STOPOVER', (tester) async {
+      await pumpApp(tester);
+      await enterLeg(
+        tester,
+        origin: 'BLR',
+        dest: 'LHR',
+        dep: '2026-12-20T08:00',
+        arr: '2026-12-20T13:00',
+      );
+      await enterLeg(
+        tester,
+        origin: 'LHR',
+        dest: 'JFK',
+        dep: '2026-12-22T05:00',
+        arr: '2026-12-22T08:00',
+      );
+      await enterLeg(
+        tester,
+        origin: 'JFK',
+        dest: 'BLR',
+        dep: '2026-12-24T01:00',
+        arr: '2026-12-25T06:00',
+      );
+
+      expect(find.text('OUTBOUND'), findsOneWidget);
+      expect(find.text('STOPOVER'), findsOneWidget);
+      expect(find.text('HOMEBOUND'), findsOneWidget);
+    });
+
+    testWidgets('12h layover stays a single OUTBOUND segment', (tester) async {
+      await pumpApp(tester);
+      await enterDefaultLeg(tester);
+      await enterLeg(
+        tester,
+        origin: 'SFO',
+        dest: 'BLR',
+        dep: '2026-12-21T13:45',
+        arr: '2026-12-22T22:35',
+      );
+
+      expect(find.text('STOPOVER'), findsNothing);
+      expect(find.text('HOMEBOUND'), findsNothing);
+      expect(find.text('OUTBOUND'), findsNWidgets(2));
+    });
+
+    test('segmentLabelsForLegs mirrors the engine split rule', () {
+      ResolvedLeg legAt(int depH, int arrH) => ResolvedLeg(
+        originIata: 'BLR',
+        destIata: 'SFO',
+        depIanaTz: 'Asia/Kolkata',
+        depWall: 'x',
+        arrIanaTz: 'America/Los_Angeles',
+        arrWall: 'y',
+        depUtcMs: depH * Duration.millisecondsPerHour,
+        arrUtcMs: arrH * Duration.millisecondsPerHour,
+        depTzOffsetMin: 330,
+        arrTzOffsetMin: -480,
+        tzdataVersion: bundledTzdataVersion,
+      );
+
+      expect(segmentLabelsForLegs(const []), isEmpty);
+      expect(segmentLabelsForLegs([legAt(0, 10)]), ['OUTBOUND']);
+      // 12h layover: no split.
+      expect(segmentLabelsForLegs([legAt(0, 10), legAt(22, 30)]), ['OUTBOUND', 'OUTBOUND']);
+      // Exactly 36h layover: no split (split only when exceeding).
+      expect(segmentLabelsForLegs([legAt(0, 10), legAt(46, 50)]), ['OUTBOUND', 'OUTBOUND']);
+      // 40h layovers on both sides: middle segment is STOPOVER.
+      expect(segmentLabelsForLegs([legAt(0, 10), legAt(50, 60), legAt(100, 110)]), [
+        'OUTBOUND',
+        'STOPOVER',
+        'HOMEBOUND',
+      ]);
+      // Single 40h layover: OUTBOUND then HOMEBOUND.
+      expect(segmentLabelsForLegs([legAt(0, 10), legAt(50, 60)]), ['OUTBOUND', 'HOMEBOUND']);
+    });
+  });
+
+  group('airport autocomplete', () {
+    testWidgets('city search and exact IATA suggestions fill the fields', (tester) async {
+      await pumpApp(tester);
+      await tapId(tester, 'trip_add_leg');
+
+      await enterByKey(tester, 'leg_origin', 'Ben');
+      expect(byId('leg_origin_suggestion_BLR'), findsOneWidget);
+      await tapId(tester, 'leg_origin_suggestion_BLR');
+      expect(fieldText(tester, 'leg_origin'), 'BLR');
+
+      await enterByKey(tester, 'leg_dest', 'SFO');
+      expect(byId('leg_dest_suggestion_SFO'), findsOneWidget);
+      await tapId(tester, 'leg_dest_suggestion_SFO');
+      expect(fieldText(tester, 'leg_dest'), 'SFO');
+
+      await enterByKey(tester, 'leg_dep_wall', '2026-12-20T22:15');
+      await enterByKey(tester, 'leg_arr_wall', '2026-12-21T01:45');
+      await tapId(tester, 'leg_save');
+      expect(byId('saved_leg_0'), findsOneWidget);
+    });
+  });
+
+  group('wall-clock pickers and tzdata horizon note', () {
+    testWidgets('date/time pickers fill the wall field; cancels leave it unchanged', (
+      tester,
+    ) async {
+      await pumpApp(tester);
+      await tapId(tester, 'trip_add_leg');
+
+      await tapId(tester, 'leg_dep_picker');
+      expect(find.text('Select date'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await settle(tester);
+      expect(fieldText(tester, 'leg_dep_wall'), '');
+
+      await tapId(tester, 'leg_dep_picker');
+      await tester.tap(find.text('OK'));
+      await settle(tester);
+      expect(find.text('Select time'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await settle(tester);
+      expect(fieldText(tester, 'leg_dep_wall'), '');
+
+      await tapId(tester, 'leg_dep_picker');
+      await tester.tap(find.text('OK'));
+      await settle(tester);
+      await tester.tap(find.text('OK'));
+      await settle(tester);
+      expect(
+        fieldText(tester, 'leg_dep_wall'),
+        matches(RegExp(r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$')),
+      );
+    });
+
+    testWidgets('dates beyond the bundled tzdata horizon show a warning', (tester) async {
+      await pumpApp(tester);
+      await tapId(tester, 'trip_add_leg');
+
+      await enterByKey(tester, 'leg_dep_wall', '2026-06-01T10:00');
+      expect(find.textContaining('2037'), findsNothing);
+
+      await enterByKey(tester, 'leg_dep_wall', '2038-06-01T10:00');
+      expect(find.textContaining('2037'), findsOneWidget);
+    });
+  });
+
+  group('flight lookup (FR-06)', () {
+    const lookupResult = FlightLookupResult(
+      carrierIata: 'UA',
+      flightNumber: '838',
+      originIata: 'BLR',
+      destIata: 'SFO',
+      depLocalWall: '2026-12-20T22:15',
+      arrLocalWall: '2026-12-21T01:45',
+    );
+
+    testWidgets('successful lookup autofills the leg fields', (tester) async {
+      await pumpApp(tester, lookupService: const FakeFlightLookupService(result: lookupResult));
+      await enterByKey(tester, 'trip_title', 'Lookup trip');
+      await tapId(tester, 'trip_add_leg');
+      await enterByKey(tester, 'leg_origin', 'JFK');
+      await enterByKey(tester, 'lookup_carrier', 'UA');
+      await enterByKey(tester, 'lookup_number', '838');
+      await enterByKey(tester, 'lookup_date', '2026-12-20');
+      await tapId(tester, 'lookup_button');
+
+      expect(find.textContaining('Flight details filled in'), findsOneWidget);
+      expect(fieldText(tester, 'leg_origin'), 'BLR');
+      expect(fieldText(tester, 'leg_dest'), 'SFO');
+      expect(fieldText(tester, 'leg_dep_wall'), '2026-12-20T22:15');
+      expect(fieldText(tester, 'leg_arr_wall'), '2026-12-21T01:45');
+
+      await tapId(tester, 'leg_save');
+      await tapId(tester, 'trip_save');
+      final trips = await TripRepository(db).listActive();
+      final legs = await TripRepository(db).getLegsForTrip(trips.single.id);
+      expect(legs.single.carrierIata, 'UA');
+      expect(legs.single.flightNumber, '838');
+    });
+
+    testWidgets('lookup timeout preserves all typed form state', (tester) async {
+      await pumpApp(
+        tester,
+        lookupService: const FakeFlightLookupService(
+          result: lookupResult,
+          delay: Duration(milliseconds: 300),
+        ),
+        lookupTimeout: const Duration(milliseconds: 50),
+      );
+      await tapId(tester, 'trip_add_leg');
+      await enterByKey(tester, 'leg_origin', 'BLR');
+      await enterByKey(tester, 'leg_dep_wall', '2026-12-20T22:15');
+      await enterByKey(tester, 'lookup_carrier', 'UA');
+      await enterByKey(tester, 'lookup_number', '838');
+
+      final button = find.descendant(
+        of: byId('lookup_button'),
+        matching: find.byType(FilledButton),
+      );
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.textContaining('timed out'), findsOneWidget);
+      expect(fieldText(tester, 'leg_origin'), 'BLR');
+      expect(fieldText(tester, 'leg_dep_wall'), '2026-12-20T22:15');
+      expect(fieldText(tester, 'lookup_carrier'), 'UA');
+
+      // Flush the fake service's delayed future so no timer leaks past the test.
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('offline lookup falls back to manual entry preserving state', (tester) async {
+      await pumpApp(tester, lookupService: const FakeFlightLookupService());
+      await tapId(tester, 'trip_add_leg');
+      await enterByKey(tester, 'leg_origin', 'BLR');
+      await enterByKey(tester, 'lookup_carrier', 'UA');
+      await tapId(tester, 'lookup_button');
+
+      expect(find.textContaining('unavailable offline'), findsOneWidget);
+      expect(fieldText(tester, 'leg_origin'), 'BLR');
+      expect(fieldText(tester, 'lookup_carrier'), 'UA');
+    });
+
+    testWidgets('typed lookup timeout exception shows the timeout notice', (tester) async {
+      await pumpApp(
+        tester,
+        lookupService: const FakeFlightLookupService(error: FlightLookupTimeout()),
+      );
+      await tapId(tester, 'trip_add_leg');
+      await enterByKey(tester, 'lookup_carrier', 'UA');
+      await tapId(tester, 'lookup_button');
+
+      expect(find.textContaining('timed out'), findsOneWidget);
+    });
+
+    testWidgets('generic lookup failure shows the failure notice', (tester) async {
+      await pumpApp(
+        tester,
+        lookupService: const FakeFlightLookupService(error: FormatException('bad')),
+      );
+      await tapId(tester, 'trip_add_leg');
+      await enterByKey(tester, 'leg_origin', 'BLR');
+      await tapId(tester, 'lookup_button');
+
+      expect(find.textContaining('Flight lookup failed'), findsOneWidget);
+      expect(fieldText(tester, 'leg_origin'), 'BLR');
+    });
+  });
+
+  group('FakeFlightLookupService', () {
+    test('returns the configured result', () async {
+      const fake = FakeFlightLookupService(
+        result: FlightLookupResult(
+          carrierIata: 'UA',
+          flightNumber: '838',
+          originIata: 'BLR',
+          destIata: 'SFO',
+          depLocalWall: '2026-12-20T22:15',
+          arrLocalWall: '2026-12-21T01:45',
+        ),
+      );
+      final result = await fake.lookup(carrier: 'UA', number: '838', depDate: '2026-12-20');
+      expect(result.originIata, 'BLR');
+      expect(result.destIata, 'SFO');
+    });
+
+    test('throws FlightLookupUnavailable when no result is configured', () async {
+      const fake = FakeFlightLookupService();
+      await expectLater(
+        fake.lookup(carrier: 'UA', number: '1', depDate: '2026-12-20'),
+        throwsA(isA<FlightLookupUnavailable>()),
+      );
+    });
+
+    test('configured errors are rethrown and delay is honoured', () async {
+      const failing = FakeFlightLookupService(error: FormatException('x'));
+      await expectLater(
+        failing.lookup(carrier: 'UA', number: '1', depDate: '2026-12-20'),
+        throwsFormatException,
+      );
+
+      const slow = FakeFlightLookupService(
+        result: FlightLookupResult(
+          carrierIata: 'UA',
+          flightNumber: '838',
+          originIata: 'BLR',
+          destIata: 'SFO',
+          depLocalWall: '2026-12-20T22:15',
+          arrLocalWall: '2026-12-21T01:45',
+        ),
+        delay: Duration(milliseconds: 20),
+      );
+      final result = await slow.lookup(carrier: 'UA', number: '838', depDate: '2026-12-20');
+      expect(result.flightNumber, '838');
+      expect(
+        const FlightLookupUnavailable('offline').toString(),
+        contains('FlightLookupUnavailable'),
+      );
+      expect(const FlightLookupTimeout().toString(), contains('timed out'));
+    });
+
+    test('bundled asset airport DB still opens through the repository', () async {
+      final assetDb = AirportDatabase.forFile(File('assets/db/airports_ref_v1.sqlite'));
+      addTearDown(assetDb.close);
+      expect((await AirportRepository(assetDb).byIata('BLR'))?.ianaTimezone, 'Asia/Kolkata');
+    });
+  });
+}

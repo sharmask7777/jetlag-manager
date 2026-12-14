@@ -1,0 +1,444 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:jetlag_manager/core/providers.dart';
+import 'package:jetlag_manager/core/time/dst_validation.dart';
+import 'package:jetlag_manager/core/time/tz_resolver.dart';
+import 'package:jetlag_manager/data/db/app_database.dart';
+import 'package:jetlag_manager/data/repositories/trip_repository.dart';
+import 'package:jetlag_manager/features/trip_builder/leg_form.dart';
+import 'package:material_ui/material_ui.dart';
+
+/// Layover length that splits a trip into distinct segments (FR-05):
+/// strictly greater than 36 h splits; exactly 36 h does not. Mirrors the
+/// engine's `segmentSplitLayoverMs` (Task 4/5 `trip_segments.dart`): the
+/// root package has no engine dependency yet (Task 10 wires the solver),
+/// so the builder recomputes the same labels for its preview from the
+/// legs it already holds — persistence stays trip+legs only, no plan rows.
+const int segmentSplitLayoverMs = 36 * Duration.millisecondsPerHour;
+
+/// Per-leg FR-05 segment labels (`OUTBOUND` / `STOPOVER` / `HOMEBOUND`) for
+/// [legs] in trip order, using the same rule as the engine's
+/// `splitTripSegments`: a new segment starts after every layover exceeding
+/// [segmentSplitLayoverMs]; a single-segment trip is all `OUTBOUND`, in a
+/// multi-segment trip the first run is `OUTBOUND`, the last `HOMEBOUND`,
+/// and every middle run `STOPOVER`. Empty input yields an empty list.
+List<String> segmentLabelsForLegs(List<ResolvedLeg> legs) {
+  if (legs.isEmpty) {
+    return const [];
+  }
+  final runOfLeg = <int>[];
+  var runIndex = 0;
+  for (var i = 0; i < legs.length; i++) {
+    if (i > 0 && legs[i].depUtcMs - legs[i - 1].arrUtcMs > segmentSplitLayoverMs) {
+      runIndex++;
+    }
+    runOfLeg.add(runIndex);
+  }
+  final runCount = runIndex + 1;
+  return [
+    for (final run in runOfLeg)
+      if (runCount == 1 || run == 0)
+        'OUTBOUND'
+      else if (run == runCount - 1)
+        'HOMEBOUND'
+      else
+        'STOPOVER',
+  ];
+}
+
+/// Reactive trips list for the `/trips` route: soft-deleted trips are
+/// already excluded by [TripRepository.watchActiveTrips].
+final tripsListProvider = StreamProvider<List<Trip>>(
+  (ref) => ref.watch(tripRepositoryProvider).watchActiveTrips(),
+);
+
+/// Trips list (Task 9, replaces the placeholder): every active trip, newest
+/// edits first-class via the watch stream, plus the `trips_create` entry
+/// point into the builder. Tapping a trip opens it for editing.
+class TripsListScreen extends ConsumerWidget {
+  const new({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tripsAsync = ref.watch(tripsListProvider);
+    return Scaffold(
+      appBar: AppBar(title: const Text('Trips')),
+      body: tripsAsync.when(
+        data: (trips) => Column(
+          children: [
+            Expanded(
+              child: trips.isEmpty
+                  ? const Center(child: Text('No trips yet'))
+                  : ListView.builder(
+                      itemCount: trips.length,
+                      itemBuilder: (context, index) {
+                        final trip = trips[index];
+                        return ListTile(
+                          title: Text(trip.title),
+                          subtitle: Text('${trip.status} · Home ${trip.homeIanaTz}'),
+                          onTap: () => context.push('/trips/${trip.id}'),
+                        );
+                      },
+                    ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Semantics(
+                identifier: 'trips_create',
+                child: FilledButton(
+                  onPressed: () => context.push('/trips/new'),
+                  child: const Text('Create trip'),
+                ),
+              ),
+            ),
+          ],
+        ),
+        loading: () => const Center(child: Text('Loading trips…')),
+        error: (error, stackTrace) =>
+            const Center(child: Text('Could not load trips. Please reopen the app.')),
+      ),
+    );
+  }
+}
+
+/// A leg as held by the builder before the trip is written: the resolved
+/// dual-store leg plus its optional carrier/flight number.
+final class _SavedLeg {
+  const new({required this.resolved, this.carrierIata, this.flightNumber});
+
+  final ResolvedLeg resolved;
+  final String? carrierIata;
+  final String? flightNumber;
+}
+
+/// Create/edit trip screen (FR-03/FR-04/FR-05): title + home IANA timezone,
+/// 1–12 offline legs built one at a time through [LegForm] (each leg must
+/// pass `validateLeg` — DST gaps rejected, ambiguous times explicitly
+/// chosen — before it joins the saved list), a segment preview computed
+/// from the saved legs' layovers, and one transactional save through
+/// [TripRepository] (create inserts trip+legs; edit replaces the leg set).
+///
+/// The home timezone defaults to the device zone when it reports an IANA
+/// name, else `UTC` (the profile schema carries no home-tz field), and is
+/// always editable. `trip_generate_plan` only navigates to the Task 10
+/// plan route for an already-saved trip — it never fakes generation here.
+class TripBuilderScreen extends ConsumerStatefulWidget {
+  const new({this.tripId, super.key});
+
+  /// Null creates a new trip; otherwise edits the trip with this id.
+  final String? tripId;
+
+  @override
+  ConsumerState<TripBuilderScreen> createState() => _TripBuilderScreenState();
+}
+
+class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
+  final _titleController = TextEditingController();
+  final _homeTzController = TextEditingController();
+
+  String? _profileId;
+  String? _status;
+  bool _loading = true;
+  bool _tripMissing = false;
+  bool _showLegForm = false;
+  List<_SavedLeg> _savedLegs = const [];
+  String? _titleError;
+  String? _homeTzError;
+  String? _saveError;
+
+  static const _maxLegs = 12;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    _titleController.dispose();
+    _homeTzController.dispose();
+    super.dispose();
+  }
+
+  String _defaultHomeTz() {
+    final name = DateTime.now().timeZoneName;
+    return name.contains('/') ? name : 'UTC';
+  }
+
+  Future<List<_SavedLeg>> _savedLegsFromRows(List<FlightLeg> legs, String homeTz) async {
+    final airports = ref.read(airportRepositoryProvider);
+    final saved = <_SavedLeg>[];
+    for (final leg in legs) {
+      final origin = await airports.byIata(leg.originIata);
+      final dest = await airports.byIata(leg.destIata);
+      saved.add(
+        _SavedLeg(
+          carrierIata: leg.carrierIata,
+          flightNumber: leg.flightNumber,
+          resolved: ResolvedLeg(
+            originIata: leg.originIata,
+            destIata: leg.destIata,
+            depIanaTz: origin?.ianaTimezone ?? homeTz,
+            depWall: leg.depLocalWall,
+            arrIanaTz: dest?.ianaTimezone ?? homeTz,
+            arrWall: leg.arrLocalWall,
+            depUtcMs: leg.depUtcMs,
+            arrUtcMs: leg.arrUtcMs,
+            depTzOffsetMin: leg.depTzOffsetMin,
+            arrTzOffsetMin: leg.arrTzOffsetMin,
+            tzdataVersion: leg.tzdataVersion,
+          ),
+        ),
+      );
+    }
+    return saved;
+  }
+
+  Future<void> _load() async {
+    final profile = await ref.read(profileRepositoryProvider).getSingle();
+    if (!mounted) {
+      return;
+    }
+    final id = widget.tripId;
+    if (id == null) {
+      setState(() {
+        _profileId = profile?.id;
+        _homeTzController.text = _defaultHomeTz();
+        _loading = false;
+      });
+      return;
+    }
+    final trips = ref.read(tripRepositoryProvider);
+    final trip = await trips.getById(id);
+    if (!mounted) {
+      return;
+    }
+    if (trip == null) {
+      setState(() {
+        _tripMissing = true;
+        _loading = false;
+      });
+      return;
+    }
+    final legs = await trips.getLegsForTrip(id);
+    final saved = await _savedLegsFromRows(legs, trip.homeIanaTz);
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _profileId = profile?.id;
+      _status = trip.status;
+      _titleController.text = trip.title;
+      _homeTzController.text = trip.homeIanaTz;
+      _savedLegs = saved;
+      _loading = false;
+    });
+  }
+
+  void _onLegSaved(ResolvedLeg leg, String? carrierIata, String? flightNumber) {
+    setState(() {
+      _savedLegs = [
+        ..._savedLegs,
+        _SavedLeg(resolved: leg, carrierIata: carrierIata, flightNumber: flightNumber),
+      ];
+      _showLegForm = false;
+      _saveError = null;
+    });
+  }
+
+  void _removeLeg(int index) {
+    setState(() {
+      _savedLegs = [..._savedLegs]..removeAt(index);
+    });
+  }
+
+  bool _isUnknownZone(String tz) {
+    final resolution = resolveWall(ianaTz: tz, wallIso: '2026-01-01T12:00');
+    return resolution is InvalidTime && resolution.error == WallTimeError.unknownTimezone;
+  }
+
+  Future<void> _saveTrip() async {
+    final title = _titleController.text.trim();
+    final homeTz = _homeTzController.text.trim();
+    final titleError = title.isEmpty ? 'Enter a trip title' : null;
+    final homeError = homeTz.isEmpty || _isUnknownZone(homeTz)
+        ? 'Enter a valid IANA timezone (e.g. Asia/Kolkata)'
+        : null;
+    final legsError = _savedLegs.isEmpty ? 'Add at least one flight leg' : null;
+    if (titleError != null || homeError != null || legsError != null) {
+      setState(() {
+        _titleError = titleError;
+        _homeTzError = homeError;
+        _saveError = legsError;
+      });
+      return;
+    }
+    final profileId = _profileId;
+    if (profileId == null) {
+      setState(() => _saveError = 'Set up your profile first, then save the trip.');
+      return;
+    }
+    final legUpserts = [
+      for (var i = 0; i < _savedLegs.length; i++)
+        LegUpsert(
+          legOrder: i,
+          resolved: _savedLegs[i].resolved,
+          carrierIata: _savedLegs[i].carrierIata,
+          flightNumber: _savedLegs[i].flightNumber,
+        ),
+    ];
+    final repository = ref.read(tripRepositoryProvider);
+    final id = widget.tripId;
+    if (id == null) {
+      await repository.createTrip(
+        TripUpsert(profileId: profileId, title: title, status: 'UPCOMING', homeIanaTz: homeTz),
+        legs: legUpserts,
+      );
+    } else {
+      await repository.updateTrip(
+        id,
+        TripUpsert(
+          profileId: profileId,
+          title: title,
+          status: _status ?? 'UPCOMING',
+          homeIanaTz: homeTz,
+        ),
+        legs: legUpserts,
+      );
+    }
+    if (!mounted) {
+      return;
+    }
+    context.go('/trips');
+  }
+
+  Widget _savedLegCard(int index, String segmentLabel) {
+    final leg = _savedLegs[index].resolved;
+    return Semantics(
+      identifier: 'saved_leg_$index',
+      child: Card(
+        child: ListTile(
+          title: Text('${leg.originIata} → ${leg.destIata}'),
+          subtitle: Text('${leg.depWall} → ${leg.arrWall}'),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Chip(label: Text(segmentLabel)),
+              Semantics(
+                identifier: 'leg_remove_$index',
+                child: IconButton(
+                  tooltip: 'Remove leg',
+                  icon: const Icon(Icons.delete_outline),
+                  onPressed: () => _removeLeg(index),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return const Scaffold(body: Center(child: Text('Loading trip…')));
+    }
+    if (_tripMissing) {
+      return const Scaffold(body: Center(child: Text('Trip not found')));
+    }
+    final labels = segmentLabelsForLegs([for (final saved in _savedLegs) saved.resolved]);
+    final errorStyle = TextStyle(color: Theme.of(context).colorScheme.error);
+    final canAddLeg = _savedLegs.length < _maxLegs && !_showLegForm;
+    return Scaffold(
+      appBar: AppBar(title: Text(widget.tripId == null ? 'New trip' : 'Trip builder')),
+      // SingleChildScrollView (not ListView) so every leg card and control
+      // is built eagerly: the builder is a form, not a long list, and
+      // Maestro/widget tests must be able to find below-fold legs.
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Semantics(
+              identifier: 'trip_title',
+              child: TextFormField(
+                key: const ValueKey('trip_title'),
+                controller: _titleController,
+                decoration: InputDecoration(labelText: 'Trip title', errorText: _titleError),
+                onChanged: (_) => setState(() => _titleError = null),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Semantics(
+              identifier: 'trip_home_tz',
+              child: TextFormField(
+                key: const ValueKey('trip_home_tz'),
+                controller: _homeTzController,
+                decoration: InputDecoration(
+                  labelText: 'Home timezone (IANA)',
+                  errorText: _homeTzError,
+                ),
+                onChanged: (_) => setState(() => _homeTzError = null),
+              ),
+            ),
+            const SizedBox(height: 16),
+            if (_savedLegs.isNotEmpty) ...[
+              Text('Legs', style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 8),
+              for (var i = 0; i < _savedLegs.length; i++) _savedLegCard(i, labels[i]),
+              const SizedBox(height: 12),
+            ],
+            if (_showLegForm)
+              LegForm(
+                legNumber: _savedLegs.length + 1,
+                onSaved: _onLegSaved,
+                onCancel: () => setState(() => _showLegForm = false),
+              ),
+            Semantics(
+              identifier: 'trip_add_leg',
+              child: FilledButton(
+                onPressed: canAddLeg ? () => setState(() => _showLegForm = true) : null,
+                child: const Text('Add leg'),
+              ),
+            ),
+            if (_savedLegs.length >= _maxLegs)
+              const Padding(
+                padding: EdgeInsets.only(top: 8),
+                child: Text('Maximum of 12 legs reached'),
+              ),
+            if (_saveError != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Semantics(
+                  identifier: 'trip_save_error',
+                  child: Text(_saveError!, style: errorStyle),
+                ),
+              ),
+            const SizedBox(height: 24),
+            Semantics(
+              identifier: 'trip_generate_plan',
+              child: FilledButton(
+                onPressed: widget.tripId == null
+                    ? null
+                    : () => context.push('/trips/${widget.tripId}/plan'),
+                child: const Text('Generate plan'),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Semantics(
+              identifier: 'trip_save',
+              child: FilledButton(
+                onPressed: () => unawaited(_saveTrip()),
+                child: const Text('Save trip'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

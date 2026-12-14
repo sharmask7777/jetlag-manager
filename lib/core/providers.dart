@@ -9,6 +9,7 @@ import 'package:jetlag_manager/data/repositories/plan_repository.dart';
 import 'package:jetlag_manager/data/repositories/profile_repository.dart';
 import 'package:jetlag_manager/data/repositories/repository_support.dart';
 import 'package:jetlag_manager/data/repositories/trip_repository.dart';
+import 'package:jetlag_manager/data/sync/flight_lookup_service.dart';
 
 /// Writable user database. Overridden in `main()` bootstrap with the on-disk
 /// database and in tests with `AppDatabase.memory()`. Reading it without an
@@ -48,6 +49,17 @@ final planRepositoryProvider = Provider<PlanRepository>(
 final airportRepositoryProvider = Provider<AirportRepository>(
   (ref) => AirportRepository(ref.watch(airportDatabaseProvider)),
 );
+
+/// Online flight lookup (FR-06). Defaults to the offline
+/// [FakeFlightLookupService] (throws [FlightLookupUnavailable]) until the
+/// Task 13 Dio implementation is wired in `main()`; tests override it.
+final flightLookupServiceProvider = Provider<FlightLookupService>(
+  (ref) => const FakeFlightLookupService(),
+);
+
+/// FR-06 lookup budget (default 4 s), injectable so widget tests can
+/// exercise the timeout path without waiting real seconds.
+final flightLookupTimeoutProvider = Provider<Duration>((ref) => defaultFlightLookupTimeout);
 
 /// Injectable UTC clock (epoch ms). Production reads the wall clock; consent
 /// timestamps and other UI stamps go through this so tests can pin time.

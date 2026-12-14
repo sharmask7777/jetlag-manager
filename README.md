@@ -181,8 +181,10 @@ documents directory (`openDatabases`, plaintext seam — see NFR-06 above) and m
 the repositories and the injectable `nowUtcMsProvider`). `lib/core/router.dart` defines
 go_router routes `/` (redirects to `/onboarding` with no profile, else `/trips`), `/onboarding`
 (real screen: sleep baseline, chronotype, age gate, sex, caffeine metabolism, display mode,
-intervention toggles, melatonin consent sheet), `/trips`, `/trips/:id`, `/trips/:id/plan` and
-`/survey/:planId` (inert placeholder screens for Tasks 9/10/13 — they claim no functionality).
+intervention toggles, melatonin consent sheet), `/trips` (Task 9 trips list), `/trips/new` and
+`/trips/:id` (Task 9 trip builder: 1–12 offline legs, IATA autocomplete, DST validation with
+ambiguous-time chooser, >36 h layover segment preview), `/trips/:id/plan` and `/survey/:planId`
+(inert placeholder screens for Tasks 10/13 — they claim no functionality).
 The `clockGuardProvider` is stubbed to Trusted until Task 12 wires the native monotonic
 source. No golden screenshot is committed for onboarding: `flutter test` renders with the
 Ahem test font and host-dependent rasterization, so a golden would be flaky across machines
@@ -196,14 +198,24 @@ Maestro `Semantics(identifier:)` contract from Task 8 (Task 14 consumes these):
 `chronotype_moderate_evening`, `chronotype_extreme_evening`, `sex_female`, `sex_male`,
 `sex_other_unspecified`, `caffeine_metabolism_fast`, `caffeine_metabolism_normal`,
 `caffeine_metabolism_slow`, `display_tz_home`, `display_tz_destination`, `display_tz_auto`,
-`consent_acknowledge`, `consent_decline`, `trips_create` (disabled stub button until Task 9).
+`consent_acknowledge`, `consent_decline`.
+
+Maestro `Semantics(identifier:)` contract from Task 9 (Task 14 consumes these):
+`trips_create`, `trip_title`, `trip_home_tz`, `trip_add_leg`, `leg_origin`, `leg_dest`,
+`leg_dep_wall`, `leg_arr_wall`, `leg_dep_picker`, `leg_arr_picker`, `leg_save`, `leg_cancel`,
+`trip_save`, `trip_generate_plan` (navigates to the Task 10 plan route; disabled until the
+trip is saved), `lookup_carrier`, `lookup_number`, `lookup_date`, `lookup_button`,
+`ambiguous_choice_<i>` (DST fall-back candidate chooser). The flight-lookup seam is
+`lib/data/sync/flight_lookup_service.dart` (Task 13 adds the Dio implementation; the default
+provider is the offline fake).
 
 ## Repository layout
 
 ```text
 lib/                 Flutter app: main.dart bootstrap + app.dart shell + core/ (router, providers,
-                     time layer) + data layer + features/onboarding (Task 8); other feature screens
-                     are Task 9/10/13 placeholders (lib/features/placeholder_screens.dart)
+                     time layer) + data layer + features/onboarding (Task 8) + features/trip_builder
+                     (Task 9); plan/survey screens remain Task 10/13 placeholders
+                     (lib/features/placeholder_screens.dart)
 test/                widget/unit tests, including test/onboarding_test.dart, test/tool for the gate tooling and test/data
 tool/                cognitive-complexity gate (analyzer-based, no runtime deps) + airport seed generator
 assets/              bundled airport seed DB + DRAFT guidance cards (en)
