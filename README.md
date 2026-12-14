@@ -73,8 +73,8 @@ Notes:
   `scripts/package_gate.sh` exists: it runs each package's own analyze/tests and computes the
   ≥95% engine floor from that package's own `coverage/lcov.info` (produced with
   `coverage:format_coverage`). Package `dev_dependencies` must include `test` and `coverage`.
-  Until `packages/circadian_engine/` exists the gate prints `no packages directory yet` and
-  exits 0; once it exists, a single failing engine test makes `check.sh` red.
+  When `packages/` is absent the gate prints `no packages directory yet` and exits 0; once a
+  package exists, a single failing engine test makes `check.sh` red.
 - `scripts/coverage_gate.sh` takes `LCOV_SCOPE`: `root` (app report, overall floor only),
   `engine` (package report, every record counts toward the 95% floor), `all` (default, both
   when engine records are present). `check.sh` uses `root` for the app and the package gate

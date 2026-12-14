@@ -1,0 +1,12 @@
+/// Pure-Dart circadian engine (zero Flutter imports).
+///
+/// Models the human circadian pacemaker with the Forger-Jewett-Kronauer (1999)
+/// oscillator, Borbély's Process S with caffeine PK/PD, and the
+/// St. Hilaire/Breslow three-compartment melatonin model. All constants and
+/// calibration notes live next to their definitions in `src/`.
+library;
+
+export 'src/jfk_oscillator.dart';
+export 'src/melatonin_pk.dart';
+export 'src/models.dart';
+export 'src/sleep_caffeine.dart';
