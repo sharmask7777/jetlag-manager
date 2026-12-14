@@ -93,17 +93,20 @@ abstract final class PostPass {
   /// Merges fragments shorter than 60 min into a neighbouring run.
   ///
   /// Slots before [lockedPrefixSlots] are never flipped (FR-07 replan
-  /// preservation). A flip never assigns SLEEP to a sleep-forbidden context;
+  /// preservation). A flip never assigns SLEEP to a sleep-forbidden context
+  /// or to a slot in [sleepBlockedSlots] (quick-turnaround anchor
+  /// destination-business-hours wakefulness, §2.5);
   /// when the previous run is the locked prefix, the fragment flips forward
   /// (or to NEUTRAL) instead of extending the preserved block.
   static List<ActionType> smoothPrimary({
     required List<ActionType> actions,
     required List<ContextEnv> contexts,
     int lockedPrefixSlots = 0,
+    Set<int> sleepBlockedSlots = const {},
   }) {
     final result = List<ActionType>.of(actions);
     for (var pass = 0; pass < result.length; pass++) {
-      if (!_smoothOnePass(result, contexts, lockedPrefixSlots)) {
+      if (!_smoothOnePass(result, contexts, lockedPrefixSlots, sleepBlockedSlots)) {
         break;
       }
     }
@@ -120,13 +123,15 @@ abstract final class PostPass {
   /// locked-prefix boundary counts as a run break for the left neighbours.
   /// Consecutive naps are spaced at least 4 h apart (builder call: the beam
   /// S trajectory does not reflect nap decay, so stacking naps on stale S
-  /// would over-prescribe). Locked prefix slots are never rewritten.
+  /// would over-prescribe). Locked prefix slots and [sleepBlockedSlots]
+  /// (anchor business-hours wakefulness) are never rewritten.
   static List<ActionType> insertNaps({
     required List<ActionType> actions,
     required List<ContextEnv> contexts,
     required List<int> slotStartsMs,
     required List<double> sleepPressureAtSlotStart,
     int lockedPrefixSlots = 0,
+    Set<int> sleepBlockedSlots = const {},
   }) {
     final result = List<ActionType>.of(actions);
     final cores = coreSleepWindows(actions: actions, slotStartsMs: slotStartsMs);
@@ -141,6 +146,7 @@ abstract final class PostPass {
         cores,
         lastNapStartMs,
         lockedPrefixSlots,
+        sleepBlockedSlots,
       )) {
         continue;
       }
@@ -235,14 +241,19 @@ abstract final class PostPass {
     return runs;
   }
 
-  static bool _smoothOnePass(List<ActionType> actions, List<ContextEnv> contexts, int locked) {
+  static bool _smoothOnePass(
+    List<ActionType> actions,
+    List<ContextEnv> contexts,
+    int locked,
+    Set<int> sleepBlockedSlots,
+  ) {
     final runs = _runs(actions);
     for (var r = 0; r < runs.length; r++) {
       final run = runs[r];
       if (run.length >= 2 || run.start < locked) {
         continue;
       }
-      final replacement = _replacementFor(actions, runs, r, contexts, locked);
+      final replacement = _replacementFor(actions, runs, r, contexts, locked, sleepBlockedSlots);
       if (replacement == null || replacement == run.action) {
         continue;
       }
@@ -260,6 +271,7 @@ abstract final class PostPass {
     int runIndex,
     List<ContextEnv> contexts,
     int locked,
+    Set<int> sleepBlockedSlots,
   ) {
     final run = runs[runIndex];
     final candidates = <ActionType>[];
@@ -271,7 +283,7 @@ abstract final class PostPass {
     }
     candidates.add(ActionType.neutral);
     for (final candidate in candidates) {
-      if (_allowedAtRun(candidate, actions, run, contexts)) {
+      if (_allowedAtRun(candidate, actions, run, contexts, sleepBlockedSlots)) {
         return candidate;
       }
     }
@@ -283,12 +295,13 @@ abstract final class PostPass {
     List<ActionType> actions,
     _Run run,
     List<ContextEnv> contexts,
+    Set<int> sleepBlockedSlots,
   ) {
     if (candidate != ActionType.sleep) {
       return true;
     }
     for (var i = run.start; i < run.start + run.length; i++) {
-      if (ContextMask.sleepForbidden(contexts[i])) {
+      if (ContextMask.sleepForbidden(contexts[i]) || sleepBlockedSlots.contains(i)) {
         return false;
       }
     }
@@ -304,8 +317,11 @@ abstract final class PostPass {
     List<CoreSleepWindow> cores,
     int? lastNapStartMs,
     int lockedPrefixSlots,
+    Set<int> sleepBlockedSlots,
   ) {
-    if (actions[i] != ActionType.neutral || ContextMask.sleepForbidden(contexts[i])) {
+    if (actions[i] != ActionType.neutral ||
+        ContextMask.sleepForbidden(contexts[i]) ||
+        sleepBlockedSlots.contains(i)) {
       return false;
     }
     if (!_hasTwoNeutralEachSide(actions, i, lockedPrefixSlots)) {

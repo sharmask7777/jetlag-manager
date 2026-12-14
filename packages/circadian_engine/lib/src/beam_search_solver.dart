@@ -7,6 +7,7 @@ import 'package:circadian_engine/src/models.dart';
 import 'package:circadian_engine/src/post_pass.dart';
 import 'package:circadian_engine/src/sleep_caffeine.dart';
 import 'package:circadian_engine/src/solar_ephemeris.dart';
+import 'package:circadian_engine/src/trip_segments.dart';
 
 const _slotMs = 1800000;
 const _hourMs = 3600000;
@@ -24,6 +25,32 @@ const _rampCompletionDaysAfterArrival = 2;
 const int _melatoninMinIntervalMs = 24 * _hourMs;
 const int _melatoninDoseCapMs = 2 * _hourMs;
 const _melatonin = MelatoninPk();
+
+/// Per-slot context-cost added when an anchor plan sleeps during protected
+/// destination business hours (09:00–18:00 destination local time, §2.5
+/// Plan B), multiplied by `SolverWeights.context`. Calibration: 2.0/slot
+/// dwarfs the maximum sleep-debt relief (4·0.35² ≈ 0.49/slot) and the
+/// NEUTRAL baseline, so the beam stays awake there unless phase error is
+/// extreme; it does not override a >~6 h phase term (≈2.5/slot at 6 h).
+const _anchorBusinessWakePenalty = 2.0;
+
+/// Which `φ_target` trajectory the beam tracks (spec §2.5 plans).
+enum SolverTargetMode {
+  /// Ramp from home to the final leg's arrival offset (Task 4 behaviour,
+  /// the default; one-way and ending-away trips).
+  finalDestination,
+
+  /// Stay on the home schedule (`φ_target = φ_home`) and penalize SLEEP
+  /// during destination business hours 09:00–18:00 while at the
+  /// destination (§2.5 Plan B, Home-Anchor).
+  homeAnchor,
+
+  /// Excursion: ramp home -> destination (the turnaround destination),
+  /// hold, then ramp back home after the return departure (§2.5 Plan A,
+  /// Full Shift). Requires a described round-trip turnaround; solving a
+  /// trip without one in this mode throws [ArgumentError].
+  shiftExcursion,
+}
 
 /// Ground coordinates (and elevation) of one airport, supplied by the caller
 /// (airport reference DB in the app layer).
@@ -106,6 +133,16 @@ class SolverWeights {
 /// [_rampCompletionDaysAfterArrival] days after final arrival; the signed
 /// shift is the shortest angular path (normalized to (−12 h, 12 h]).
 ///
+/// [targetMode] selects the `φ_target` trajectory (see [SolverTargetMode]).
+/// The default [SolverTargetMode.finalDestination] is the Task 4 behaviour.
+/// [quickTurnaroundOverride] is consumed only by the comparator/facade
+/// layer (`compareQuickTurnaround`, `solveTrip`), never by [CircadianBeamSolver]
+/// itself — the beam is a primitive that solves exactly the target mode it
+/// is given. All fields are plain immutable data (enums, numbers, strings,
+/// lists/maps of the same), so a [SolverInput] is sendable to a background
+/// isolate together with an optional plain [priorPlan] (no closures,
+/// streams, or platform objects); see `solver_facade.dart`.
+///
 /// Replan (FR-07): with [replanFromNow] and a [priorPlan], primary blocks
 /// before `nowUtcMs` are frozen (the boundary extends to the end of a
 /// straddling prior block), their actions are replayed from the spin-up
@@ -129,6 +166,8 @@ class SolverInput {
     this.priorPlan,
     this.weights = const SolverWeights(),
     this.preTravelDays = 3,
+    this.targetMode = SolverTargetMode.finalDestination,
+    this.quickTurnaroundOverride = QuickTurnaroundOverride.auto,
   }) {
     _validateSolverInput(this);
   }
@@ -141,6 +180,13 @@ class SolverInput {
   final PlanResult? priorPlan;
   final SolverWeights weights;
 
+  /// `φ_target` trajectory for the beam (see [SolverTargetMode]).
+  final SolverTargetMode targetMode;
+
+  /// Quick-turnaround user override (FR-14), consumed by the
+  /// comparator/facade layer; ignored by the beam primitive itself.
+  final QuickTurnaroundOverride quickTurnaroundOverride;
+
   /// Pre-travel shift window when `profile.usePreTravel` is true (FR-02:
   /// 0–3 days). Ignored (treated as 0) when the toggle is off.
   final int preTravelDays;
@@ -152,6 +198,70 @@ class SolverInput {
 /// solver failures instead of silently losing FR-07 preservation.
 class PriorPlanMismatchError extends StateError {
   new(super.message);
+}
+
+/// Copy of [input] with a different [SolverTargetMode] (used by the
+/// quick-turnaround comparator to run the Shift and Home-Anchor plans
+/// from one identical snapshot; everything else — profile, legs, replan
+/// data, weights — is shared unchanged).
+SolverInput solverInputWithTargetMode(SolverInput input, SolverTargetMode mode) {
+  return SolverInput(
+    profile: input.profile,
+    legs: input.legs,
+    nowUtcMs: input.nowUtcMs,
+    replanFromNow: input.replanFromNow,
+    airportLocations: input.airportLocations,
+    priorPlan: input.priorPlan,
+    weights: input.weights,
+    preTravelDays: input.preTravelDays,
+    targetMode: mode,
+    quickTurnaroundOverride: input.quickTurnaroundOverride,
+  );
+}
+
+/// 14-day habitual spin-up (spec §2.4 step 2): advances the coupled
+/// JFK + melatonin + Process S system through 14 simulated habitual days
+/// (500 lux wake / dark sleep, anchored to [profile]'s sleep window in
+/// [homeOffsetMin]) ending at [horizonStartMs], from the fixed seed
+/// `(x: 0.5, xc: 0, n: 0, s: 0.3)` in literal 0.1 h sub-steps.
+///
+/// Returns the entrained state at [horizonStartMs] and the oscillator
+/// phase at the most recent sleep onset of the final spin-up day
+/// (`bedPhase`, used for melatonin dose sizing). This is the single
+/// implementation shared by the solver and the §2.5 misalignment
+/// integral (which needs the entrained home phase `φ0`), so the two can
+/// never drift apart.
+({EngineState state, double bedPhase}) spinUpCircadian({
+  required ProfileSnapshot profile,
+  required int homeOffsetMin,
+  required int horizonStartMs,
+}) {
+  final osc = JfkOscillator(tauXh: profile.chronotype.tauXh);
+  var state = const EngineState(x: 0.5, xc: 0, n: 0, s: 0.3);
+  final spinStartMs = horizonStartMs - _spinUpDays * _dayMs;
+  final lastDayStartMs = horizonStartMs - _dayMs;
+  var bedPhase = math.pi;
+  var wasAsleep = false;
+  const totalSteps = _spinUpDays * 24 * 10;
+  const stepMs = 360000;
+  for (var i = 0; i < totalSteps; i++) {
+    final utcMs = spinStartMs + i * stepMs;
+    final minute = _localMinuteOfDay(utcMs, homeOffsetMin);
+    final asleep = _inSleepWindow(minute, profile);
+    if (asleep && !wasAsleep && utcMs >= lastDayStartMs) {
+      bedPhase = state.phaseRad;
+    }
+    wasAsleep = asleep;
+    state = _advanceSpinStep(state, osc, asleep ? 0.0 : 500.0, asleep);
+  }
+  return (state: state, bedPhase: bedPhase);
+}
+
+EngineState _advanceSpinStep(EngineState state, JfkOscillator osc, double lux, bool asleep) {
+  final drive = JfkOscillator.lightDrive(state, lux);
+  final withPk = _melatonin.step(state, dtH: _stepH, lightDrive: drive);
+  final next = osc.step(withPk, lux, _stepH, _melatonin.effect(withPk.melatoninH2));
+  return next.copyWith(s: SleepCaffeine.advanceS(next.s, asleep, _stepH));
 }
 
 void _validateSolverInput(SolverInput input) {
@@ -262,6 +372,7 @@ class _Slot {
     required this.targetPhaseStart,
     required this.targetPhaseEnd,
     required this.doseMg,
+    this.anchorBusinessWake = false,
   });
 
   final int startMs;
@@ -276,6 +387,11 @@ class _Slot {
   /// Melatonin dose simulated if this slot takes the dose branch: 3 mg when
   /// the target bedtime is <=2 h away (FR-12 cap headroom), else 0.5 mg.
   final double doseMg;
+
+  /// True only in home-anchor mode for slots at the destination during
+  /// 09:00–18:00 destination-local time (§2.5 wakefulness enforcement):
+  /// SLEEP is penalized in-beam and blocked in the post-pass there.
+  final bool anchorBusinessWake;
 }
 
 class _TargetSpec {
@@ -286,14 +402,31 @@ class _TargetSpec {
     required this.rampEndMs,
     required this.deltaPhi,
     required this.bedPhase,
+    required this.mode,
+    required this.turnaround,
   });
 
   final double phi0;
   final int horizonStartMs;
   final int shiftStartMs;
+
+  /// Ramp completion for the finalDestination mode, and the return-ramp
+  /// completion (back home) for the shiftExcursion mode: final arrival + 2 d.
   final int rampEndMs;
+
+  /// Strategy delta: the signed shift the shipped strategy reports
+  /// (final-destination delta, or turnaround destination delta). For the
+  /// homeAnchor mode this is informational only — the target stays home
+  /// and the comparator relabels the winning candidate plan.
   final double deltaPhi;
   final double bedPhase;
+  final SolverTargetMode mode;
+  final TurnaroundShape? turnaround;
+
+  /// Excursion up-ramp completion: destination arrival + 2 d (same
+  /// convention as the finalDestination ramp end).
+  int get excursionRampUpEndMs =>
+      turnaround!.outboundArrivalMs + _rampCompletionDaysAfterArrival * _dayMs;
 }
 
 class _FrozenPrefix {
@@ -384,10 +517,17 @@ class CircadianBeamSolver {
 
   List<ActionType> _postActions(SolverInput input, _Prepared specs, _BeamPath path) {
     final contexts = [for (final s in specs.slots) s.env];
+    // Anchor wakefulness must survive the post-pass: no smoothing flip to
+    // SLEEP and no NAP insertion in protected business-hours slots.
+    final sleepBlockedSlots = <int>{
+      for (var i = 0; i < specs.slots.length; i++)
+        if (specs.slots[i].anchorBusinessWake) i,
+    };
     final smoothed = PostPass.smoothPrimary(
       actions: path.actions,
       contexts: contexts,
       lockedPrefixSlots: specs.frozen.count,
+      sleepBlockedSlots: sleepBlockedSlots,
     );
     if (!input.profile.useNaps) {
       return smoothed;
@@ -398,6 +538,7 @@ class CircadianBeamSolver {
       slotStartsMs: specs.slotStarts,
       sleepPressureAtSlotStart: path.sAtSlotStart,
       lockedPrefixSlots: specs.frozen.count,
+      sleepBlockedSlots: sleepBlockedSlots,
     );
   }
 
@@ -750,11 +891,15 @@ class CircadianBeamSolver {
     final debt = math.max(0, effectiveS - PostPass.highSleepPressureThreshold);
     final ampShort = math.max(0, 0.75 - after.r);
     final switchCost = action == parent.action ? 0.0 : w.switchPenalty;
+    final anchorWakeCost = action == ActionType.sleep && slot.anchorBusinessWake
+        ? w.context * _anchorBusinessWakePenalty
+        : 0.0;
     return w.phase * ang * ang +
         w.amplitude * ampShort * ampShort +
         w.sleepDebt * debt * debt +
         w.context * _contextPenalty(action, slot.env, parent.state.s) +
-        switchCost;
+        switchCost +
+        anchorWakeCost;
   }
 
   /// Dimensionless per-slot context penalty table (× `w.context`).
@@ -924,37 +1069,11 @@ class _Prepared {
     int homeOffsetMin,
     int horizonStartMs,
   ) {
-    final osc = JfkOscillator(tauXh: profile.chronotype.tauXh);
-    var state = const EngineState(x: 0.5, xc: 0, n: 0, s: 0.3);
-    final spinStartMs = horizonStartMs - _spinUpDays * _dayMs;
-    final lastDayStartMs = horizonStartMs - _dayMs;
-    var bedPhase = math.pi;
-    var wasAsleep = false;
-    const totalSteps = _spinUpDays * 24 * 10;
-    const stepMs = 360000;
-    for (var i = 0; i < totalSteps; i++) {
-      final utcMs = spinStartMs + i * stepMs;
-      final minute = _localMinuteOfDay(utcMs, homeOffsetMin);
-      final asleep = _inSleepWindow(minute, profile);
-      if (asleep && !wasAsleep && utcMs >= lastDayStartMs) {
-        bedPhase = state.phaseRad;
-      }
-      wasAsleep = asleep;
-      state = _advanceStepStandalone(state, osc, asleep ? 0.0 : 500.0, asleep);
-    }
-    return (state: state, bedPhase: bedPhase);
-  }
-
-  static EngineState _advanceStepStandalone(
-    EngineState state,
-    JfkOscillator osc,
-    double lux,
-    bool asleep,
-  ) {
-    final drive = JfkOscillator.lightDrive(state, lux);
-    final withPk = _melatonin.step(state, dtH: _stepH, lightDrive: drive);
-    final next = osc.step(withPk, lux, _stepH, _melatonin.effect(withPk.melatoninH2));
-    return next.copyWith(s: SleepCaffeine.advanceS(next.s, asleep, _stepH));
+    return spinUpCircadian(
+      profile: profile,
+      homeOffsetMin: homeOffsetMin,
+      horizonStartMs: horizonStartMs,
+    );
   }
 
   static _TargetSpec _targetSpec(
@@ -964,19 +1083,37 @@ class _Prepared {
     double bedPhase,
     double phi0,
   ) {
-    final destOffsetMin = input.legs.last.arrTzOffsetMin;
     final homeOffsetMin = input.legs.first.depTzOffsetMin;
-    // CBTmin UTC shift for the same local clock time at destination,
-    // normalized to the shortest angular path (-720, 720] minutes.
-    final rawShiftMin = -(destOffsetMin - homeOffsetMin);
-    final shiftMin = ((rawShiftMin + 720) % 1440) - 720;
+    final turnaround = describeTurnaround(input.legs);
+    // Strategy delta per mode: finalDestination shifts to the final leg's
+    // arrival offset; the turnaround modes shift to the turnaround
+    // destination (homeAnchor reports it only as the candidate label).
+    final double deltaPhi;
+    if (input.targetMode == SolverTargetMode.finalDestination) {
+      deltaPhi = shortestShiftDeltaPhi(homeOffsetMin, input.legs.last.arrTzOffsetMin);
+    } else if (turnaround != null) {
+      deltaPhi = turnaround.destinationDeltaPhi;
+    } else if (input.targetMode == SolverTargetMode.shiftExcursion) {
+      throw ArgumentError(
+        'shiftExcursion target mode requires a round-trip turnaround '
+        '(final arrival within +/-1 h of origin with a far destination); '
+        'got a trip ending at ${input.legs.last.arrTzOffsetMin} from origin '
+        'offset $homeOffsetMin',
+      );
+    } else {
+      // homeAnchor without a turnaround: home-locked target, no business
+      // window; strategy delta falls back to the final destination.
+      deltaPhi = shortestShiftDeltaPhi(homeOffsetMin, input.legs.last.arrTzOffsetMin);
+    }
     return _TargetSpec(
       phi0: phi0,
       horizonStartMs: horizonStartMs,
       shiftStartMs: shiftStartMs,
       rampEndMs: input.legs.last.arrUtcMs + _rampCompletionDaysAfterArrival * _dayMs,
-      deltaPhi: 2 * math.pi * shiftMin / 1440,
+      deltaPhi: deltaPhi,
       bedPhase: bedPhase,
+      mode: input.targetMode,
+      turnaround: turnaround,
     );
   }
 
@@ -1011,22 +1148,60 @@ class _Prepared {
       targetPhaseStart: targetStart,
       targetPhaseEnd: _targetPhaseAt(target, startMs + _slotMs),
       doseMg: hoursToBed * _hourMs <= _melatoninDoseCapMs ? 3.0 : 0.5,
+      anchorBusinessWake: _isAnchorBusinessWake(target, startMs),
     );
+  }
+
+  /// §2.5 Plan B wakefulness window: home-anchor mode only, while ground
+  /// time at the destination (outbound arrival -> return departure), the
+  /// destination-local clock reads 09:00-18:00.
+  static bool _isAnchorBusinessWake(_TargetSpec target, int startMs) {
+    final shape = target.turnaround;
+    if (target.mode != SolverTargetMode.homeAnchor || shape == null) {
+      return false;
+    }
+    if (startMs < shape.outboundArrivalMs || startMs >= shape.returnDepartureMs) {
+      return false;
+    }
+    final localMinute = _localMinuteOfDay(startMs, shape.destinationOffsetMin);
+    return localMinute >= 540 && localMinute < 1080;
   }
 
   static double _targetPhaseAt(_TargetSpec target, int tMs) {
     final home = target.phi0 - 2 * math.pi * (tMs - target.horizonStartMs) / _dayMs;
-    return _wrapPi(home + _rampFraction(target, tMs) * target.deltaPhi);
+    return _wrapPi(home + _targetDeltaAt(target, tMs));
   }
 
-  static double _rampFraction(_TargetSpec target, int tMs) {
-    if (tMs <= target.shiftStartMs) {
+  /// Signed target-phase offset from the home schedule at [tMs].
+  ///
+  /// * finalDestination: linear ramp shiftStart -> rampEnd (Task 4 formula,
+  ///   unchanged arithmetic).
+  /// * homeAnchor: identically zero (φ_target locked to home, §2.5 Plan B).
+  /// * shiftExcursion: `delta * (up - down)` where up ramps
+  ///   shiftStart -> destination arrival + 2 d and down ramps return
+  ///   departure -> final arrival + 2 d. Formulated as a difference of
+  ///   independent [0,1] ramps so very short stays peak below the full
+  ///   destination shift instead of requiring monotonic waypoints.
+  static double _targetDeltaAt(_TargetSpec target, int tMs) {
+    return switch (target.mode) {
+      SolverTargetMode.finalDestination =>
+        _rampFractionBetween(tMs, target.shiftStartMs, target.rampEndMs) * target.deltaPhi,
+      SolverTargetMode.homeAnchor => 0.0,
+      SolverTargetMode.shiftExcursion =>
+        target.deltaPhi *
+            (_rampFractionBetween(tMs, target.shiftStartMs, target.excursionRampUpEndMs) -
+                _rampFractionBetween(tMs, target.turnaround!.returnDepartureMs, target.rampEndMs)),
+    };
+  }
+
+  static double _rampFractionBetween(int tMs, int startMs, int endMs) {
+    if (tMs <= startMs) {
       return 0;
     }
-    if (tMs >= target.rampEndMs) {
+    if (tMs >= endMs) {
       return 1;
     }
-    return (tMs - target.shiftStartMs) / (target.rampEndMs - target.shiftStartMs);
+    return (tMs - startMs) / (endMs - startMs);
   }
 
   /// Slot-appropriate ground coordinates: origin before departure,

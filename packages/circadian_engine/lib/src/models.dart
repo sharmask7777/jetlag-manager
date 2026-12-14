@@ -201,6 +201,31 @@ enum Strategy {
   final String dbValue;
 }
 
+/// User override for the quick-turnaround comparator (FR-14; the UI toggle
+/// is wired in the app layer, Task 10 — the engine only consumes this flag).
+///
+/// * [auto]: run the §2.5 dual-simulation comparator on eligible trips and
+///   pick Home-Anchor iff `M_anchor < 0.85 * M_shift`.
+/// * [forceShift]: on eligible trips ship the Shift plan even when Anchor
+///   is cheaper (the comparator still runs and reports both costs).
+/// * [forceAnchor]: on eligible trips ship the Home-Anchor plan even when
+///   its integrated misalignment is not >=15% lower.
+///
+/// The override applies only to quick-turnaround-eligible trips (round
+/// trip returning within ±1 h of origin with destination stay <=72 h);
+/// on all other trips it is ignored and the trip ships its normal Shift
+/// strategy. This keeps a stale toggle from anchoring a multi-week stay.
+enum QuickTurnaroundOverride {
+  auto(dbValue: 'AUTO'),
+  forceShift(dbValue: 'FORCE_SHIFT'),
+  forceAnchor(dbValue: 'FORCE_ANCHOR');
+
+  new({required this.dbValue});
+
+  /// Label persisted with the user toggle in the app layer.
+  final String dbValue;
+}
+
 /// Result of one solver run.
 class PlanResult {
   const new({required this.blocks, required this.checkpoints, required this.strategy});

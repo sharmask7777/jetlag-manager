@@ -218,14 +218,18 @@ void main() {
   });
 
   group('light phase response', () {
+    // Tightened bands (Task 5, was [0.3, 3.0]): measured on the calibrated
+    // implementation (morning +1.259 h, evening +1.144 h, midday 0.576 h)
+    // with ~30% margins. Cross-platform float/libm variation is orders of
+    // magnitude below these margins; the bands now pin the calibrated PRC
+    // shape instead of merely its sign, complementing the solver goldens.
     test('a morning bright pulse advances the clock', () {
       final oscillator = JfkOscillator(tauXh: Chronotype.intermediate.tauXh);
       final entrained = _entrain(oscillator);
       final control = _darkRun(oscillator, entrained);
       final pulsed = _darkRun(oscillator, entrained, pulseStartH: 4);
       final advanceH = -_shiftHours(pulsed.phaseRad, control.phaseRad);
-      expect(advanceH, greaterThan(0.3));
-      expect(advanceH, lessThan(3.0));
+      expect(advanceH, closeTo(1.26, 0.38));
     });
 
     test('an evening bright pulse delays the clock', () {
@@ -234,8 +238,7 @@ void main() {
       final control = _darkRun(oscillator, entrained);
       final pulsed = _darkRun(oscillator, entrained, pulseStartH: 20);
       final delayH = _shiftHours(pulsed.phaseRad, control.phaseRad);
-      expect(delayH, greaterThan(0.3));
-      expect(delayH, lessThan(3.0));
+      expect(delayH, closeTo(1.14, 0.34));
     });
 
     test('the same pulse at midday shifts less than in the evening', () {
@@ -244,10 +247,11 @@ void main() {
       final control = _darkRun(oscillator, entrained);
       final midday = _darkRun(oscillator, entrained, pulseStartH: 12);
       final evening = _darkRun(oscillator, entrained, pulseStartH: 20);
-      expect(
-        _shiftHours(midday.phaseRad, control.phaseRad).abs(),
-        lessThan(_shiftHours(evening.phaseRad, control.phaseRad).abs()),
-      );
+      final middayAbs = _shiftHours(midday.phaseRad, control.phaseRad).abs();
+      final eveningAbs = _shiftHours(evening.phaseRad, control.phaseRad).abs();
+      // Measured midday 0.576 h vs evening 1.144 h (ratio ~0.50).
+      expect(middayAbs, closeTo(0.58, 0.18));
+      expect(middayAbs, lessThan(0.65 * eveningAbs));
     });
   });
 

@@ -218,20 +218,22 @@ void main() {
       entrained = _entrain(oscillator, melatonin);
     });
 
+    // Tightened bands (Task 5, was [0.2, 2.0] / [0.1, 1.5]): measured on the
+    // calibrated implementation (18:00 x3 advance 0.716 h, 08:00 x3 delay
+    // 0.449 h, single 18:00 dose 0.239 h) with ~30% margins, pinning the
+    // calibrated melatonin PRC amplitude alongside the solver goldens.
     test('three evening doses advance the circadian clock', () {
       final control = _melatoninProtocol(oscillator, melatonin, entrained);
       final dosed = _melatoninProtocol(oscillator, melatonin, entrained, doseClockH: 18);
       final advanceH = -_shiftHours(dosed.phaseRad, control.phaseRad);
-      expect(advanceH, greaterThan(0.2));
-      expect(advanceH, lessThan(2.0));
+      expect(advanceH, closeTo(0.72, 0.22));
     });
 
     test('three morning doses delay the circadian clock', () {
       final control = _melatoninProtocol(oscillator, melatonin, entrained);
       final dosed = _melatoninProtocol(oscillator, melatonin, entrained, doseClockH: 8);
       final delayH = _shiftHours(dosed.phaseRad, control.phaseRad);
-      expect(delayH, greaterThan(0.1));
-      expect(delayH, lessThan(1.5));
+      expect(delayH, closeTo(0.45, 0.14));
     });
 
     test('a single evening dose already advances, with a smaller shift', () {
@@ -240,8 +242,9 @@ void main() {
       final triple = _melatoninProtocol(oscillator, melatonin, entrained, doseClockH: 18);
       final singleAdvance = -_shiftHours(single.phaseRad, control.phaseRad);
       final tripleAdvance = -_shiftHours(triple.phaseRad, control.phaseRad);
-      expect(singleAdvance, greaterThan(0.05));
-      expect(tripleAdvance, greaterThan(singleAdvance));
+      // Measured single/triple ratio ~0.33 (0.239 h vs 0.716 h).
+      expect(singleAdvance, closeTo(0.24, 0.08));
+      expect(singleAdvance, lessThan(0.5 * tripleAdvance));
     });
   });
 }

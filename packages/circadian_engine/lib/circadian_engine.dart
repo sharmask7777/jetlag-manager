@@ -12,5 +12,8 @@ export 'src/jfk_oscillator.dart';
 export 'src/melatonin_pk.dart';
 export 'src/models.dart';
 export 'src/post_pass.dart';
+export 'src/quick_turnaround.dart';
 export 'src/sleep_caffeine.dart';
 export 'src/solar_ephemeris.dart';
+export 'src/solver_facade.dart';
+export 'src/trip_segments.dart';
