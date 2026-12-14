@@ -200,11 +200,19 @@ int syncBackoffDelayMs(int retryCount) {
 /// * **TRIP conflicts = server-wins-with-local-fork (fix I4)**: with a
 ///   server object: snapshot the local fork (trip + legs) BEFORE applying,
 ///   force-apply the server trip (fields + legs resolved per fix I5),
-///   delete the conflicted row, and RE-ENQUEUE the fork as the next
-///   revision on top (payload revision = server revision + 1, so its push
-///   bases on exactly the server revision and the loop breaks). Without a
-///   usable server object the row is retained with backoff and surfaced
-///   via `conflictedTripIds`.
+///   delete the conflicted row, SUPERSEDE any other pending rows for the
+///   same trip (fix NEW-1b: the fork snapshot is the latest local DB
+///   state, which already includes every queued mutation's effects since
+///   repositories write DB+outbox atomically — the push loop re-checks
+///   row existence before each attempt so superseded rows are never
+///   sent), and RE-ENQUEUE the fork as the next revision on top (payload
+///   revision = server revision + 1, so its push bases on exactly the
+///   server revision and the loop breaks). When that fork APPLIES, its
+///   payload is force-reapplied locally (fix NEW-1a) so local content ==
+///   server content at the adopted revision; plain APPLIED rows never
+///   reapply (payload revision ≤ local revision). Without a usable
+///   server object the row is retained with backoff and surfaced via
+///   `conflictedTripIds`.
 /// * **Server changes (fix I5/I6)**: PROFILE/TRIP/ADHERENCE/SURVEY applied
 ///   as direct writes (repositories would echo an outbox row). Guards:
 ///   (a) entities with a PENDING outbox row are DEFERRED (local unsynced
@@ -287,7 +295,13 @@ final class DioSyncService implements SyncService {
     var changesDeferred = 0;
     var changesErrors = 0;
     final conflictedTripIds = <String>[];
-    for (final row in rows) {
+    for (final snapshotRow in rows) {
+      // A fork created earlier this round supersedes other snapshot rows
+      // for the same trip (fix NEW-1b): never attempt a deleted row.
+      final row = await _outboxRowById(snapshotRow.id);
+      if (row == null) {
+        continue;
+      }
       final body = await _pushOne(token, row);
       final verdict = await _applyVerdict(row, body);
       switch (verdict.outcome) {
@@ -527,7 +541,20 @@ final class DioSyncService implements SyncService {
     final status = _stringValue(match['status']);
     if (status == 'APPLIED') {
       await _deleteOutboxRow(row.id);
-      await _adoptRevision(row, _intValue(match['new_revision']));
+      final newRevision = _intValue(match['new_revision']);
+      if (row.entityType == 'TRIP') {
+        // Fork APPLIED (fix NEW-1a): the local row currently holds the
+        // SERVER object from conflict resolution; reapply the fork
+        // payload so local content == server content at the adopted
+        // revision. Plain rows skip this (payload revision <= local
+        // revision: local already holds that content, possibly newer).
+        final reapplied = await _reapplyTripOnApplied(row, newRevision);
+        if (!reapplied) {
+          await _adoptRevision(row, newRevision);
+        }
+      } else {
+        await _adoptRevision(row, newRevision);
+      }
       return (outcome: _ResultOutcome.applied, tripId: null, forceKeys: const <String>{});
     }
     if (status == 'CONFLICT_REVISION_MISMATCH') {
@@ -605,6 +632,16 @@ final class DioSyncService implements SyncService {
       return retained;
     }
     await _deleteOutboxRow(row.id);
+    // Supersede other pending rows for this trip (fix NEW-1b): the fork
+    // snapshot was taken from the latest local DB state, which already
+    // includes every queued mutation's effects (repositories write DB +
+    // outbox atomically), so those rows are redundant — attempting them
+    // would stale-conflict and mint a second, divergent fork. Dropping
+    // them is sound for exactly that reason; the fork is the single
+    // carrier of all local effects. The push loop re-checks row
+    // existence before each attempt, so superseded snapshot rows are
+    // never sent.
+    await _deletePendingForTrip(row.entityId);
     await OutboxWriter(db, nowUtcMs: _nowUtcMs).enqueue(
       entityType: 'TRIP',
       entityId: row.entityId,
@@ -700,6 +737,41 @@ final class DioSyncService implements SyncService {
 
   Future<void> _deleteOutboxRow(String id) async {
     await (db.delete(db.syncOutbox)..where((row) => row.id.equals(id))).go();
+  }
+
+  Future<SyncOutboxData?> _outboxRowById(String id) {
+    return (db.select(db.syncOutbox)..where((row) => row.id.equals(id))).getSingleOrNull();
+  }
+
+  /// Drops every pending outbox row for [tripId] (fork supersede, fix
+  /// NEW-1b — see `_applyTripConflict` for why this is sound).
+  Future<void> _deletePendingForTrip(String tripId) async {
+    await (db.delete(
+      db.syncOutbox,
+    )..where((row) => row.entityType.equals('TRIP') & row.entityId.equals(tripId))).go();
+  }
+
+  /// On a TRIP APPLIED verdict, reapplies the mutation's payload locally
+  /// when the payload is NEWER than the local row (fix NEW-1a — the fork
+  /// case: local holds the server object at the base revision, the fork
+  /// payload is the next revision on top). Returns false for plain rows
+  /// (payload revision ≤ local revision: local content already matches or
+  /// is newer, so nothing may be overwritten) — callers then just adopt
+  /// the server revision as before.
+  Future<bool> _reapplyTripOnApplied(SyncOutboxData row, int? newRevision) async {
+    final payload = _decodePayload(row.payloadJson);
+    final payloadRevision = _intValue(payload['revision']);
+    final local = await _tripById(row.entityId);
+    if (payloadRevision == null || local == null || payloadRevision <= local.revision) {
+      return false;
+    }
+    final outcome = await _applyTripChange(
+      row.entityId,
+      newRevision ?? payloadRevision,
+      payload,
+      force: true,
+    );
+    return outcome == _ApplyOutcome.applied;
   }
 
   /// Monotone revision adoption: only ever moves the local counter up.

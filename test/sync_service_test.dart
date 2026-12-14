@@ -1165,6 +1165,182 @@ void main() {
       final forkLegs = forkPayload['legs'] as List<dynamic>;
       expect((forkLegs.single as Map<String, dynamic>)['dest_iata'], 'SFO');
       expect(_header(adapter.requests.last.headers, 'Idempotency-Key'), forkRows.single.id);
+
+      // NEW-1a: fork APPLIED must reapply locally — after round 2 the
+      // local DB holds the FORK content at the adopted revision (not the
+      // server object overwritten during conflict resolution).
+      final afterFork = (await trips.getById('trip-1'))!;
+      expect(afterFork.title, 'Local trip');
+      expect(afterFork.revision, 5);
+      final forkLegsLocal = await trips.getLegsForTrip('trip-1');
+      expect(forkLegsLocal.single.destIata, 'SFO');
+      expect(forkLegsLocal.single.originIata, 'BLR');
+    });
+
+    test('NEW-1b: fork supersedes other pending rows for the same trip', () async {
+      await seedProfile();
+      await trips.createTrip(
+        const TripUpsert(
+          id: 'trip-1',
+          profileId: 'profile-1',
+          title: 'v1 title',
+          status: 'UPCOMING',
+          homeIanaTz: 'Asia/Kolkata',
+        ),
+        legs: [LegUpsert(legOrder: 0, resolved: _mustLeg())],
+      );
+      await trips.updateTrip(
+        'trip-1',
+        const TripUpsert(
+          profileId: 'profile-1',
+          title: 'v2 title',
+          status: 'UPCOMING',
+          homeIanaTz: 'Asia/Kolkata',
+        ),
+        legs: [LegUpsert(legOrder: 0, resolved: _returnLeg())],
+      );
+      await drainOutboxExcept('TRIP');
+      expect(await outboxRows(), hasLength(2));
+
+      var posts = 0;
+      adapter.handler = (request) async {
+        posts++;
+        final mutation =
+            (request.body!['mutations'] as List<dynamic>).single as Map<String, dynamic>;
+        if (posts == 1) {
+          return (
+            200,
+            <String, dynamic>{
+              'new_sync_cursor': 'cursor-dup-1',
+              'mutation_results': [
+                {
+                  'outbox_id': mutation['outbox_id'],
+                  'status': 'CONFLICT_REVISION_MISMATCH',
+                  'server_revision': 4,
+                },
+              ],
+              'server_changes': [
+                {
+                  'entity_type': 'TRIP',
+                  'entity_id': 'trip-1',
+                  'revision': 4,
+                  'payload': {
+                    'title': 'Server trip',
+                    'status': 'UPCOMING',
+                    'home_iana_tz': 'Asia/Kolkata',
+                    'profile_id': 'profile-1',
+                    'legs': [
+                      {
+                        'id': 'server-leg',
+                        'leg_order': 0,
+                        'origin_iata': 'BLR',
+                        'dest_iata': 'LHR',
+                        'dep_local_wall': '2026-12-20T09:30',
+                        'arr_local_wall': '2026-12-20T15:00',
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          );
+        }
+        return (
+          200,
+          <String, dynamic>{
+            'new_sync_cursor': 'cursor-dup-2',
+            'mutation_results': [
+              {'outbox_id': mutation['outbox_id'], 'status': 'APPLIED', 'new_revision': 5},
+            ],
+            'server_changes': <dynamic>[],
+          },
+        );
+      };
+      final sync = makeSync();
+
+      final first = await sync.pushOutbox();
+      expect(first.tripConflictCount, 1);
+      // Exactly ONE POST in round 1: the conflicted rev-1 row. The rev-2
+      // row was superseded by the fork (never attempted), and the fork
+      // itself pushes next round.
+      expect(adapter.requests, hasLength(1));
+      final pendingAfterConflict = await outboxRows();
+      expect(pendingAfterConflict, hasLength(1));
+      expect(pendingAfterConflict.single.entityId, 'trip-1');
+
+      final second = await sync.pushOutbox();
+      expect(second.appliedCount, 1);
+      expect(adapter.requests, hasLength(2));
+      // The round-2 request is the fork: based on the server revision (4)
+      // and carrying the LATEST local state (v2 title + return legs) —
+      // no duplicate/stale fork was ever pushed.
+      final forkMutation =
+          (adapter.requests.last.body!['mutations'] as List<dynamic>).single
+              as Map<String, dynamic>;
+      expect(forkMutation['base_revision'], 4);
+      final forkPayload = forkMutation['payload'] as Map<String, dynamic>;
+      expect(forkPayload['title'], 'v2 title');
+      expect(
+        ((forkPayload['legs'] as List<dynamic>).single as Map<String, dynamic>)['dest_iata'],
+        'BLR',
+      );
+      expect(await outboxRows(), isEmpty);
+      final stored = (await trips.getById('trip-1'))!;
+      expect(stored.title, 'v2 title');
+      expect(stored.revision, 5);
+      expect((await trips.getLegsForTrip('trip-1')).single.destIata, 'BLR');
+    });
+
+    test('plain sequential APPLIED trip rows never revert newer local edits', () async {
+      await seedProfile();
+      await trips.createTrip(
+        const TripUpsert(
+          id: 'trip-1',
+          profileId: 'profile-1',
+          title: 'v1 title',
+          status: 'UPCOMING',
+          homeIanaTz: 'Asia/Kolkata',
+        ),
+        legs: [LegUpsert(legOrder: 0, resolved: _mustLeg())],
+      );
+      await trips.updateTrip(
+        'trip-1',
+        const TripUpsert(
+          profileId: 'profile-1',
+          title: 'v2 title',
+          status: 'UPCOMING',
+          homeIanaTz: 'Asia/Kolkata',
+        ),
+        legs: [LegUpsert(legOrder: 0, resolved: _returnLeg())],
+      );
+      await drainOutboxExcept('TRIP');
+      adapter.handler = (request) async {
+        final mutation =
+            (request.body!['mutations'] as List<dynamic>).single as Map<String, dynamic>;
+        return (
+          200,
+          <String, dynamic>{
+            'new_sync_cursor': 'cursor-seq',
+            'mutation_results': [
+              {
+                'outbox_id': mutation['outbox_id'],
+                'status': 'APPLIED',
+                'new_revision': (mutation['base_revision'] as int) + 1,
+              },
+            ],
+            'server_changes': <dynamic>[],
+          },
+        );
+      };
+
+      final result = await makeSync().pushOutbox();
+
+      expect(result.appliedCount, 2);
+      expect(await outboxRows(), isEmpty);
+      final stored = (await trips.getById('trip-1'))!;
+      expect(stored.title, 'v2 title');
+      expect(stored.revision, 2);
+      expect((await trips.getLegsForTrip('trip-1')).single.destIata, 'BLR');
     });
 
     test(
