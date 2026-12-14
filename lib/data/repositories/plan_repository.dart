@@ -102,7 +102,9 @@ class CheckpointUpsert {
 }
 
 /// Persists solver output atomically: plan + blocks + checkpoints in one
-/// transaction, with the new plan marked current (§3.2, FR-02).
+/// transaction, with the new plan marked current **for its segment** (§9a.3:
+/// a trip carries one current plan per segment — OUTBOUND, STOPOVER and
+/// HOMEBOUND coexist; §3.2, FR-02).
 class PlanRepository {
   new(AppDatabase db, {NowUtcMsProvider? nowUtcMs, IdGenerator? newId})
     : _db = db,
@@ -114,9 +116,11 @@ class PlanRepository {
   final IdGenerator _newId;
 
   /// Saves [value] with its [blocks] and [checkpoints] as the trip's current
-  /// plan: any previously-current plan for the trip is demoted
-  /// (`is_current = 0`) in the same transaction. A CHECK/FK failure anywhere
-  /// rolls back the entire save. Returns the stored plan row.
+  /// plan **for its segment**: only a previously-current plan with the same
+  /// `trip_id` **and** `segment_type` is demoted (`is_current = 0`) in the
+  /// same transaction; other segments' current plans are untouched (§9a.3).
+  /// A CHECK/FK failure anywhere rolls back the entire save. Returns the
+  /// stored plan row.
   Future<CircadianPlan> savePlan(
     PlanUpsert value, {
     List<BlockUpsert> blocks = const [],
@@ -125,8 +129,12 @@ class PlanRepository {
     return _db.transaction(() async {
       final now = _outbox.now();
       final id = value.id ?? _newId();
-      await (_db.update(_db.circadianPlans)
-            ..where((plan) => plan.tripId.equals(value.tripId) & plan.isCurrent.equals(1)))
+      await (_db.update(_db.circadianPlans)..where(
+            (plan) =>
+                plan.tripId.equals(value.tripId) &
+                plan.segmentType.equals(value.segmentType) &
+                plan.isCurrent.equals(1),
+          ))
           .write(const CircadianPlansCompanion(isCurrent: Value(0)));
       await _db
           .into(_db.circadianPlans)
@@ -156,31 +164,85 @@ class PlanRepository {
     return (_db.select(_db.circadianPlans)..where((plan) => plan.id.equals(id))).getSingleOrNull();
   }
 
-  /// The trip's current plan, or null. Plans of soft-deleted trips are
-  /// hidden (tombstoned trips must not surface a live plan).
-  Future<CircadianPlan?> getCurrentPlan(String tripId) async {
-    final plan = await (_db.select(
-      _db.circadianPlans,
-    )..where((plan) => plan.tripId.equals(tripId) & plan.isCurrent.equals(1))).getSingleOrNull();
-    if (plan == null || !await _isTripActive(tripId)) {
-      return null;
+  /// All current plans of [tripId] — one per segment (§9a.3) — ordered
+  /// OUTBOUND, STOPOVER, HOMEBOUND. Empty when the trip is unknown or
+  /// soft-deleted (tombstoned trips must not surface live plans).
+  Future<List<CircadianPlan>> getCurrentPlans(String tripId) async {
+    if (!await _isTripActive(tripId)) {
+      return const [];
     }
-    return plan;
+    final rows = await (_db.select(
+      _db.circadianPlans,
+    )..where((plan) => plan.tripId.equals(tripId) & plan.isCurrent.equals(1))).get();
+    return _bySegmentOrder(rows);
   }
 
-  /// Reactive current plan (null when absent or trip soft-deleted).
-  Stream<CircadianPlan?> watchCurrentPlan(String tripId) {
-    final query =
-        _db.select(_db.circadianPlans).join([
-          innerJoin(_db.trips, _db.circadianPlans.tripId.equalsExp(_db.trips.id)),
-        ])..where(
-          _db.trips.deletedAtUtcMs.isNull() &
-              _db.circadianPlans.tripId.equals(tripId) &
-              _db.circadianPlans.isCurrent.equals(1),
-        );
-    return query.watch().map(
-      (rows) => rows.isEmpty ? null : rows.first.readTable(_db.circadianPlans),
+  /// One current plan of [tripId], or null.
+  ///
+  /// With [segmentType] (`OUTBOUND`/`STOPOVER`/`HOMEBOUND`) returns that
+  /// segment's current plan — the segment-scoped lookup multi-segment
+  /// callers should use. Without it, returns the first current plan in
+  /// segment order (OUTBOUND → STOPOVER → HOMEBOUND): kept for single-
+  /// segment callers; prefer [getCurrentPlans] when a trip may have
+  /// several segments.
+  Future<CircadianPlan?> getCurrentPlan(String tripId, {String? segmentType}) async {
+    final currents = await getCurrentPlans(tripId);
+    if (segmentType == null) {
+      return currents.isEmpty ? null : currents.first;
+    }
+    for (final plan in currents) {
+      if (plan.segmentType == segmentType) {
+        return plan;
+      }
+    }
+    return null;
+  }
+
+  /// Reactive all-segments current plans (see [getCurrentPlans]).
+  Stream<List<CircadianPlan>> watchCurrentPlans(String tripId) {
+    return _currentPlansQuery(tripId)
+        .watch()
+        .map((rows) => _bySegmentOrder(rows.map((row) => row.readTable(_db.circadianPlans))));
+  }
+
+  /// Reactive current plan for one segment, or — without [segmentType] —
+  /// the first current plan in segment order (see [getCurrentPlan]).
+  /// Null when absent or the trip is soft-deleted.
+  Stream<CircadianPlan?> watchCurrentPlan(String tripId, {String? segmentType}) {
+    return watchCurrentPlans(tripId).map((plans) {
+      if (segmentType == null) {
+        return plans.isEmpty ? null : plans.first;
+      }
+      for (final plan in plans) {
+        if (plan.segmentType == segmentType) {
+          return plan;
+        }
+      }
+      return null;
+    });
+  }
+
+  JoinedSelectStatement<HasResultSet, dynamic> _currentPlansQuery(String tripId) {
+    return _db.select(_db.circadianPlans).join([
+      innerJoin(_db.trips, _db.circadianPlans.tripId.equalsExp(_db.trips.id)),
+    ])..where(
+      _db.trips.deletedAtUtcMs.isNull() &
+          _db.circadianPlans.tripId.equals(tripId) &
+          _db.circadianPlans.isCurrent.equals(1),
     );
+  }
+
+  static int _segmentRank(String segmentType) => switch (segmentType) {
+    'OUTBOUND' => 0,
+    'STOPOVER' => 1,
+    'HOMEBOUND' => 2,
+    _ => 3,
+  };
+
+  List<CircadianPlan> _bySegmentOrder(Iterable<CircadianPlan> plans) {
+    final sorted = plans.toList()
+      ..sort((a, b) => _segmentRank(a.segmentType).compareTo(_segmentRank(b.segmentType)));
+    return sorted;
   }
 
   /// Blocks of [planId], ordered by start time.

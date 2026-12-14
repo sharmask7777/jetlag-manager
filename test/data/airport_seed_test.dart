@@ -123,13 +123,110 @@ void main() {
 
     test('every SLEEP card carries the exact FR-10 fallback string', () {
       const fr10 = 'If unable to sleep, remain in darkness / keep eye mask on';
-      final sleepCards = cards.entries.where((entry) => entry.key.startsWith('SLEEP')).toList();
+      final sleepCards = cards.entries
+          .where((entry) => entry.key == 'sleep_dark_fallback' || entry.key.startsWith('SLEEP'))
+          .toList();
       expect(sleepCards, isNotEmpty);
       for (final entry in sleepCards) {
         final card = entry.value as Map<String, dynamic>;
         expect(card['fallback'], fr10, reason: entry.key);
         expect(jsonEncode(card), contains(fr10), reason: entry.key);
       }
+    });
+
+    // Pinned engine emission matrix. The root package has no engine
+    // dependency, so the 8 engine-emitted guidance codes are pinned here
+    // verbatim from their engine sources:
+    // - codes: `_guidanceFor` in packages/circadian_engine/lib/src/
+    //   beam_search_solver.dart (seek_light/avoid_light/neutral) plus
+    //   sleepDarkFallbackGuidance/napGuidance/caffeineOkGuidance/
+    //   caffeineCutoffGuidance/melatoninGuidance in
+    //   packages/circadian_engine/lib/src/post_pass.dart:10-22.
+    // - contexts: `_allowedActions` in beam_search_solver.dart emits
+    //   SEEK/AVOID/NEUTRAL primaries in sleep-forbidden contexts
+    //   (AIRPORT_TRANSIT + TAKEOFF_LANDING, ContextMask in context_mask.dart)
+    //   and adds SLEEP everywhere else; nap/melatonin post-pass overlays
+    //   exclude sleep-forbidden contexts (`_napEligible`, melatoninForbidden);
+    //   caffeine overlays layer on any wake slot, so all five contexts are
+    //   pinned for them.
+    const engineEmissions = <(String, String, List<String>)>[
+      (
+        'seek_light',
+        'SEEK_LIGHT',
+        ['GROUND_DAY', 'GROUND_NIGHT', 'AIRPORT_TRANSIT', 'IN_FLIGHT', 'TAKEOFF_LANDING'],
+      ),
+      (
+        'avoid_light',
+        'AVOID_LIGHT',
+        ['GROUND_DAY', 'GROUND_NIGHT', 'AIRPORT_TRANSIT', 'IN_FLIGHT', 'TAKEOFF_LANDING'],
+      ),
+      (
+        'neutral',
+        'NEUTRAL',
+        ['GROUND_DAY', 'GROUND_NIGHT', 'AIRPORT_TRANSIT', 'IN_FLIGHT', 'TAKEOFF_LANDING'],
+      ),
+      ('sleep_dark_fallback', 'SLEEP', ['GROUND_DAY', 'GROUND_NIGHT', 'IN_FLIGHT']),
+      ('nap', 'NAP', ['GROUND_DAY', 'GROUND_NIGHT', 'IN_FLIGHT']),
+      ('melatonin', 'MELATONIN', ['GROUND_DAY', 'GROUND_NIGHT', 'IN_FLIGHT']),
+      (
+        'caffeine_ok',
+        'CAFFEINE_OK',
+        ['GROUND_DAY', 'GROUND_NIGHT', 'AIRPORT_TRANSIT', 'IN_FLIGHT', 'TAKEOFF_LANDING'],
+      ),
+      (
+        'caffeine_cutoff',
+        'CAFFEINE_CUTOFF',
+        ['GROUND_DAY', 'GROUND_NIGHT', 'AIRPORT_TRANSIT', 'IN_FLIGHT', 'TAKEOFF_LANDING'],
+      ),
+    ];
+
+    // Documented resolution contract (see the JSON _meta block): context-
+    // specific composite key first, then the exact engine guidance_code,
+    // then the action-type key.
+    Map<String, dynamic>? resolveCard(String code, String actionType, String contextEnv) {
+      final direct = cards['${actionType}_$contextEnv'] ?? cards[code] ?? cards[actionType];
+      return direct as Map<String, dynamic>?;
+    }
+
+    test('every engine-emitted guidance_code resolves in every emitted context', () {
+      for (final (code, actionType, contexts) in engineEmissions) {
+        for (final context in contexts) {
+          final card = resolveCard(code, actionType, context);
+          expect(
+            card,
+            isNotNull,
+            reason: 'no guidance card resolves $code / $actionType / $context',
+          );
+          expect(card!['instruction'] as String, isNotEmpty, reason: '$code / $context');
+        }
+      }
+    });
+
+    test('the 8 engine guidance codes exist as exact keys', () {
+      for (final (code, _, _) in engineEmissions) {
+        expect(cards.containsKey(code), isTrue, reason: 'missing exact engine code key: $code');
+      }
+    });
+
+    test('TAKEOFF_LANDING composite cards exist for emitted primary actions', () {
+      // _allowedActions emits SEEK_LIGHT/AVOID_LIGHT/NEUTRAL primaries in
+      // TAKEOFF_LANDING (sleep-forbidden branch).
+      for (final action in ['SEEK_LIGHT', 'AVOID_LIGHT', 'NEUTRAL']) {
+        expect(
+          cards.containsKey('${action}_TAKEOFF_LANDING'),
+          isTrue,
+          reason: 'missing ${action}_TAKEOFF_LANDING card',
+        );
+      }
+    });
+
+    test('_meta documents the guidance_code resolution contract', () {
+      final meta = root['_meta'] as Map<String, dynamic>;
+      final contract = meta['guidance_code_contract'] as String?;
+      expect(contract, isNotNull);
+      expect(contract, contains('seek_light'));
+      expect(contract, contains('sleep_dark_fallback'));
+      expect(contract, contains('TAKEOFF_LANDING'));
     });
   });
 }

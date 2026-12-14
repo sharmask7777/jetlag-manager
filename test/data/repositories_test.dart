@@ -484,6 +484,62 @@ void main() {
       expect(await plans.getCurrentPlan('trip-1'), isNull);
     });
 
+    test('current plans are per-segment: other segments stay current when saving', () async {
+      await profiles.upsert(profileDraft(id: 'profile-1'));
+      await trips.createTrip(
+        const TripUpsert(
+          id: 'trip-1',
+          profileId: 'profile-1',
+          title: 'Segments',
+          status: 'UPCOMING',
+          homeIanaTz: 'Asia/Kolkata',
+        ),
+      );
+
+      PlanUpsert segmentPlan(String id, String segment) => PlanUpsert(
+        id: id,
+        tripId: 'trip-1',
+        segmentType: segment,
+        strategy: 'SHIFT_DELAY',
+        engineVersion: 'jfk-v1.4.0',
+        profileSnapshotJson: '{}',
+        horizonStartUtcMs: nowMs,
+        horizonEndUtcMs: nowMs + 1000,
+      );
+
+      // Save segments out of chronological order (design §9a.3: one current
+      // plan PER SEGMENT — OUTBOUND/STOPOVER/HOMEBOUND coexist).
+      await plans.savePlan(segmentPlan('plan-home', 'HOMEBOUND'));
+      await plans.savePlan(segmentPlan('plan-out', 'OUTBOUND'));
+      await plans.savePlan(segmentPlan('plan-stop', 'STOPOVER'));
+
+      final currents = await plans.getCurrentPlans('trip-1');
+      expect(currents.map((plan) => plan.id), ['plan-out', 'plan-stop', 'plan-home']);
+      expect(currents.every((plan) => plan.isCurrent == 1), isTrue);
+
+      // Segment-scoped lookup; unscoped getCurrentPlan documents first-in-
+      // segment-order (OUTBOUND -> STOPOVER -> HOMEBOUND) semantics.
+      expect((await plans.getCurrentPlan('trip-1', segmentType: 'HOMEBOUND'))?.id, 'plan-home');
+      expect((await plans.getCurrentPlan('trip-1', segmentType: 'OUTBOUND'))?.id, 'plan-out');
+      expect((await plans.getCurrentPlan('trip-1'))?.id, 'plan-out');
+
+      final watched = await plans.watchCurrentPlans('trip-1').first;
+      expect(watched.map((plan) => plan.id), ['plan-out', 'plan-stop', 'plan-home']);
+      expect(
+        (await plans.watchCurrentPlan('trip-1', segmentType: 'STOPOVER').first)?.id,
+        'plan-stop',
+      );
+
+      // Re-saving OUTBOUND demotes only the previous OUTBOUND plan.
+      await plans.savePlan(segmentPlan('plan-out-2', 'OUTBOUND'));
+      final after = await plans.getCurrentPlans('trip-1');
+      expect(after.map((plan) => plan.id), ['plan-out-2', 'plan-stop', 'plan-home']);
+      final oldOut = await (db.select(
+        db.circadianPlans,
+      )..where((row) => row.id.equals('plan-out'))).getSingle();
+      expect(oldOut.isCurrent, 0);
+    });
+
     test('adherence update stamps time and enqueues ADHERENCE outbox', () async {
       await profiles.upsert(profileDraft(id: 'profile-1'));
       await trips.createTrip(

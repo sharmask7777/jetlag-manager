@@ -3,7 +3,8 @@
     "status": "DRAFT - pending user clinical review",
     "locale": "en",
     "version": 1,
-    "source": "Authored from jetlag-manager-specs.md sections 1-2 (FR-09 to FR-17) for the FR-16 education cards. DRAFT: clinical review by the user is still pending before any medical claim is made."
+    "source": "Authored from jetlag-manager-specs.md sections 1-2 (FR-09 to FR-17) for the FR-16 education cards. DRAFT: clinical review by the user is still pending before any medical claim is made.",
+    "guidance_code_contract": "Task 10 loader resolution rule for a persisted action block (guidance_code, action_type, context_env), applied in order: 1) context-specific composite key '<ACTION_TYPE>_<CONTEXT_ENV>' in uppercase (e.g. SEEK_LIGHT_TAKEOFF_LANDING); 2) the exact engine guidance_code key (lowercase engine codes seek_light, avoid_light, neutral, sleep_dark_fallback, nap, melatonin, caffeine_ok, caffeine_cutoff, emitted by the circadian engine in beam_search_solver.dart _guidanceFor and post_pass.dart); 3) the uppercase action_type key. Composite cards refine the generic engine-code cards for a specific context. Every engine-emitted (guidance_code, action_type, context_env) triple resolves by this rule, including TAKEOFF_LANDING primaries (seek_light/avoid_light/neutral there, where sleep and melatonin are forbidden). sleep_dark_fallback and every SLEEP card carry the exact FR-10 fallback string."
   },
   "cards": {
     "SEEK_LIGHT_GROUND_DAY": {
@@ -204,6 +205,98 @@
       "tips": [
         "Note the next block in your plan before boarding so there are no surprises.",
         "A short walk around the terminal beats sitting still."
+      ]
+    },
+    "SEEK_LIGHT_TAKEOFF_LANDING": {
+      "instruction": "During take-off and landing, follow the crew's shade and lighting instructions. If window light is available and the crew permits, let daylight reach your face; otherwise use the reading light when allowed.",
+      "why_now": "Take-off/landing slots use ambient cabin light (about a 300 lux cap) and sleep/melatonin are forbidden in this window, so the plan takes the photic state the slot allows: modest available light keeps the signal aligned without fighting safety rules.",
+      "tips": [
+        "Crew safety instructions always come first in this window.",
+        "Do not use an eye mask now; keep your seatbelt fastened and tray up as directed.",
+        "A window seat gets the most from available daylight when shades may be opened."
+      ]
+    },
+    "AVOID_LIGHT_TAKEOFF_LANDING": {
+      "instruction": "Keep light low during take-off and landing: shade closed when the crew allows, reading light off, screens dimmed or stored.",
+      "why_now": "Bright light in this window would send an alerting timing signal opposite to the plan's darkness direction, and sleep is not permitted here, so dim-and-wait is the intervention the slot allows.",
+      "tips": [
+        "Safety instructions and crew lighting directions override this card.",
+        "Sunglasses are fine while seated; never wear them while moving about the cabin.",
+        "Keep screens face-down during take-off and landing as directed."
+      ]
+    },
+    "NEUTRAL_TAKEOFF_LANDING": {
+      "instruction": "Normal behaviour during take-off and landing: seatbelt fastened, tray up, follow crew instructions. Cabin light is unmanaged in this window.",
+      "why_now": "The engine plans no photic intervention for neutral take-off/landing slots; ambient cabin light is expected and harmless here.",
+      "tips": [
+        "Use the time to settle in before the next block starts.",
+        "Note the next action in your plan so there are no surprises after climb or descent."
+      ]
+    },
+    "seek_light": {
+      "instruction": "Seek bright light now: daylight outdoors if you can, otherwise the brightest indoor light or cabin light available. Leave sunglasses off.",
+      "why_now": "Bright light drives the retinal photoreceptors (Process L) that shift the master clock. At this phase that signal moves your clock in the direction the plan needs and supports alertness.",
+      "tips": [
+        "Outdoor daylight beats indoor lighting even under cloud.",
+        "Sit or stand where the light actually reaches your face."
+      ]
+    },
+    "avoid_light": {
+      "instruction": "Keep light dim now: sunglasses or shade closed if you must be in bright surroundings, screens low, indoor lights dimmed.",
+      "why_now": "Light at this phase would push the clock the wrong way and suppress endogenous melatonin. Darkness preserves the shift direction the plan is building.",
+      "tips": [
+        "An eye mask is the reliable option in a bright cabin or room.",
+        "Keep trips into bright areas brief during this block."
+      ]
+    },
+    "neutral": {
+      "instruction": "No special light instruction right now: normal ambient light and normal activity are fine.",
+      "why_now": "At this phase the engine is not trying to move your clock, so ordinary light is harmless and the plan spends its effort on surrounding blocks.",
+      "tips": [
+        "Normal daylight exposure during neutral blocks is fine.",
+        "Use the time for meals, walking and ordinary activity."
+      ]
+    },
+    "sleep_dark_fallback": {
+      "instruction": "Sleep now in total darkness: shade closed, eye mask on, reading light off, screens dark.",
+      "why_now": "This is a core sleep block: total darkness protects endogenous melatonin and lets sleep pressure dissipate on the schedule the plan anchors to, whether or not sleep comes immediately.",
+      "tips": [
+        "If unable to sleep, remain in darkness / keep eye mask on",
+        "Keep the room or seat area dark for the whole block, not just until you first drift off."
+      ],
+      "fallback": "If unable to sleep, remain in darkness / keep eye mask on"
+    },
+    "nap": {
+      "instruction": "Take the planned short nap now (the block length shown), in dim light with an alarm set for the end of the block.",
+      "why_now": "The engine inserts naps only when modeled sleep pressure is high and the nap ends well before the next core sleep, so this nap relieves pressure without destabilizing the plan.",
+      "tips": [
+        "Set an alarm; dozing past the block blunts the benefit.",
+        "If unable to sleep, remain in darkness / keep eye mask on"
+      ]
+    },
+    "melatonin": {
+      "instruction": "Take the dose shown (immediate-release, melatonin only) now, then keep light dim. Do not drive or drink alcohol for 8 hours after taking it.",
+      "why_now": "Timed inside the productive phase window, melatonin produces a clean phase-shift pulse peaking about 45-60 minutes after the dose; outside that window it would push the wrong way, which is why the plan places it exactly here.",
+      "tips": [
+        "Take exactly the dose shown; more is not better.",
+        "Review contraindications (pregnancy, anticoagulants/SSRIs) before first use.",
+        "Keep lights dim afterwards so light does not cancel the signal."
+      ]
+    },
+    "caffeine_ok": {
+      "instruction": "Caffeine is allowed in this window, in small repeated doses (about 0.6 mg/kg every 2 hours) rather than one large one.",
+      "why_now": "During high-sleepiness wake blocks caffeine antagonizes adenosine receptors and temporarily lowers effective sleep pressure, supporting alertness until the next planned sleep or light block.",
+      "tips": [
+        "Small and repeated beats one huge coffee: steadier alertness, less jitter.",
+        "Stop at the caffeine cutoff shown in your plan."
+      ]
+    },
+    "caffeine_cutoff": {
+      "instruction": "No more caffeine after this point. Switch to decaf or water.",
+      "why_now": "The cutoff is placed so modeled plasma caffeine decays to at most 15% of peak by the next core sleep (minimum 6 hours ahead), protecting sleep onset and depth.",
+      "tips": [
+        "Tea, cola, chocolate and some painkillers count as caffeine too.",
+        "An earlier cutoff for slow metabolizers is modeled, not a penalty."
       ]
     }
   }
