@@ -370,6 +370,23 @@ void main() {
           expect(marker.startUtcMs, firstWake.startUtcMs, reason: 'clamped marker');
         }
       }
+      // Monotonicity (I1 round 2): sorted pairing marker_k -> core_k must
+      // hold — every marker precedes its core (clamp fallback excepted,
+      // which by construction sits at/before the first core's start).
+      for (var i = 0; i < sleeps.length; i++) {
+        expect(
+          cutoffs[i].startUtcMs <= sleeps[i].startUtcMs,
+          isTrue,
+          reason: 'marker $i must not follow core $i',
+        );
+        if (i > 0) {
+          expect(
+            cutoffs[i].startUtcMs >= cutoffs[i - 1].startUtcMs,
+            isTrue,
+            reason: 'markers must be non-decreasing in core order',
+          );
+        }
+      }
       // Non-emptiness (M8-adjacent): the flagship must actually advise caffeine.
       expect(_ofType(blrSfo, ActionType.caffeineOk), isNotEmpty);
     });
@@ -499,6 +516,7 @@ void main() {
         }
       }
       expect(differs, isTrue, reason: 'delayed arrival did not change the future plan');
+      _expectNoShortPrimaryFragments(replanned);
     });
 
     test('replan without a prior plan still preserves the causal prefix', () {
@@ -511,6 +529,7 @@ void main() {
         expect(match, isNotNull);
         expect(_sameBlock(match!, ob), isTrue, reason: 'prefix block at ${ob.startUtcMs} changed');
       }
+      _expectNoShortPrimaryFragments(replanned);
     });
 
     test('earlier-departure reroute with prior plan throws typed mismatch (I3)', () {
@@ -858,6 +877,73 @@ void main() {
         metabolism: CaffeineMetabolism.normal,
       );
       expect(residual / peak, lessThanOrEqualTo(0.15 + 1e-9));
+    });
+
+    test('caffeineBlocks clamp stays before its core when horizon opens in sleep (I1)', () {
+      const t0 = 0;
+      // Horizon opens with a 6h core sleep (slots 0..11), then 12h neutral,
+      // core2 at slot 36. Core1's raw cutoff precedes the horizon and no
+      // wake slot exists before core1, so its marker must fall back to the
+      // horizon-start slot (point marker, any state) — NOT to the first
+      // wake slot after core1, which would sit ~3.5h AFTER core2's raw
+      // marker and break marker<->core monotonicity.
+      final starts = [for (var i = 0; i < 60; i++) t0 + i * _slotMs];
+      final actions = <ActionType>[
+        for (var i = 0; i < 12; i++) ActionType.sleep,
+        for (var i = 12; i < 36; i++) ActionType.neutral,
+        for (var i = 36; i < 48; i++) ActionType.sleep,
+        for (var i = 48; i < 60; i++) ActionType.neutral,
+      ];
+      final blocks = PostPass.caffeineBlocks(
+        actions: actions,
+        contexts: List.filled(60, ContextEnv.groundNight),
+        slotStartsMs: starts,
+        sleepPressureAtSlotStart: List.filled(60, 0.9),
+        metabolism: CaffeineMetabolism.normal,
+        bodyWeightKg: 70,
+      );
+      final cutoffs = blocks.where((b) => b.type == ActionType.caffeineCutoff).toList()
+        ..sort((a, b) => a.startUtcMs.compareTo(b.startUtcMs));
+      expect(cutoffs, hasLength(2), reason: 'one marker per core sleep');
+      final cutoffH = SleepCaffeine.fr13CutoffH(
+        doseMg: 80,
+        metabolism: CaffeineMetabolism.normal,
+        bodyWeightKg: 70,
+      );
+      final raw2 = ((starts[36] - (cutoffH * _hourMs).round()) ~/ _slotMs) * _slotMs;
+      // Sorted pairing: marker0 -> core1 (horizon-start fallback), marker1 -> core2 (raw).
+      expect(cutoffs[0].startUtcMs, starts[0], reason: 'fallback = horizon-start slot');
+      expect(cutoffs[1].startUtcMs, raw2, reason: 'core2 raw cutoff instant');
+      expect(cutoffs[0].startUtcMs, lessThanOrEqualTo(starts[0]));
+      expect(cutoffs[1].startUtcMs, lessThan(starts[36]));
+      expect(cutoffs[1].startUtcMs, greaterThan(cutoffs[0].startUtcMs), reason: 'monotonic');
+    });
+
+    test('insertNaps treats locked prefix as run break (I2 probe)', () {
+      const t0 = 0;
+      final starts = [for (var i = 0; i < 12; i++) t0 + i * _slotMs];
+      final actions = List.filled(12, ActionType.neutral);
+      // S high only at slot 7, locked prefix = 6: a nap at 7 would leave a
+      // 30-min emitted NEUTRAL fragment [6,7) after the boundary split.
+      final s7 = <double>[for (var i = 0; i < 7; i++) 0.1, 0.9, for (var i = 8; i < 12; i++) 0.1];
+      final result7 = PostPass.insertNaps(
+        actions: actions,
+        contexts: List.filled(12, ContextEnv.groundDay),
+        slotStartsMs: starts,
+        sleepPressureAtSlotStart: s7,
+        lockedPrefixSlots: 6,
+      );
+      expect(result7, actions, reason: 'slot 7 nap would stub [6,7)');
+      // Slot 8 has two unlocked neutral slots (6,7) to its left: nap allowed.
+      final s8 = <double>[for (var i = 0; i < 8; i++) 0.1, 0.9, for (var i = 9; i < 12; i++) 0.1];
+      final result8 = PostPass.insertNaps(
+        actions: actions,
+        contexts: List.filled(12, ContextEnv.groundDay),
+        slotStartsMs: starts,
+        sleepPressureAtSlotStart: s8,
+        lockedPrefixSlots: 6,
+      );
+      expect(result8[8], ActionType.nap);
     });
 
     test('melatoninBlocks drops transit doses, enforces 24h spacing, caps dose', () {

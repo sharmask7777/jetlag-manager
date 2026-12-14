@@ -116,7 +116,8 @@ abstract final class PostPass {
   /// sleep, an end at least 4 h before the next core SLEEP block, and at
   /// least two NEUTRAL slots on each side — otherwise replacing the slot
   /// would leave a <60 min NEUTRAL stub, breaking the post-smoothing
-  /// fragment invariant (NAP is the only permitted short fragment).
+  /// fragment invariant (NAP is the only permitted short fragment). The
+  /// locked-prefix boundary counts as a run break for the left neighbours.
   /// Consecutive naps are spaced at least 4 h apart (builder call: the beam
   /// S trajectory does not reflect nap decay, so stacking naps on stale S
   /// would over-prescribe). Locked prefix slots are never rewritten.
@@ -139,6 +140,7 @@ abstract final class PostPass {
         sleepPressureAtSlotStart,
         cores,
         lastNapStartMs,
+        lockedPrefixSlots,
       )) {
         continue;
       }
@@ -161,10 +163,13 @@ abstract final class PostPass {
   /// with a ~15.6 h NORMAL cutoff the instant routinely falls inside the
   /// previous sleep block and is still the correct "no caffeine after"
   /// boundary. Clamp choice: when the raw cutoff precedes the horizon
-  /// (only possible for the first core sleep), the marker is emitted at
-  /// the first wake slot start at/after the horizon start instead; the
-  /// cutoff has already elapsed there, so no CAFFEINE_OK is prescribed
-  /// before it and the residual rule for in-plan doses is preserved.
+  /// (only possible near the horizon open), the marker is clamped to the
+  /// first wake slot start **before that core starts**; if none exists
+  /// (horizon opens inside/just before the core), it falls back to the
+  /// horizon-start slot in any state. The cutoff has already elapsed at
+  /// a clamped marker, so no CAFFEINE_OK is prescribed before it and the
+  /// residual rule for in-plan doses is preserved; per-core
+  /// marker < core-start ordering is maintained in all cases.
   static List<ActionBlock> caffeineBlocks({
     required List<ActionType> actions,
     required List<ContextEnv> contexts,
@@ -298,11 +303,12 @@ abstract final class PostPass {
     List<double> s,
     List<CoreSleepWindow> cores,
     int? lastNapStartMs,
+    int lockedPrefixSlots,
   ) {
     if (actions[i] != ActionType.neutral || ContextMask.sleepForbidden(contexts[i])) {
       return false;
     }
-    if (!_hasTwoNeutralEachSide(actions, i)) {
+    if (!_hasTwoNeutralEachSide(actions, i, lockedPrefixSlots)) {
       return false;
     }
     if (s[i] <= highSleepPressureThreshold) {
@@ -318,8 +324,13 @@ abstract final class PostPass {
     return true;
   }
 
-  static bool _hasTwoNeutralEachSide(List<ActionType> actions, int i) {
-    if (i < 2 || i + 2 >= actions.length) {
+  /// The freeze boundary is a run break for emitted blocks (the solver
+  /// splits primary runs at `lockedPrefixSlots`), so the two left
+  /// neighbours must be **unlocked** slots: a nap at `lockedPrefixSlots+1`
+  /// would otherwise leave a 30-min emitted NEUTRAL fragment between the
+  /// boundary and the nap.
+  static bool _hasTwoNeutralEachSide(List<ActionType> actions, int i, int lockedPrefixSlots) {
+    if (i - 2 < lockedPrefixSlots || i + 2 >= actions.length) {
       return false;
     }
     return actions[i - 1] == ActionType.neutral &&
@@ -420,7 +431,7 @@ abstract final class PostPass {
     final blocks = <ActionBlock>[];
     for (final core in cores) {
       final rawMs = cutoffByCoreStart[core.startMs]!;
-      final (markerMs, idx) = _cutoffPlacement(rawMs, actions, slotStartsMs);
+      final (markerMs, idx) = _cutoffPlacement(rawMs, actions, slotStartsMs, core.startMs);
       blocks.add(
         ActionBlock(
           startUtcMs: markerMs,
@@ -436,16 +447,27 @@ abstract final class PostPass {
   }
 
   /// Marker instant + context slot index for one core sleep: the raw cutoff
-  /// instant (any primary state), clamped to the first wake slot when the
-  /// raw instant precedes the horizon.
-  static (int, int) _cutoffPlacement(int rawMs, List<ActionType> actions, List<int> slotStartsMs) {
+  /// instant (any primary state), clamped when the raw instant precedes the
+  /// horizon. The clamp target is the first wake slot **before this core
+  /// starts** — searching the whole horizon could place this core's marker
+  /// after its own start (and after the next core's raw marker), breaking
+  /// marker↔core monotonicity for sorted-pairing consumers. When no wake
+  /// slot precedes the core (horizon opens inside/just before it), fall
+  /// back to the horizon-start slot in any state, consistent with emitting
+  /// point markers inside sleep blocks.
+  static (int, int) _cutoffPlacement(
+    int rawMs,
+    List<ActionType> actions,
+    List<int> slotStartsMs,
+    int coreStartMs,
+  ) {
     if (rawMs >= slotStartsMs.first) {
       final idx = ((rawMs - slotStartsMs.first) ~/ slotMs).clamp(0, slotStartsMs.length - 1);
       return (rawMs, idx);
     }
     var idx = 0;
     for (var i = 0; i < actions.length; i++) {
-      if (_isWake(actions[i])) {
+      if (slotStartsMs[i] < coreStartMs && _isWake(actions[i])) {
         idx = i;
         break;
       }
