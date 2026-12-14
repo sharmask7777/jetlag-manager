@@ -199,6 +199,130 @@ void main() {
       expect(shape.stayMs, 48 * _hourMs);
     });
 
+    // Fix round 1 (option b): describeTurnaround is restricted to trips
+    // with exactly ONE far destination region and every non-destination
+    // ground stay <=36 h. Multi-stop trips outside that class are
+    // ineligible (null shape) instead of having their longest/closest
+    // stay silently cherry-picked as "the destination".
+    group('multi-stop trips are ineligible (fix round 1)', () {
+      test('two far regions: JFK 96 h then SFO 10 h is ineligible', () {
+        final legs = [
+          _leg(
+            'LHR',
+            'JFK',
+            DateTime.utc(2026, 12, 20, 8),
+            DateTime.utc(2026, 12, 20, 16),
+            0,
+            -300,
+          ),
+          // 96 h at JFK (>72 h), then on to a second far region (SFO).
+          _leg(
+            'JFK',
+            'SFO',
+            DateTime.utc(2026, 12, 24, 16),
+            DateTime.utc(2026, 12, 25),
+            -300,
+            -480,
+          ),
+          _leg(
+            'SFO',
+            'LHR',
+            DateTime.utc(2026, 12, 25, 10),
+            DateTime.utc(2026, 12, 25, 21),
+            -480,
+            0,
+          ),
+        ];
+        expect(describeTurnaround(legs), isNull);
+        expect(isQuickTurnaroundCandidate(legs), isFalse);
+        final ev = compareQuickTurnaround(_input(legs));
+        expect(ev.eligible, isFalse);
+        expect(ev.shiftPlan, isNull);
+        expect(ev.anchorPlan, isNull);
+      });
+
+      test('long near-home stop after destination: JFK 10 h then AMS 80 h', () {
+        final legs = [
+          _leg(
+            'LHR',
+            'JFK',
+            DateTime.utc(2026, 12, 20, 8),
+            DateTime.utc(2026, 12, 20, 16),
+            0,
+            -300,
+          ),
+          // 10 h at the far destination, then 80 h at AMS (+60, near home).
+          _leg(
+            'JFK',
+            'AMS',
+            DateTime.utc(2026, 12, 21, 2),
+            DateTime.utc(2026, 12, 21, 10),
+            -300,
+            60,
+          ),
+          _leg('AMS', 'LHR', DateTime.utc(2026, 12, 24, 18), DateTime.utc(2026, 12, 24, 19), 60, 0),
+        ];
+        expect(describeTurnaround(legs), isNull);
+        expect(isQuickTurnaroundCandidate(legs), isFalse);
+      });
+
+      test('two far stays at the same offset: JFK 80 h then BOS 5 h', () {
+        final legs = [
+          _leg(
+            'LHR',
+            'JFK',
+            DateTime.utc(2026, 12, 20, 8),
+            DateTime.utc(2026, 12, 20, 16),
+            0,
+            -300,
+          ),
+          // 80 h at JFK, then 5 h at BOS (same -300 offset region).
+          _leg('JFK', 'BOS', DateTime.utc(2026, 12, 24), DateTime.utc(2026, 12, 24, 2), -300, -300),
+          _leg(
+            'BOS',
+            'LHR',
+            DateTime.utc(2026, 12, 24, 7),
+            DateTime.utc(2026, 12, 24, 15),
+            -300,
+            0,
+          ),
+        ];
+        expect(describeTurnaround(legs), isNull);
+        expect(isQuickTurnaroundCandidate(legs), isFalse);
+      });
+
+      test('short-hub trips stay eligible: 36 h hub exactly allowed, 36h30 not', () {
+        List<FlightLegUtc> hubTrip(DateTime hubDep) => [
+          _leg(
+            'BLR',
+            'LHR',
+            DateTime.utc(2026, 12, 20, 4),
+            DateTime.utc(2026, 12, 20, 9, 30),
+            330,
+            0,
+          ),
+          _leg('LHR', 'JFK', hubDep, hubDep.add(const Duration(hours: 8)), 0, -300),
+          _leg(
+            'JFK',
+            'BLR',
+            hubDep.add(const Duration(hours: 56)),
+            hubDep.add(const Duration(hours: 64)),
+            -300,
+            330,
+          ),
+        ];
+        // Hub layover exactly 36 h (Dec20 09:30 -> Dec21 21:30): other
+        // stay <=36 h, destination stay 48 h at JFK.
+        final exact = hubTrip(DateTime.utc(2026, 12, 21, 21, 30));
+        expect(isQuickTurnaroundCandidate(exact), isTrue);
+        expect(describeTurnaround(exact)!.stayMs, 48 * _hourMs);
+        // Hub layover 36h30m: a second long ground stay -> ineligible.
+        final over = hubTrip(DateTime.utc(2026, 12, 21, 22));
+        expect(describeTurnaround(over), isNull);
+        expect(isQuickTurnaroundCandidate(over), isFalse);
+      });
+    });
+
     test('lambda calibration constant is the documented 2 h-equivalent weight', () {
       expect(quickTurnaroundLambda, closeTo(math.pi / 6, 1e-15));
       expect(quickTurnaroundAnchorRatioThreshold, 0.85);

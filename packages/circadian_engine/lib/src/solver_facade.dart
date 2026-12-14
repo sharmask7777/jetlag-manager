@@ -68,7 +68,10 @@ class SegmentedPlanResult {
 ///    by design — and ships the winning candidate.
 /// 3. A round trip with a longer destination stay ships the
 ///    [SolverTargetMode.shiftExcursion] plan (shift there, back on return).
-/// 4. Everything else ships the default final-destination solve.
+/// 4. Everything else ships the default final-destination solve —
+///    including multi-stop round trips outside the single-destination
+///    quick-turnaround scope ([describeTurnaround] returns null for
+///    them; they get no excursion target and no comparator, by design).
 ///
 /// The winner is then sliced into FR-05 segments (see [SegmentedPlanResult]).
 SegmentedPlanResult solveTrip(SolverInput input) {
