@@ -27,6 +27,8 @@ migrate_working_dir/
 .pub/
 /build/
 /coverage/
+/packages/*/coverage/
+/packages/*/.dart_tool/
 
 # Symbolication related
 app.*.symbols

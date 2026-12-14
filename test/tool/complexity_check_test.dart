@@ -268,4 +268,158 @@ int f(int a) {
       expect(overMax.violations.single.maxComplexity, _max);
     });
   });
+
+  group('closures, constructors and switch expressions', () {
+    const deepNestInClosure = '''
+int f(List<int> values) {
+  values.forEach((value) {
+    if (value > 0) {
+      if (value > 1) {
+        if (value > 2) {
+          if (value > 3) {
+            if (value > 4) {
+              return;
+            }
+          }
+        }
+      }
+    }
+  });
+  return 0;
+}
+''';
+
+    test('anonymous closures are measured as their own unit', () {
+      final report = analyzeSource(
+        path: 'lib/closure.dart',
+        content: deepNestInClosure,
+        maxComplexity: _max,
+      );
+
+      expect(report.functions, hasLength(2));
+      // The closure body is not charged to the enclosing function.
+      expect(report.functions.first.name, 'f');
+      expect(report.functions.first.complexity, 0);
+      expect(report.functions.last.name, '<closure>');
+      expect(report.functions.last.complexity, 15);
+      expect(report.violations, isEmpty);
+    });
+
+    test('closures exceeding the threshold are reported', () {
+      final report = analyzeSource(
+        path: 'lib/closure.dart',
+        content: deepNestInClosure,
+        maxComplexity: 10,
+      );
+
+      expect(report.violations, hasLength(1));
+      expect(report.violations.single.functionName, '<closure>');
+      expect(report.violations.single.complexity, 15);
+      expect(report.violations.single.line, 2);
+    });
+
+    test('closures nested in closures are measured separately', () {
+      final report = analyzeSource(
+        path: 'lib/nested_closure.dart',
+        content: '''
+void outer() {
+  final inner = () {
+    if (1 > 0) {
+      if (2 > 0) {
+        return;
+      }
+    }
+  };
+  inner();
+}
+''',
+        maxComplexity: _max,
+      );
+
+      expect(report.functions, hasLength(2));
+      expect(report.functions.first.name, 'outer');
+      expect(report.functions.first.complexity, 0);
+      expect(report.functions.last.name, '<closure>');
+      expect(report.functions.last.complexity, 3);
+    });
+
+    test('constructor bodies are measured', () {
+      final report = analyzeSource(
+        path: 'lib/config.dart',
+        content: '''
+class Config {
+  Config(int seed) {
+    if (seed > 0) {
+      if (seed > 1) {
+        if (seed > 2) {
+          if (seed > 3) {
+            if (seed > 4) {
+              value = seed;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  int value = 0;
+}
+''',
+        maxComplexity: _max,
+      );
+
+      expect(report.functions, hasLength(1));
+      expect(report.functions.single.name, 'Config');
+      expect(report.functions.single.complexity, 15);
+    });
+
+    test('named constructors keep their class-qualified name', () {
+      final report = analyzeSource(
+        path: 'lib/config.dart',
+        content: '''
+class Config {
+  Config.fromSeed(int seed) : value = seed;
+
+  final int value;
+}
+''',
+        maxComplexity: _max,
+      );
+
+      expect(report.functions, hasLength(1));
+      expect(report.functions.single.name, 'Config.fromSeed');
+      expect(report.functions.single.complexity, 0);
+    });
+
+    test('switch expressions score and nest', () {
+      final simple = analyzeSource(
+        path: 'lib/switch_expression.dart',
+        content: '''
+int f(int a) => switch (a) {
+  0 => 1,
+  _ => 2,
+};
+''',
+        maxComplexity: _max,
+      );
+
+      expect(simple.functions.single.complexity, 1);
+
+      final nested = analyzeSource(
+        path: 'lib/switch_expression.dart',
+        content: '''
+int f(int a) {
+  return switch (a) {
+    0 => 1,
+    _ => a > 0 ? 2 : 3,
+  };
+}
+''',
+        maxComplexity: _max,
+      );
+
+      // switch expression = 1, ternary inside a case at nesting 1 = 1 + 1.
+      expect(nested.functions.single.complexity, 3);
+    });
+  });
 }

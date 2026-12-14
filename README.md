@@ -44,8 +44,9 @@ script, so local and remote enforcement cannot drift. It stops at the first fail
 | :--- | :--- | :--- |
 | Format | `dart format --set-exit-if-changed --line-length 100` | zero drift, 100 columns |
 | Analyze | `flutter analyze --fatal-infos` | zero infos/warnings/errors (`very_good_analysis` + `strict-casts/inference/raw-types`) |
-| Tests | `flutter test --coverage` | all green |
-| Coverage | `scripts/coverage_gate.sh` | ≥90% lines overall, ≥95% in `packages/circadian_engine` |
+| Tests | `flutter test --coverage` | all green (the Flutter app) |
+| Coverage | `scripts/coverage_gate.sh` (`LCOV_SCOPE=root`) | ≥90% lines overall |
+| Packages | `scripts/package_gate.sh` | per package: `dart pub get`, `dart analyze --fatal-infos`, `dart test`, ≥95% lines from that package's own lcov report |
 | Complexity | `scripts/complexity.sh` | cognitive complexity ≤15, ≤10 inside the engine |
 
 Coverage and complexity each have their own script so they can be run in isolation:
@@ -55,23 +56,39 @@ make check        # everything, identical to CI and pre-push
 make format       # format at 100 columns
 make analyze      # warnings as errors
 make test         # tests + coverage/lcov.info
-make coverage     # evaluate coverage/lcov.info against the floors
+make coverage     # evaluate coverage/lcov.info against the >=90% floor
+make packages     # analyze + test packages/, enforce the >=95% engine floor
 make complexity   # cognitive-complexity audit
-bash scripts/tests/coverage_gate_test.sh   # self-test for the coverage gate
+make gate-tests   # self-tests for the coverage and package gates
 ```
+
+Gate self-tests live in `scripts/tests/`: `coverage_gate_test.sh` covers the lcov parsing and
+scope modes, `package_gate_test.sh` covers the per-package gate (seams plus a real fixture
+package driven through `scripts/check.sh`, proving a failing package test breaks the build).
+`SKIP_PACKAGE_GATE_E2E=1` skips the two slower end-to-end cases.
 
 Notes:
 
-- The engine coverage floor activates as soon as `packages/circadian_engine/` exists. While
-  the repo is still a scaffold the gate prints `engine gate skipped (package not present)`
-  rather than silently claiming engine coverage.
+- Packages live outside the Flutter app, so root `flutter test` never sees them. That is why
+  `scripts/package_gate.sh` exists: it runs each package's own analyze/tests and computes the
+  ≥95% engine floor from that package's own `coverage/lcov.info` (produced with
+  `coverage:format_coverage`). Package `dev_dependencies` must include `test` and `coverage`.
+  Until `packages/circadian_engine/` exists the gate prints `no packages directory yet` and
+  exits 0; once it exists, a single failing engine test makes `check.sh` red.
+- `scripts/coverage_gate.sh` takes `LCOV_SCOPE`: `root` (app report, overall floor only),
+  `engine` (package report, every record counts toward the 95% floor), `all` (default, both
+  when engine records are present). `check.sh` uses `root` for the app and the package gate
+  uses `engine` per package.
 - `public_member_api_docs` is off because this is an app, not a published package;
   `lines_longer_than_80_chars` is off because the formatter standard here is 100 columns.
 - Generated files (`*.g.dart`, `*.freezed.dart`, `*.gr.dart`, `*.pb.dart`, `*.mapper.dart`,
   `build/`) are analyzer-excluded.
 - The complexity audit covers shipping and tooling sources (`lib/`, `tool/`, and
   `packages/`/`integration_test/` once present). `test/` is excluded because linear
-  arrange-act-assert bodies are not where the readability risk lives.
+  arrange-act-assert bodies are not where the readability risk lives. Named functions,
+  methods, constructors (reported as `Class` / `Class.named`) and anonymous closures
+  (reported as `<closure>`) are each scored as their own unit, so a heavy closure or
+  constructor cannot hide inside a simple-looking declaration.
 
 ## Git hooks
 

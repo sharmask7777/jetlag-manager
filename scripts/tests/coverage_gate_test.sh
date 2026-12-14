@@ -104,6 +104,38 @@ write_lcov "${WORK}/engine_ok.info" 10 10 19 20
 expect_exit 0 'engine at 95% passes' "${WORK}/engine_ok.info" \
   env ENGINE_DIR="${WORK}/packages/circadian_engine" "${GATE}"
 
+# 8. An lcov file with no DA records fails loudly instead of dividing by zero.
+printf 'SF:%s/lib/main.dart\nend_of_record\n' "${WORK}" >"${WORK}/empty.info"
+set +e
+"${GATE}" "${WORK}/empty.info" >"${WORK}/out.txt" 2>&1
+status=$?
+set -e
+if [[ "${status}" -ne 0 ]] && grep -q 'no DA (line coverage) records' "${WORK}/out.txt"; then
+  pass 'lcov with no DA records fails loudly'
+else
+  fail 'lcov with no DA records fails loudly'
+  sed 's/^/    /' "${WORK}/out.txt"
+fi
+
+# 9. LCOV_SCOPE=root gates the overall floor only and does not demand engine records.
+write_lcov "${WORK}/root_scope.info" 10 10 0 0
+expect_exit 0 'root scope ignores engine package presence' "${WORK}/root_scope.info" \
+  env LCOV_SCOPE=root ENGINE_DIR="${WORK}/packages/circadian_engine" "${GATE}"
+
+# 10. LCOV_SCOPE=engine applies the 95% floor to every record in a package-local report.
+write_lcov "${WORK}/pkg_low.info" 8 10 0 0
+expect_exit 1 'engine scope 80% package fails' "${WORK}/pkg_low.info" \
+  env LCOV_SCOPE=engine ENGINE_DIR="${WORK}/no_engine_here" "${GATE}"
+
+# 11. LCOV_SCOPE=engine passes at/above the engine floor.
+write_lcov "${WORK}/pkg_ok.info" 19 20 0 0
+expect_exit 0 'engine scope 95% package passes' "${WORK}/pkg_ok.info" \
+  env LCOV_SCOPE=engine ENGINE_DIR="${WORK}/no_engine_here" "${GATE}"
+
+# 12. LCOV_SCOPE=engine requires records.
+expect_exit 1 'engine scope with no DA records fails loudly' "${WORK}/empty.info" \
+  env LCOV_SCOPE=engine ENGINE_DIR="${WORK}/no_engine_here" "${GATE}"
+
 if [[ "${failures}" -ne 0 ]]; then
   printf '\n%d coverage gate test(s) failed\n' "${failures}" >&2
   exit 1

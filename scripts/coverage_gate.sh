@@ -2,12 +2,17 @@
 # Line-coverage gate over an lcov report.
 #
 # Floors (design §6): >=90% lines overall, >=95% lines in packages/circadian_engine.
-# The engine floor is only enforced once the engine package exists; while the repo is
-# still a scaffold, the engine package directory is absent and the gate says so loudly
-# instead of silently passing.
+#
+# Scope (LCOV_SCOPE):
+#   all    (default) root-style report: gate the overall floor, and the engine floor too when
+#          the engine package exists and the report contains engine records.
+#   root   overall floor only. Used by check.sh for the Flutter app report, which never
+#          contains engine records because the engine is a separate package.
+#   engine package-local report: every DA record counts toward the engine floor. Used by
+#          scripts/package_gate.sh on packages/circadian_engine/coverage/lcov.info.
 #
 # Usage: scripts/coverage_gate.sh [lcov-file]   (default: coverage/lcov.info)
-# Env overrides (used by the gate tests): OVERALL_MIN, ENGINE_MIN, ENGINE_DIR.
+# Env overrides (used by the gate tests): OVERALL_MIN, ENGINE_MIN, ENGINE_DIR, LCOV_SCOPE.
 set -euo pipefail
 
 LCOV_FILE="${1:-coverage/lcov.info}"
@@ -15,11 +20,17 @@ OVERALL_MIN="${OVERALL_MIN:-90}"
 ENGINE_MIN="${ENGINE_MIN:-95}"
 ENGINE_DIR="${ENGINE_DIR:-packages/circadian_engine}"
 ENGINE_PREFIX="${ENGINE_DIR%/}/"
+LCOV_SCOPE="${LCOV_SCOPE:-all}"
 
 die() {
   printf 'ERROR: %s\n' "$1" >&2
   exit 1
 }
+
+case "${LCOV_SCOPE}" in
+  all | root | engine) ;;
+  *) die "LCOV_SCOPE must be one of all, root, engine (got '${LCOV_SCOPE}')" ;;
+esac
 
 if [[ ! -f "${LCOV_FILE}" ]]; then
   die "lcov report not found: ${LCOV_FILE} (run: flutter test --coverage)"
@@ -48,42 +59,53 @@ if [[ "${total}" -eq 0 ]]; then
   die "no DA (line coverage) records in ${LCOV_FILE}"
 fi
 
-overall_pct="$(awk -v c="${covered}" -v t="${total}" 'BEGIN { printf "%.1f", 100.0 * c / t }')"
-engine_pct="n/a"
-engine_status="skipped (packages/circadian_engine not present yet)"
+if [[ "${LCOV_SCOPE}" == "engine" ]]; then
+  # A package-local report: every record in it belongs to the engine package.
+  engine_covered="${covered}"
+  engine_total="${total}"
+fi
 
-if [[ -d "${ENGINE_DIR}" ]]; then
+meets() {
+  awk -v c="${1}" -v t="${2}" -v min="${3}" 'BEGIN { exit !((100.0 * c / t) + 1e-9 >= min) }'
+}
+
+status=0
+
+if [[ "${LCOV_SCOPE}" != "engine" ]]; then
+  overall_pct="$(awk -v c="${covered}" -v t="${total}" 'BEGIN { printf "%.1f", 100.0 * c / t }')"
+  overall_status="ok"
+  if ! meets "${covered}" "${total}" "${OVERALL_MIN}"; then
+    overall_status="FAIL"
+    status=1
+  fi
+  printf 'coverage: overall %s%% (%d/%d lines, floor %s%%) -> %s\n' \
+    "${overall_pct}" "${covered}" "${total}" "${OVERALL_MIN}" "${overall_status}"
+fi
+
+check_engine=0
+if [[ "${LCOV_SCOPE}" == "engine" ]]; then
+  check_engine=1
+elif [[ "${LCOV_SCOPE}" == "all" && -d "${ENGINE_DIR}" ]]; then
+  check_engine=1
   if [[ "${engine_total}" -eq 0 ]]; then
     die "engine package exists at ${ENGINE_DIR} but ${LCOV_FILE} has no coverage records for it"
   fi
-  engine_pct="$(awk -v c="${engine_covered}" -v t="${engine_total}" 'BEGIN { printf "%.1f", 100.0 * c / t }')"
-  if awk -v c="${engine_covered}" -v t="${engine_total}" -v min="${ENGINE_MIN}" \
-    'BEGIN { exit !((100.0 * c / t) + 1e-9 >= min) }'; then
-    engine_status="ok (>= ${ENGINE_MIN}%)"
-  else
-    engine_status="FAIL (< ${ENGINE_MIN}%)"
-  fi
 fi
 
-printf 'coverage: overall %s%% (%d/%d lines, floor %s%%) -> %s\n' \
-  "${overall_pct}" "${covered}" "${total}" "${OVERALL_MIN}" \
-  "$(awk -v c="${covered}" -v t="${total}" -v min="${OVERALL_MIN}" \
-    'BEGIN { print ((100.0 * c / t) + 1e-9 >= min) ? "ok" : "FAIL" }')"
-if [[ "${engine_pct}" == "n/a" ]]; then
-  printf 'coverage: engine  n/a (floor %s%%) -> %s\n' "${ENGINE_MIN}" "${engine_status}"
-else
+if [[ "${check_engine}" -eq 1 ]]; then
+  engine_pct="$(awk -v c="${engine_covered}" -v t="${engine_total}" 'BEGIN { printf "%.1f", 100.0 * c / t }')"
+  engine_status="ok"
+  if ! meets "${engine_covered}" "${engine_total}" "${ENGINE_MIN}"; then
+    engine_status="FAIL"
+    status=1
+  fi
   printf 'coverage: engine  %s%% (%d/%d lines, floor %s%%) -> %s\n' \
     "${engine_pct}" "${engine_covered}" "${engine_total}" "${ENGINE_MIN}" "${engine_status}"
-fi
-
-status=0
-if ! awk -v c="${covered}" -v t="${total}" -v min="${OVERALL_MIN}" \
-  'BEGIN { exit !((100.0 * c / t) + 1e-9 >= min) }'; then
-  status=1
-fi
-if [[ -d "${ENGINE_DIR}" ]] && ! awk -v c="${engine_covered}" -v t="${engine_total}" -v min="${ENGINE_MIN}" \
-  'BEGIN { exit !((100.0 * c / t) + 1e-9 >= min) }'; then
-  status=1
+elif [[ "${LCOV_SCOPE}" == "root" ]]; then
+  printf 'coverage: engine  not evaluated (LCOV_SCOPE=root; gated per package instead)\n'
+else
+  printf 'coverage: engine  n/a (floor %s%%) -> skipped (%s not present yet)\n' \
+    "${ENGINE_MIN}" "${ENGINE_DIR}"
 fi
 
 if [[ "${status}" -ne 0 ]]; then

@@ -64,12 +64,15 @@ class ComplexityReport {
 ///
 /// Rules implemented:
 /// - +1, plus the current nesting level, for `if`, `for`, `for-in`, `while`,
-///   `do-while`, `switch`, `catch`, and conditional expressions.
+///   `do-while`, `switch` statements and expressions, `catch`, and conditional
+///   expressions.
 /// - +1 for each `else`, +1 for each maximal sequence of `&&`/`||`, +1 for a
 ///   labelled `break`/`continue`, +1 for direct recursion.
 /// - `else if` chains stay at the same nesting level, as Sonar defines.
-/// - Nested function declarations/bodies are measured separately and do not
-///   inflate the enclosing function.
+/// - Every measured unit is reported separately: named functions, methods,
+///   constructors (including named constructors, reported as `Class.name`) and
+///   anonymous closures (reported as `<closure>` with their own line). A nested
+///   unit never inflates the complexity of the unit that encloses it.
 ComplexityReport analyzeSource({
   required String path,
   required String content,
@@ -136,7 +139,9 @@ class _FunctionCollector extends RecursiveAstVisitor<void> {
         offset: node.offset,
       ),
     );
-    super.visitFunctionDeclaration(node);
+    // Walk the body, not the FunctionExpression wrapper: the wrapper is this named
+    // function and must not be collected a second time as an anonymous closure.
+    node.functionExpression.body.accept(this);
   }
 
   @override
@@ -144,8 +149,43 @@ class _FunctionCollector extends RecursiveAstVisitor<void> {
     declarations.add(
       _FunctionDeclaration(name: node.name.lexeme, body: node.body, offset: node.offset),
     );
-    super.visitMethodDeclaration(node);
+    node.body.accept(this);
   }
+
+  @override
+  void visitConstructorDeclaration(ConstructorDeclaration node) {
+    declarations.add(
+      _FunctionDeclaration(name: _constructorName(node), body: node.body, offset: node.offset),
+    );
+    node.body.accept(this);
+  }
+
+  @override
+  void visitFunctionExpression(FunctionExpression node) {
+    declarations.add(_FunctionDeclaration(name: '<closure>', body: node.body, offset: node.offset));
+    node.body.accept(this);
+  }
+}
+
+String _constructorName(ConstructorDeclaration node) {
+  final className = _enclosingClassName(node) ?? '<constructor>';
+  final named = node.name;
+  return named == null ? className : '$className.${named.lexeme}';
+}
+
+String? _enclosingClassName(ConstructorDeclaration node) {
+  // Class members hang off a ClassBody node, so the class is an ancestor rather than
+  // the direct parent.
+  var current = node.parent;
+  while (current != null) {
+    if (current is ClassDeclaration) {
+      final namePart = current.namePart;
+      // Plain declarations always carry a name; unnamed class parts are a future syntax.
+      return namePart is NameWithTypeParameters ? namePart.typeName.lexeme : '<class>';
+    }
+    current = current.parent;
+  }
+  return null;
 }
 
 class _ComplexityVisitor extends RecursiveAstVisitor<void> {
@@ -222,6 +262,17 @@ class _ComplexityVisitor extends RecursiveAstVisitor<void> {
   }
 
   @override
+  void visitSwitchExpression(SwitchExpression node) {
+    _bump();
+    _nesting++;
+    node.expression.accept(this);
+    for (final switchCase in node.cases) {
+      switchCase.accept(this);
+    }
+    _nesting--;
+  }
+
+  @override
   void visitCatchClause(CatchClause node) {
     _visitNested(node.body);
   }
@@ -244,8 +295,8 @@ class _ComplexityVisitor extends RecursiveAstVisitor<void> {
     }
     final parent = node.parent;
     final insideSequence = parent is BinaryExpression && _isLogical(parent);
-    // Each maximal chain counts once; a parenthesised sub-chain is its own chain.
-    if (!insideSequence || parent is ParenthesizedExpression) {
+    // Each maximal chain counts once.
+    if (!insideSequence) {
       score++;
     }
     node.leftOperand.accept(this);
