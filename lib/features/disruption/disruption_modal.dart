@@ -52,8 +52,11 @@ TripUpsert _tripFields(Trip trip) {
 /// the [rollbackLegs] set, but the trip revision advances and TRIP outbox
 /// rows accumulate for the persist + rollback writes. Rollback is
 /// exception-safe: it runs even when [onPriorMismatch] itself throws, in
-/// which case the original mismatch error is surfaced. Returns null when
-/// the user declined the fresh regeneration.
+/// which case the original mismatch error is surfaced. On the decline
+/// path rollback is strict instead: its failure throws to the caller
+/// rather than returning the decline sentinel over unrestored legs.
+/// Returns null when the user declined the fresh regeneration (and the
+/// rollback succeeded).
 Future<GeneratePlanOutcome?> persistAndReplanDisruption({
   required TripRepository tripRepository,
   required PlanController planController,
@@ -66,8 +69,10 @@ Future<GeneratePlanOutcome?> persistAndReplanDisruption({
   Future<void> persist(List<LegUpsert> legs) =>
       tripRepository.updateTrip(trip.id, _tripFields(trip), legs: legs);
 
-  // Best-effort rollback: a rollback failure must never mask the original
-  // error being surfaced to the caller.
+  // Best-effort rollback for error paths: a rollback failure must never
+  // mask the original error being surfaced to the caller. The decline
+  // path below is the exception: there is no original error to surface,
+  // so a rollback failure must propagate (see the `!fresh` branch).
   Future<void> rollback() async {
     try {
       await persist(rollbackLegs);
@@ -95,7 +100,12 @@ Future<GeneratePlanOutcome?> persistAndReplanDisruption({
       throw eng.PriorPlanMismatchError(error.toString());
     }
     if (!fresh) {
-      await rollback();
+      // Strict rollback (fix round 2): the decline sentinel (null) claims
+      // a clean cancel, so a failed rollback must throw instead of being
+      // swallowed — otherwise the caller pops the modal as "canceled"
+      // while the disrupted legs remain persisted against the old plan.
+      // The throw propagates out of this handler to the caller/UI.
+      await persist(rollbackLegs);
       return null;
     }
     try {

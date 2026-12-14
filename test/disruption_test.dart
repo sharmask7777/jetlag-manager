@@ -188,6 +188,23 @@ Future<eng.SegmentedPlanResult> mismatchSolver(eng.SolverInput input) async {
   return await fakeSolver(input);
 }
 
+/// Trip repository whose second [updateTrip] (the rollback write in the
+/// decline test) fails, simulating a persistence failure mid-rollback.
+final class FlakyRollbackRepo extends TripRepository {
+  new(super.db);
+
+  int updates = 0;
+
+  @override
+  Future<Trip> updateTrip(String id, TripUpsert value, {List<LegUpsert>? legs}) {
+    updates++;
+    if (updates == 2) {
+      throw StateError('rollback write failed');
+    }
+    return super.updateTrip(id, value, legs: legs);
+  }
+}
+
 typedef BlockKey = ({int start, int end, String type, String context});
 
 List<BlockKey> blockKeys(List<ActionBlock> blocks) {
@@ -891,6 +908,43 @@ void main() {
 
       final stored = await TripRepository(db).getLegsForTrip(trip.id);
       expect(stored.single.depLocalWall, '2026-12-20T22:15');
+      final currents = await PlanRepository(db).getCurrentPlans(trip.id);
+      expect(currents.single.id, first.plans.single.id);
+    });
+
+    test('fix2: rollback failure on DECLINE propagates (no null-decline sentinel)', () async {
+      clockMs = depMs - 12 * hourMs;
+      final trip = await makeTrip(legs: [mustLeg()]);
+      final first = await makeController().generate(trip.id);
+      final settings = planSettingsFromSnapshotJson(first.plans.first.profileSnapshotJson);
+      final rollback = await persistedUpserts(trip.id);
+      final newLegs = [LegUpsert(id: rollback[0].id, legOrder: 0, resolved: earlierOutboundLeg())];
+
+      // Declining the fresh regeneration triggers rollback; the rollback
+      // write (2nd updateTrip) fails and must surface to the caller —
+      // returning the null "declined" sentinel would falsely report a
+      // clean cancel while the disrupted legs stay persisted.
+      await expectLater(
+        persistAndReplanDisruption(
+          tripRepository: FlakyRollbackRepo(db),
+          planController: makeController(),
+          trip: trip,
+          newLegs: newLegs,
+          rollbackLegs: rollback,
+          settings: settings,
+          onPriorMismatch: () async => false,
+        ),
+        throwsA(
+          isA<StateError>().having((e) => e.message, 'message', contains('rollback write failed')),
+        ),
+      );
+
+      // Explicit remaining DB state (reported, not hidden): the new legs
+      // stayed persisted (rollback failed) while the plan is still the
+      // original generation — legs and plan now diverge, which is exactly
+      // why the failure must surface instead of a clean-decline return.
+      final stored = await TripRepository(db).getLegsForTrip(trip.id);
+      expect(stored.single.depLocalWall, '2026-12-18T22:15');
       final currents = await PlanRepository(db).getCurrentPlans(trip.id);
       expect(currents.single.id, first.plans.single.id);
     });
