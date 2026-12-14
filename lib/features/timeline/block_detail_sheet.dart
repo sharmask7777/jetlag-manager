@@ -1,8 +1,10 @@
 import 'dart:convert';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:jetlag_manager/data/db/app_database.dart';
+import 'package:jetlag_manager/features/timeline/adherence_controls.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Exact FR-10 dark-fallback string (spec FR-10; engine `post_pass.dart`
@@ -75,14 +77,40 @@ String? sleepFallbackFor(ActionBlock block, GuidanceCard? card) {
 
 /// Tap-to-learn detail sheet (FR-16): instruction, rationale and tips for
 /// one persisted block. SLEEP blocks always carry the FR-10 fallback text
-/// (FR-10); a missing card renders an honest "unavailable" message.
-class BlockDetailSheet extends ConsumerWidget {
+/// (FR-10); a missing card renders an honest "unavailable" message. The
+/// sheet also carries the block's adherence controls (FR-18), reflecting
+/// the latest logged value locally as soon as it is written.
+class BlockDetailSheet extends ConsumerStatefulWidget {
   const new({required this.block, super.key});
 
   final ActionBlock block;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<BlockDetailSheet> createState() => _BlockDetailSheetState();
+}
+
+class _BlockDetailSheetState extends ConsumerState<BlockDetailSheet> {
+  late ActionBlock _current;
+
+  @override
+  void initState() {
+    super.initState();
+    _current = widget.block;
+  }
+
+  Widget _adherence() {
+    return Padding(
+      padding: const EdgeInsets.only(top: 16),
+      child: AdherenceControls(
+        block: _current,
+        onLogged: (status) =>
+            setState(() => _current = _current.copyWith(adherenceStatus: Value(status))),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final cardsAsync = ref.watch(guidanceCardsProvider);
     return Semantics(
       identifier: 'block_detail_sheet',
@@ -95,9 +123,9 @@ class BlockDetailSheet extends ConsumerWidget {
             data: (cards) {
               final card = resolveGuidanceCard(
                 cards,
-                guidanceCode: block.guidanceCode,
-                actionType: block.actionType,
-                contextEnv: block.contextEnv,
+                guidanceCode: _current.guidanceCode,
+                actionType: _current.actionType,
+                contextEnv: _current.contextEnv,
               );
               return card == null ? _unavailable(context, null) : _content(context, card);
             },
@@ -108,27 +136,28 @@ class BlockDetailSheet extends ConsumerWidget {
   }
 
   Widget _unavailable(BuildContext context, GuidanceCard? card) {
-    final fallback = sleepFallbackFor(block, card);
+    final fallback = sleepFallbackFor(_current, card);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(block.actionType, style: Theme.of(context).textTheme.titleLarge),
+        Text(_current.actionType, style: Theme.of(context).textTheme.titleLarge),
         const SizedBox(height: 12),
         const Text('Guidance unavailable for this action yet.'),
         if (fallback != null) ...[const SizedBox(height: 12), Text(fallback)],
+        _adherence(),
       ],
     );
   }
 
   Widget _content(BuildContext context, GuidanceCard card) {
-    final fallback = sleepFallbackFor(block, card);
+    final fallback = sleepFallbackFor(_current, card);
     final showFallback = fallback != null && !card.tips.contains(fallback);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(block.actionType, style: Theme.of(context).textTheme.titleLarge),
+        Text(_current.actionType, style: Theme.of(context).textTheme.titleLarge),
         const SizedBox(height: 12),
         Text(card.instruction),
         const SizedBox(height: 16),
@@ -141,6 +170,7 @@ class BlockDetailSheet extends ConsumerWidget {
           for (final tip in card.tips) Text('• $tip'),
         ],
         if (showFallback) ...[const SizedBox(height: 16), Text(fallback)],
+        _adherence(),
       ],
     );
   }

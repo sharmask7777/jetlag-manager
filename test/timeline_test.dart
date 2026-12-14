@@ -393,9 +393,9 @@ void main() {
       expect(stored!.status, 'UPCOMING');
     });
 
-    test('prior-plan mismatch falls back to a fresh solve', () async {
+    test('prior-plan mismatch throws by default; explicit fresh flag regenerates', () async {
       final trip = await makeTrip(status: 'ACTIVE');
-      await seedPlan(
+      final seeded = await seedPlan(
         trip.id,
         locked: true,
         blocks: [blk(depMs, depMs + hourMs, 'SEEK_LIGHT', 'GROUND_DAY', 'seek_light')],
@@ -403,7 +403,7 @@ void main() {
       var calls = 0;
       Future<eng.SegmentedPlanResult> flaky(eng.SolverInput input) async {
         calls++;
-        if (calls == 1 && input.priorPlan != null) {
+        if (input.priorPlan != null) {
           throw eng.PriorPlanMismatchError('test mismatch');
         }
         return await fakeSolver(input);
@@ -418,9 +418,27 @@ void main() {
         solve: flaky,
       );
 
-      final outcome = await controller.generate(trip.id, confirmRegenerate: true);
-      expect(calls, 2);
+      // Default contract (Task 11): the typed mismatch reaches the caller
+      // and the current plan stays untouched.
+      await expectLater(
+        controller.generate(trip.id, confirmRegenerate: true),
+        throwsA(isA<eng.PriorPlanMismatchError>()),
+      );
+      expect(calls, 1);
+      var currents = await PlanRepository(db).getCurrentPlans(trip.id);
+      expect(currents.single.id, seeded.id);
+
+      // Explicit fresh confirmation: one mismatch attempt, then the fresh
+      // solve replaces the currents.
+      final outcome = await controller.generate(
+        trip.id,
+        confirmRegenerate: true,
+        freshSolveOnMismatch: true,
+      );
+      expect(calls, 3);
       expect(outcome.plans, hasLength(1));
+      currents = await PlanRepository(db).getCurrentPlans(trip.id);
+      expect(currents.single.id, outcome.plans.single.id);
     });
 
     test('segment shrink on regeneration demotes ghost segments', () async {

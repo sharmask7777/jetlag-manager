@@ -49,13 +49,50 @@ String formatUtcOffset(int offsetMin) {
 /// reach the callback. Ambiguous wall times (DST fall-back) pause the save
 /// for an explicit candidate choice, re-validated with that choice.
 class LegForm extends ConsumerStatefulWidget {
-  const new({required this.onSaved, required this.onCancel, this.legNumber = 1, super.key});
+  const new({
+    required this.onSaved,
+    required this.onCancel,
+    this.legNumber = 1,
+    this.initialOriginIata,
+    this.initialDestIata,
+    this.initialDepWall,
+    this.initialArrWall,
+    this.initialCarrierIata,
+    this.initialFlightNumber,
+    this.saveSemanticsId = 'leg_save',
+    this.cancelSemanticsId = 'leg_cancel',
+    this.saveLabel = 'Save leg',
+    this.cancelLabel = 'Cancel leg',
+    this.headingLabel,
+    super.key,
+  });
 
   final LegSavedCallback onSaved;
   final VoidCallback onCancel;
 
   /// 1-based position shown in the heading (existing legs + this one).
   final int legNumber;
+
+  /// Prefill values for editing an existing leg (Task 11 disruption modal);
+  /// all null for a brand-new leg. IANA zones are re-resolved from the
+  /// airport DB at save time, exactly as for a manually entered leg.
+  final String? initialOriginIata;
+  final String? initialDestIata;
+  final String? initialDepWall;
+  final String? initialArrWall;
+  final String? initialCarrierIata;
+  final String? initialFlightNumber;
+
+  /// Semantics identifiers for the form's save/cancel buttons. The trip
+  /// builder keeps the defaults; the disruption modal overrides them so its
+  /// own apply flow stays unambiguous in tests/Maestro.
+  final String saveSemanticsId;
+  final String cancelSemanticsId;
+  final String saveLabel;
+  final String cancelLabel;
+
+  /// Heading override (e.g. "Edit leg 2"); null shows `Flight leg <n>`.
+  final String? headingLabel;
 
   @override
   ConsumerState<LegForm> createState() => _LegFormState();
@@ -84,6 +121,12 @@ class _LegFormState extends ConsumerState<LegForm> {
   @override
   void initState() {
     super.initState();
+    _originController.text = widget.initialOriginIata ?? '';
+    _destController.text = widget.initialDestIata ?? '';
+    _depController.text = widget.initialDepWall ?? '';
+    _arrController.text = widget.initialArrWall ?? '';
+    _carrierController.text = widget.initialCarrierIata ?? '';
+    _flightNumberController.text = widget.initialFlightNumber ?? '';
     final now = DateTime.now();
     _lookupDateController.text =
         '${now.year.toString().padLeft(4, '0')}-'
@@ -594,7 +637,10 @@ class _LegFormState extends ConsumerState<LegForm> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Flight leg ${widget.legNumber}', style: Theme.of(context).textTheme.titleMedium),
+            Text(
+              widget.headingLabel ?? 'Flight leg ${widget.legNumber}',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
             const SizedBox(height: 12),
             FlightLookupField(
               carrierController: _carrierController,
@@ -629,15 +675,15 @@ class _LegFormState extends ConsumerState<LegForm> {
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
                 Semantics(
-                  identifier: 'leg_cancel',
-                  child: TextButton(onPressed: widget.onCancel, child: const Text('Cancel leg')),
+                  identifier: widget.cancelSemanticsId,
+                  child: TextButton(onPressed: widget.onCancel, child: Text(widget.cancelLabel)),
                 ),
                 const SizedBox(width: 8),
                 Semantics(
-                  identifier: 'leg_save',
+                  identifier: widget.saveSemanticsId,
                   child: FilledButton(
                     onPressed: () => unawaited(_save()),
-                    child: const Text('Save leg'),
+                    child: Text(widget.saveLabel),
                   ),
                 ),
               ],

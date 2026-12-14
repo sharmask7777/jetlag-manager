@@ -92,6 +92,42 @@ final class PlanSettings {
   final eng.QuickTurnaroundOverride quickTurnaroundOverride;
 }
 
+/// Reads the per-generation settings back out of a persisted snapshot JSON
+/// (the format written by [PlanController._snapshotJson]). Disruption
+/// replans pass these snapshot settings — never the profile defaults — so a
+/// locked plan's settings govern every replan derived from it (FR-02).
+/// Missing or legacy keys fall back to the generation defaults.
+PlanSettings planSettingsFromSnapshotJson(String snapshotJson) {
+  Object? decoded;
+  try {
+    decoded = jsonDecode(snapshotJson);
+  } on Object {
+    decoded = null;
+  }
+  final root = decoded is Map<String, dynamic> ? decoded : const <String, dynamic>{};
+  final toggles = root['toggles'] is Map<String, dynamic>
+      ? root['toggles'] as Map<String, dynamic>
+      : const <String, dynamic>{};
+  bool toggle(String key, bool fallback) {
+    final value = toggles[key];
+    return value is bool ? value : fallback;
+  }
+
+  final days = root['pre_travel_days'];
+  final overrideName = root['quick_turnaround_override'];
+  return PlanSettings(
+    useMelatonin: toggle('use_melatonin', false),
+    useCaffeine: toggle('use_caffeine', true),
+    usePreTravel: toggle('use_pre_travel', true),
+    useNaps: toggle('use_naps', true),
+    preTravelDays: days is int ? days : 3,
+    quickTurnaroundOverride: eng.QuickTurnaroundOverride.values.firstWhere(
+      (value) => value.dbValue == overrideName,
+      orElse: () => eng.QuickTurnaroundOverride.auto,
+    ),
+  );
+}
+
 /// Injectable solver seam: production runs the engine in a background
 /// isolate ([eng.computeTripPlanOffline]); widget tests substitute a canned
 /// result so the fake-async zone never waits on a real isolate.
@@ -126,9 +162,11 @@ final class GeneratePlanOutcome {
 ///
 /// On regeneration the previous current plans are rebuilt into an engine
 /// [eng.PlanResult] prior plan so the solver can freeze the past at `now`
-/// (FR-07 shape); if the prior trajectory no longer covers the new horizon
-/// ([eng.PriorPlanMismatchError]) generation falls back to a fresh
-/// deterministic solve rather than failing the user's regeneration.
+/// (FR-07 shape). If the prior trajectory no longer covers the new horizon
+/// the solver throws [eng.PriorPlanMismatchError] and generation rethrows it
+/// to the caller — the past is never silently abandoned. Only an explicit
+/// `freshSolveOnMismatch: true` (the user's "Regenerate from scratch?"
+/// confirmation) discards the prior plan and solves fresh.
 final class PlanController {
   const new({
     required this.tripRepository,
@@ -149,10 +187,17 @@ final class PlanController {
   final PlanSolver? solve;
 
   /// Generates, persists and returns the current plans for [tripId].
+  ///
+  /// CANCELED legs are excluded from the solve (FR-07 disruption replans);
+  /// a regeneration whose prior plan cannot cover the new horizon throws
+  /// [eng.PriorPlanMismatchError] unless [freshSolveOnMismatch] is set —
+  /// callers surface the explicit "Regenerate from scratch?" confirmation
+  /// and retry with the flag (Task 11).
   Future<GeneratePlanOutcome> generate(
     String tripId, {
     PlanSettings? settings,
     bool confirmRegenerate = false,
+    bool freshSolveOnMismatch = false,
   }) async {
     final trip = await tripRepository.getById(tripId);
     if (trip == null) {
@@ -175,12 +220,16 @@ final class PlanController {
     if (!confirmRegenerate && isLocked) {
       throw LockedPlanRegenerationRequiredError(tripId);
     }
-    final legs = await tripRepository.getLegsForTrip(tripId);
+    final legs = [
+      for (final leg in await tripRepository.getLegsForTrip(tripId))
+        if (leg.status != 'CANCELED') leg,
+    ];
     if (legs.isEmpty) {
       throw StateError('trip $tripId has no flight legs to solve');
     }
     final airports = await _airportLocations(legs);
-    final priorPlan = existing.isEmpty ? null : await _priorPlan(existing);
+    final prior = existing.isEmpty ? null : await _priorPlan(existing);
+    final priorPlan = prior?.plan;
     final input = _solverInput(
       profile: profile,
       settings: effective,
@@ -188,33 +237,38 @@ final class PlanController {
       airports: airports,
       priorPlan: priorPlan,
     );
-    final segmented = await _solve(input);
+    final segmented = await _solve(input, allowFresh: freshSolveOnMismatch);
     final outcome = await _persist(
       trip: trip,
       profile: profile,
       settings: effective,
       legs: legs,
       segmented: segmented,
+      priorBlockRows: prior?.rows ?? const [],
     );
     await _promoteDraft(trip);
     return outcome;
   }
 
-  Future<eng.SegmentedPlanResult> _solve(eng.SolverInput input) async {
+  Future<eng.SegmentedPlanResult> _solve(eng.SolverInput input, {required bool allowFresh}) async {
     final solver = solve ?? eng.computeTripPlanOffline;
     try {
       return await solver(input);
     } on Object catch (error) {
       // The prior trajectory cannot cover the new horizon (e.g. an
-      // earlier-departure reroute): regenerate from scratch. Documented
-      // fallback on [_solverInput]'s prior-plan contract, not silent loss —
-      // the new plan replaces the old currents per segment on save. The
-      // name check also catches the error if an isolate wraps its type.
+      // earlier-departure reroute). The name check also catches the error
+      // if an isolate wraps its type. Without the caller's explicit fresh
+      // confirmation the typed mismatch propagates (normalised here, since
+      // [Isolate.run] may wrap it) so the UI can ask before discarding the
+      // preserved past; with it, regenerate from scratch.
       final isMismatch =
           error is eng.PriorPlanMismatchError ||
           error.toString().contains('PriorPlanMismatchError');
       if (!isMismatch) {
         rethrow;
+      }
+      if (!allowFresh) {
+        throw eng.PriorPlanMismatchError(error.toString());
       }
       return await solver(_freshInput(input));
     }
@@ -309,12 +363,18 @@ final class PlanController {
   }
 
   /// Rebuilds the stitched prior trajectory from the persisted current plans
-  /// (blocks + checkpoints across segments, stitched in time order).
-  Future<eng.PlanResult> _priorPlan(List<CircadianPlan> plans) async {
+  /// (blocks + checkpoints across segments, stitched in time order), along
+  /// with the source rows so adherence logged on preserved blocks can be
+  /// carried onto their identical successors in the new generation (FR-07/18).
+  Future<({eng.PlanResult plan, List<ActionBlock> rows})> _priorPlan(
+    List<CircadianPlan> plans,
+  ) async {
     final blocks = <eng.ActionBlock>[];
     final checkpoints = <eng.StateCheckpoint>[];
+    final rows = <ActionBlock>[];
     for (final plan in plans) {
       for (final row in await planRepository.getPlanBlocks(plan.id)) {
+        rows.add(row);
         blocks.add(_engineBlock(row));
       }
       for (final row in await planRepository.getPlanCheckpoints(plan.id)) {
@@ -323,10 +383,13 @@ final class PlanController {
     }
     blocks.sort(_compareEngineBlocks);
     checkpoints.sort((a, b) => a.timestampUtcMs.compareTo(b.timestampUtcMs));
-    return eng.PlanResult(
-      blocks: blocks,
-      checkpoints: checkpoints,
-      strategy: _strategyFor(plans.first.strategy),
+    return (
+      plan: eng.PlanResult(
+        blocks: blocks,
+        checkpoints: checkpoints,
+        strategy: _strategyFor(plans.first.strategy),
+      ),
+      rows: rows,
     );
   }
 
@@ -373,6 +436,7 @@ final class PlanController {
     required PlanSettings settings,
     required List<FlightLeg> legs,
     required eng.SegmentedPlanResult segmented,
+    required List<ActionBlock> priorBlockRows,
   }) async {
     final now = nowUtcMs();
     final snapshot = _snapshotJson(
@@ -388,6 +452,10 @@ final class PlanController {
     // One atomic generation save (fix round 1): demotes same-segment
     // successors AND stale-segment currents absent from this generation,
     // and rolls back entirely if any segment fails to persist.
+    // Adherence carry-over pool: each prior row can donate its logged
+    // adherence to at most one identical successor block (FR-07 past
+    // preservation includes the user's logged adherence on frozen blocks).
+    final priorPool = [...priorBlockRows];
     final saves = [
       for (var i = 0; i < segmented.segments.length; i++)
         PlanSave(
@@ -401,7 +469,9 @@ final class PlanController {
             horizonStartUtcMs: ranges[i].startMs,
             horizonEndUtcMs: ranges[i].endMs,
           ),
-          blocks: [for (final block in segmented.segments[i].plan.blocks) _blockUpsert(block)],
+          blocks: [
+            for (final block in segmented.segments[i].plan.blocks) _blockUpsert(block, priorPool),
+          ],
           checkpoints: checkpointsBySegment[i],
         ),
     ];
@@ -448,7 +518,26 @@ final class PlanController {
     return ranges.length - 1;
   }
 
-  BlockUpsert _blockUpsert(eng.ActionBlock block) {
+  /// Maps one engine block to its persisted row, consuming an identical
+  /// prior row (same span/type/context/priority) when one exists so its
+  /// logged adherence carries over. Block DB ids cannot be reused across
+  /// plan generations (the demoted prior plan keeps its rows), so temporal
+  /// identity above — not the id — is the preservation key.
+  BlockUpsert _blockUpsert(eng.ActionBlock block, List<ActionBlock> priorPool) {
+    ActionBlock? match;
+    for (final prior in priorPool) {
+      if (prior.startUtcMs == block.startUtcMs &&
+          prior.endUtcMs == block.endUtcMs &&
+          prior.actionType == block.type.dbValue &&
+          prior.contextEnv == block.contextEnv.dbValue &&
+          prior.priority == block.priority) {
+        match = prior;
+        break;
+      }
+    }
+    if (match != null) {
+      priorPool.remove(match);
+    }
     return BlockUpsert(
       startUtcMs: block.startUtcMs,
       endUtcMs: block.endUtcMs,
@@ -460,6 +549,8 @@ final class PlanController {
       targetLuxMax: block.targetLuxMax,
       doseMgMin: block.doseMgMin,
       doseMgMax: block.doseMgMax,
+      adherenceStatus: match?.adherenceStatus,
+      adherenceLoggedMs: match?.adherenceLoggedMs,
     );
   }
 

@@ -1,10 +1,13 @@
 import 'dart:async';
 
+import 'package:circadian_engine/circadian_engine.dart' as eng;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:jetlag_manager/core/plan_controller.dart';
 import 'package:jetlag_manager/core/providers.dart';
 import 'package:jetlag_manager/data/db/app_database.dart';
 import 'package:jetlag_manager/data/repositories/profile_repository.dart';
+import 'package:jetlag_manager/features/disruption/disruption_modal.dart';
+import 'package:jetlag_manager/features/timeline/adherence_controls.dart';
 import 'package:jetlag_manager/features/timeline/block_detail_sheet.dart';
 import 'package:jetlag_manager/features/timeline/generate_plan_sheet.dart';
 import 'package:jetlag_manager/features/timeline/now_view.dart';
@@ -229,13 +232,31 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
         );
   }
 
+  /// The locked snapshot settings of the current plan (FR-02): disruption
+  /// replans reuse these — never the profile defaults — so the settings a
+  /// plan was generated with govern every replan derived from it.
+  PlanSettings? get _snapshotSettings =>
+      _plans.isEmpty ? null : planSettingsFromSnapshotJson(_plans.first.profileSnapshotJson);
+
   /// Maps controller failures to sheet-facing messages; returns null on
   /// success. The typed errors keep their specifics (missing IATA, consent).
-  Future<String?> _generate(PlanSettings settings, {required bool confirmRegenerate}) async {
+  /// A prior-plan mismatch (FR-07) offers the explicit fresh-regeneration
+  /// confirmation before anything is discarded; declining keeps the sheet
+  /// open with the current plan untouched.
+  Future<String?> _generate(
+    PlanSettings settings, {
+    required bool confirmRegenerate,
+    bool freshSolveOnMismatch = false,
+  }) async {
     try {
       await ref
           .read(planControllerProvider)
-          .generate(widget.tripId, settings: settings, confirmRegenerate: confirmRegenerate);
+          .generate(
+            widget.tripId,
+            settings: settings,
+            confirmRegenerate: confirmRegenerate,
+            freshSolveOnMismatch: freshSolveOnMismatch,
+          );
       return null;
     } on MissingAirportError catch (error) {
       return 'Airport data is missing for ${error.iata}. That leg cannot be planned yet.';
@@ -243,9 +264,38 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
       return 'Melatonin needs the safety acknowledgement first. Edit your profile to continue.';
     } on LockedPlanRegenerationRequiredError {
       return 'This plan is locked. Confirm regeneration from now to replace it.';
-    } on Object {
-      return 'Could not generate the plan. Please try again.';
+    } on Object catch (error) {
+      // Typed mismatch check (not a typed catch: it extends StateError).
+      if (error is! eng.PriorPlanMismatchError || !mounted || freshSolveOnMismatch) {
+        return 'Could not generate the plan. Please try again.';
+      }
+      final fresh = await confirmFreshRegenerate(context, cancelLabel: 'Cancel');
+      if (!mounted) {
+        return 'Could not generate the plan. Please try again.';
+      }
+      if (!fresh) {
+        return "Past plan can't be preserved with these changes. Your current plan is unchanged.";
+      }
+      return await _generate(
+        settings,
+        confirmRegenerate: confirmRegenerate,
+        freshSolveOnMismatch: true,
+      );
     }
+  }
+
+  Future<void> _openDisruption() async {
+    final trip = _trip;
+    if (!mounted || trip == null) {
+      return;
+    }
+    await showDisruptionModal(
+      context,
+      trip: trip,
+      legs: _legs,
+      settings: _snapshotSettings,
+      onApplied: () => unawaited(_load()),
+    );
   }
 
   Future<void> _openGenerateSheet({bool confirmRegenerate = false}) async {
@@ -322,13 +372,39 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
 
   Widget _blockTile(int index) {
     final block = _blocks[index];
+    final nowMs = ref.read(nowUtcMsProvider)();
+    final isCurrent = block.startUtcMs <= nowMs && nowMs < block.endUtcMs;
+    final isCompleted = block.endUtcMs <= nowMs;
+    final emphasis = isCurrent
+        ? 'Current'
+        : isCompleted
+        ? 'Completed'
+        : 'Upcoming';
     return Semantics(
       identifier: 'timeline_block_$index',
+      label: '${block.actionType}, $emphasis',
       child: Card(
-        child: ListTile(
-          title: Text(block.actionType),
-          subtitle: Text('${_labelFor(block)} · ${block.contextEnv}'),
-          onTap: () => unawaited(showBlockDetail(context, block)),
+        color: isCurrent ? Theme.of(context).colorScheme.secondaryContainer : null,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ListTile(
+              title: Text(block.actionType),
+              subtitle: Text(
+                '${isCurrent
+                    ? 'Current · '
+                    : isCompleted
+                    ? 'Completed · '
+                    : ''}'
+                '${_labelFor(block)} · ${block.contextEnv}',
+              ),
+              onTap: () => unawaited(showBlockDetail(context, block)),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: AdherenceControls(block: block, onLogged: (_) => unawaited(_load())),
+            ),
+          ],
         ),
       ),
     );
@@ -367,12 +443,24 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
         ),
         Align(
           alignment: Alignment.centerRight,
-          child: Semantics(
-            identifier: 'regenerate_plan',
-            child: TextButton(
-              onPressed: () => unawaited(_onRegenerateTap()),
-              child: const Text('Regenerate plan'),
-            ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Semantics(
+                identifier: 'disruption_open',
+                child: TextButton(
+                  onPressed: () => unawaited(_openDisruption()),
+                  child: const Text('Flight disrupted'),
+                ),
+              ),
+              Semantics(
+                identifier: 'regenerate_plan',
+                child: TextButton(
+                  onPressed: () => unawaited(_onRegenerateTap()),
+                  child: const Text('Regenerate plan'),
+                ),
+              ),
+            ],
           ),
         ),
         Expanded(
