@@ -215,13 +215,14 @@ void main() {
     String tripId, {
     required List<BlockUpsert> blocks,
     bool locked = false,
+    String segmentType = 'OUTBOUND',
   }) {
     final start = blocks.first.startUtcMs;
     final end = blocks.map((b) => b.endUtcMs).reduce((a, b) => a > b ? a : b);
     return PlanRepository(db).savePlan(
       PlanUpsert(
         tripId: tripId,
-        segmentType: 'OUTBOUND',
+        segmentType: segmentType,
         strategy: 'SHIFT_ADVANCE',
         engineVersion: 'test-engine',
         settingsLocked: locked,
@@ -422,6 +423,68 @@ void main() {
       expect(outcome.plans, hasLength(1));
     });
 
+    test('segment shrink on regeneration demotes ghost segments', () async {
+      final trip = await makeTrip(legs: [mustLeg(), returnLeg()]);
+      final first = await makeController().generate(trip.id);
+      expect(first.plans.map((p) => p.segmentType), ['OUTBOUND', 'HOMEBOUND']);
+      final ghostId = first.plans.firstWhere((p) => p.segmentType == 'HOMEBOUND').id;
+
+      // Edit the itinerary down to a one-way trip, then regenerate.
+      await TripRepository(db).updateTrip(
+        trip.id,
+        TripUpsert(
+          profileId: profile.id,
+          title: trip.title,
+          status: trip.status,
+          homeIanaTz: trip.homeIanaTz,
+        ),
+        legs: [LegUpsert(legOrder: 0, resolved: mustLeg())],
+      );
+      final second = await makeController().generate(trip.id);
+
+      final currents = await PlanRepository(db).getCurrentPlans(trip.id);
+      expect(currents.map((p) => p.segmentType), ['OUTBOUND']);
+      expect(currents.single.id, second.plans.single.id);
+      // The ghost HOMEBOUND row survives only as a demoted (non-current) plan,
+      // and no ghost blocks leak into the stitched current timeline.
+      expect((await PlanRepository(db).getPlan(ghostId))!.isCurrent, 0);
+      var stitched = 0;
+      for (final plan in currents) {
+        stitched += (await PlanRepository(db).getPlanBlocks(plan.id)).length;
+      }
+      expect(stitched, second.segmented.stitchedPlan.blocks.length);
+    });
+
+    test('ACTIVE trip status alone locks regeneration (I1)', () async {
+      final trip = await makeTrip();
+      final first = await makeController().generate(trip.id);
+      expect(first.plans.single.settingsLocked, 0);
+      final firstId = first.plans.single.id;
+
+      // Trip later becomes ACTIVE; its stored plan row still says unlocked.
+      await TripRepository(db).updateTrip(
+        trip.id,
+        TripUpsert(
+          profileId: profile.id,
+          title: trip.title,
+          status: 'ACTIVE',
+          homeIanaTz: trip.homeIanaTz,
+        ),
+      );
+
+      await expectLater(
+        makeController().generate(trip.id),
+        throwsA(isA<LockedPlanRegenerationRequiredError>()),
+      );
+      var currents = await PlanRepository(db).getCurrentPlans(trip.id);
+      expect(currents.single.id, firstId);
+
+      final second = await makeController().generate(trip.id, confirmRegenerate: true);
+      expect(second.plans.single.id, isNot(firstId));
+      currents = await PlanRepository(db).getCurrentPlans(trip.id);
+      expect(currents.single.id, second.plans.single.id);
+    });
+
     test('regenerating an ACTIVE locked plan requires confirm', () async {
       final trip = await makeTrip(status: 'ACTIVE');
       final first = await makeController().generate(trip.id);
@@ -439,6 +502,104 @@ void main() {
       expect(second.plans.single.id, isNot(firstId));
       currents = await PlanRepository(db).getCurrentPlans(trip.id);
       expect(currents.single.id, second.plans.single.id);
+    });
+  });
+
+  group('PlanRepository.saveGeneration (atomic generation save)', () {
+    PlanSave saveFor(String tripId, String segment, {String strategy = 'SHIFT_ADVANCE'}) {
+      return PlanSave(
+        PlanUpsert(
+          tripId: tripId,
+          segmentType: segment,
+          strategy: strategy,
+          engineVersion: 'test-engine',
+          profileSnapshotJson: '{}',
+          horizonStartUtcMs: depMs,
+          horizonEndUtcMs: depMs + hourMs,
+        ),
+        blocks: [blk(depMs, depMs + hourMs, 'SEEK_LIGHT', 'GROUND_DAY', 'seek_light')],
+      );
+    }
+
+    test('success replaces the whole current set in one call', () async {
+      final trip = await makeTrip();
+      final repo = PlanRepository(db);
+      final seededOut = await seedPlan(
+        trip.id,
+        blocks: [blk(depMs, depMs + hourMs, 'SEEK_LIGHT', 'GROUND_DAY', 'seek_light')],
+      );
+      final seededHome = await seedPlan(
+        trip.id,
+        segmentType: 'HOMEBOUND',
+        blocks: [blk(depMs, depMs + hourMs, 'SEEK_LIGHT', 'GROUND_DAY', 'seek_light')],
+      );
+
+      final saved = await repo.saveGeneration(trip.id, [
+        saveFor(trip.id, 'OUTBOUND'),
+        saveFor(trip.id, 'HOMEBOUND'),
+      ]);
+
+      expect(saved, hasLength(2));
+      final currents = await repo.getCurrentPlans(trip.id);
+      expect(currents.map((p) => p.id), saved.map((p) => p.id));
+      expect((await repo.getPlan(seededOut.id))!.isCurrent, 0);
+      expect((await repo.getPlan(seededHome.id))!.isCurrent, 0);
+    });
+
+    test('demotes currents whose segment is absent from the new set', () async {
+      final trip = await makeTrip();
+      final repo = PlanRepository(db);
+      await seedPlan(
+        trip.id,
+        blocks: [blk(depMs, depMs + hourMs, 'SEEK_LIGHT', 'GROUND_DAY', 'seek_light')],
+      );
+      final seededHome = await seedPlan(
+        trip.id,
+        segmentType: 'HOMEBOUND',
+        blocks: [blk(depMs, depMs + hourMs, 'SEEK_LIGHT', 'GROUND_DAY', 'seek_light')],
+      );
+
+      final saved = await repo.saveGeneration(trip.id, [saveFor(trip.id, 'OUTBOUND')]);
+
+      final currents = await repo.getCurrentPlans(trip.id);
+      expect(currents.map((p) => p.id), [saved.single.id]);
+      expect((await repo.getPlan(seededHome.id))!.isCurrent, 0);
+    });
+
+    test('rejects empty and mismatched-trip generations', () async {
+      final trip = await makeTrip();
+      final repo = PlanRepository(db);
+
+      expect(() => repo.saveGeneration(trip.id, const []), throwsArgumentError);
+      expect(
+        () => repo.saveGeneration(trip.id, [saveFor('another-trip', 'OUTBOUND')]),
+        throwsArgumentError,
+      );
+    });
+
+    test('mid-generation failure rolls back: previous currents intact', () async {
+      final trip = await makeTrip();
+      final repo = PlanRepository(db);
+      final seeded = await seedPlan(
+        trip.id,
+        blocks: [blk(depMs, depMs + hourMs, 'SEEK_LIGHT', 'GROUND_DAY', 'seek_light')],
+      );
+
+      // Second save violates the strategy CHECK — the whole generation,
+      // including the first (valid) segment and the demotion, rolls back.
+      await expectLater(
+        repo.saveGeneration(trip.id, [
+          saveFor(trip.id, 'OUTBOUND'),
+          saveFor(trip.id, 'HOMEBOUND', strategy: 'BOGUS'),
+        ]),
+        throwsA(anything),
+      );
+
+      final currents = await repo.getCurrentPlans(trip.id);
+      expect(currents.map((p) => p.id), [seeded.id]);
+      expect(currents.single.isCurrent, 1);
+      final blocks = await repo.getPlanBlocks(seeded.id);
+      expect(blocks, hasLength(1));
     });
   });
 
@@ -773,6 +934,24 @@ void main() {
       expect(byId('generate_error'), findsOneWidget);
       expect(find.textContaining('ZZZ'), findsWidgets);
       expect(await PlanRepository(db).getCurrentPlans(trip.id), isEmpty);
+    });
+
+    testWidgets('ACTIVE status alone triggers the regenerate dialog (I1)', (tester) async {
+      // Plan row itself is unlocked (generated while UPCOMING), but the trip
+      // is now ACTIVE — regeneration must still ask first.
+      final trip = await makeTrip(status: 'ACTIVE');
+      final seeded = await seedPlan(
+        trip.id,
+        blocks: [blk(depMs, depMs + hourMs, 'SEEK_LIGHT', 'GROUND_DAY', 'seek_light')],
+      );
+
+      await pumpPlan(tester, trip);
+      await tapId(tester, 'regenerate_plan');
+      expect(find.text('Regenerate from now?'), findsOneWidget);
+
+      await tapId(tester, 'regenerate_cancel');
+      final currents = await PlanRepository(db).getCurrentPlans(trip.id);
+      expect(currents.single.id, seeded.id);
     });
 
     testWidgets('regenerating a locked ACTIVE plan: cancel keeps old plan', (tester) async {

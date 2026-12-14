@@ -101,10 +101,23 @@ class CheckpointUpsert {
   final int predictedCbtminMs;
 }
 
+/// One segment's slice of a whole-trip generation (Task 10 fix round 1):
+/// the plan row plus its blocks/checkpoints, persisted together by
+/// [PlanRepository.saveGeneration] in a single transaction.
+class PlanSave {
+  const new(this.value, {this.blocks = const [], this.checkpoints = const []});
+
+  final PlanUpsert value;
+  final List<BlockUpsert> blocks;
+  final List<CheckpointUpsert> checkpoints;
+}
+
 /// Persists solver output atomically: plan + blocks + checkpoints in one
 /// transaction, with the new plan marked current **for its segment** (§9a.3:
 /// a trip carries one current plan per segment — OUTBOUND, STOPOVER and
-/// HOMEBOUND coexist; §3.2, FR-02).
+/// HOMEBOUND coexist; §3.2, FR-02). Whole-trip generations go through
+/// [PlanRepository.saveGeneration], which additionally retires stale-segment
+/// currents and is atomic across segments.
 class PlanRepository {
   new(AppDatabase db, {NowUtcMsProvider? nowUtcMs, IdGenerator? newId})
     : _db = db,
@@ -136,27 +149,70 @@ class PlanRepository {
                 plan.isCurrent.equals(1),
           ))
           .write(const CircadianPlansCompanion(isCurrent: Value(0)));
-      await _db
-          .into(_db.circadianPlans)
-          .insert(
-            CircadianPlansCompanion.insert(
-              id: id,
-              tripId: value.tripId,
-              segmentType: value.segmentType,
-              strategy: value.strategy,
-              engineVersion: value.engineVersion,
-              settingsLocked: Value(flagToInt(value.settingsLocked)),
-              profileSnapshotJson: value.profileSnapshotJson,
-              horizonStartUtcMs: value.horizonStartUtcMs,
-              horizonEndUtcMs: value.horizonEndUtcMs,
-              generatedAtUtcMs: now,
-              isCurrent: const Value(1),
-            ),
-          );
+      await _insertPlanRow(value, id, now);
       await _insertBlocks(id, blocks);
       await _insertCheckpoints(id, checkpoints);
       return (await getPlan(id))!;
     });
+  }
+
+  /// Persists a whole-trip generation ([saves], one per segment) atomically:
+  /// in ONE transaction it demotes every currently-current plan of [tripId]
+  /// (same-segment successors *and* stale segments absent from the new set —
+  /// e.g. a HOMEBOUND ghost after a round-trip → one-way edit), then inserts
+  /// all new plan/block/checkpoint rows as current. A failure on any segment
+  /// rolls the entire generation back: the previous currents stay fully
+  /// intact and no partial generation is ever visible. All rows share one
+  /// `generated_at_utc_ms`. Returns the stored rows in [saves] order.
+  /// Throws [ArgumentError] for an empty set or a trip-stamp mismatch.
+  Future<List<CircadianPlan>> saveGeneration(String tripId, List<PlanSave> saves) {
+    if (saves.isEmpty) {
+      throw ArgumentError.value(saves, 'saves', 'a generation needs at least one segment');
+    }
+    for (final save in saves) {
+      if (save.value.tripId != tripId) {
+        throw ArgumentError.value(
+          save.value.tripId,
+          'saves',
+          'every segment must belong to trip $tripId',
+        );
+      }
+    }
+    return _db.transaction(() async {
+      final now = _outbox.now();
+      await (_db.update(_db.circadianPlans)
+            ..where((plan) => plan.tripId.equals(tripId) & plan.isCurrent.equals(1)))
+          .write(const CircadianPlansCompanion(isCurrent: Value(0)));
+      final ids = <String>[];
+      for (final save in saves) {
+        final id = save.value.id ?? _newId();
+        ids.add(id);
+        await _insertPlanRow(save.value, id, now);
+        await _insertBlocks(id, save.blocks);
+        await _insertCheckpoints(id, save.checkpoints);
+      }
+      return [for (final id in ids) (await getPlan(id))!];
+    });
+  }
+
+  Future<void> _insertPlanRow(PlanUpsert value, String id, int now) async {
+    await _db
+        .into(_db.circadianPlans)
+        .insert(
+          CircadianPlansCompanion.insert(
+            id: id,
+            tripId: value.tripId,
+            segmentType: value.segmentType,
+            strategy: value.strategy,
+            engineVersion: value.engineVersion,
+            settingsLocked: Value(flagToInt(value.settingsLocked)),
+            profileSnapshotJson: value.profileSnapshotJson,
+            horizonStartUtcMs: value.horizonStartUtcMs,
+            horizonEndUtcMs: value.horizonEndUtcMs,
+            generatedAtUtcMs: now,
+            isCurrent: const Value(1),
+          ),
+        );
   }
 
   /// The plan with [id], or null when absent.

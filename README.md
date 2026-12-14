@@ -218,11 +218,14 @@ provider is the offline fake).
 the FR-02 lock, builds the engine `SolverInput` (profile snapshot, dual-store UTC legs,
 `AirportRepository` locations per distinct IATA — a missing airport is a typed
 `MissingAirportError` thrown before solving, so no partial plan persists), solves via the
-engine isolate facade, and persists one current plan row per FR-05 segment through
-`PlanRepository.savePlan`. Every segment row of one generation stores the same immutable
-snapshot JSON (profile fields, toggles, engine/tzdata versions, generation instant);
-`settings_locked` is 1 only for ACTIVE trips, and regenerating a locked plan requires the
-"Regenerate from now?" confirmation. Checkpoints are assigned from the stitched trajectory to
+engine isolate facade, and persists the whole generation through
+`PlanRepository.saveGeneration`: one transaction demotes every previous current (including
+stale segments absent from the new set) and inserts all segment rows, so a mid-generation
+failure rolls back with previous currents intact. Every segment row of one generation stores
+the same immutable snapshot JSON (profile fields, toggles, engine/tzdata versions, generation
+instant); `settings_locked` is stamped 1 only for ACTIVE trips, and the regeneration gate
+locks on trip status ACTIVE **or** any locked current row (a plan generated while UPCOMING
+locks once its trip goes ACTIVE), requiring the "Regenerate from now?" confirmation. Checkpoints are assigned from the stitched trajectory to
 the segment covering their timestamp (none dropped). Regeneration rebuilds the prior
 trajectory as an engine prior plan (fresh-solve fallback when it no longer covers the new
 horizon). Minimal trip-status rule: generation leaves status unchanged except DRAFT →

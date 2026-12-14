@@ -265,10 +265,12 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
     }
   }
 
-  /// Regeneration entry point. A locked current plan (FR-02) first asks
-  /// "Regenerate from now?"; cancelling keeps the current plan untouched.
+  /// Regeneration entry point. A protected current plan (FR-02: trip ACTIVE
+  /// — even when the stored row was generated unlocked while UPCOMING — or
+  /// any current row locked) first asks "Regenerate from now?"; cancelling
+  /// keeps the current plan untouched. Mirrors the controller gate.
   Future<void> _onRegenerateTap() async {
-    final locked = _plans.any((plan) => plan.settingsLocked == 1);
+    final locked = _trip?.status == 'ACTIVE' || _plans.any((plan) => plan.settingsLocked == 1);
     if (!locked) {
       await _openGenerateSheet();
       return;

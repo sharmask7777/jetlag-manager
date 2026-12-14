@@ -164,7 +164,15 @@ final class PlanController {
       throw const MelatoninConsentRequiredError();
     }
     final existing = await planRepository.getCurrentPlans(tripId);
-    if (!confirmRegenerate && existing.any((plan) => plan.settingsLocked == 1)) {
+    // FR-02 lock (fix round 1): a current plan is protected when the trip is
+    // ACTIVE *or* a stored current row is locked — the status arm covers a
+    // plan generated while UPCOMING (locked=0) whose trip later went ACTIVE.
+    // The gate only applies when a current plan exists to protect (a first
+    // generation for an ACTIVE trip has no snapshot at risk).
+    final isLocked =
+        existing.isNotEmpty &&
+        (trip.status == 'ACTIVE' || existing.any((plan) => plan.settingsLocked == 1));
+    if (!confirmRegenerate && isLocked) {
       throw LockedPlanRegenerationRequiredError(tripId);
     }
     final legs = await tripRepository.getLegsForTrip(tripId);
@@ -377,14 +385,15 @@ final class PlanController {
     final locked = trip.status == 'ACTIVE';
     final ranges = _segmentRanges(segmented);
     final checkpointsBySegment = _checkpointsBySegment(segmented, ranges);
-    final plans = <CircadianPlan>[];
-    for (var i = 0; i < segmented.segments.length; i++) {
-      final slice = segmented.segments[i];
-      plans.add(
-        await planRepository.savePlan(
+    // One atomic generation save (fix round 1): demotes same-segment
+    // successors AND stale-segment currents absent from this generation,
+    // and rolls back entirely if any segment fails to persist.
+    final saves = [
+      for (var i = 0; i < segmented.segments.length; i++)
+        PlanSave(
           PlanUpsert(
             tripId: trip.id,
-            segmentType: slice.segment.type.dbValue,
+            segmentType: segmented.segments[i].segment.type.dbValue,
             strategy: strategy.dbValue,
             engineVersion: planEngineVersion,
             settingsLocked: locked,
@@ -392,11 +401,11 @@ final class PlanController {
             horizonStartUtcMs: ranges[i].startMs,
             horizonEndUtcMs: ranges[i].endMs,
           ),
-          blocks: [for (final block in slice.plan.blocks) _blockUpsert(block)],
+          blocks: [for (final block in segmented.segments[i].plan.blocks) _blockUpsert(block)],
           checkpoints: checkpointsBySegment[i],
         ),
-      );
-    }
+    ];
+    final plans = await planRepository.saveGeneration(trip.id, saves);
     return GeneratePlanOutcome(plans: plans, segmented: segmented);
   }
 
