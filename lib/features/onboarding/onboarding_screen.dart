@@ -1,0 +1,483 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:jetlag_manager/core/providers.dart';
+import 'package:jetlag_manager/data/repositories/profile_repository.dart';
+import 'package:jetlag_manager/features/onboarding/melatonin_consent.dart';
+import 'package:material_ui/material_ui.dart';
+
+/// Medical notice shown (and enforced at save) when the entered age is under
+/// 18 (FR-01): jet lag interventions are adults-only in this app.
+const under18NoticeText =
+    'This app is for adults aged 18 and over. Jet lag interventions are not '
+    'available for under-18s — please consult a healthcare professional for '
+    'medical advice.';
+
+/// Chronotype bands (FR-01), mirroring the `user_profiles.chronotype` CHECK.
+/// Kept local to the app layer: the root package deliberately has no engine
+/// dependency (see Task 7), and the DB stores these strings verbatim.
+enum ChronotypeChoice {
+  extremeMorning(dbValue: 'EXTREME_MORNING', label: 'Extreme morning'),
+  moderateMorning(dbValue: 'MODERATE_MORNING', label: 'Moderate morning'),
+  intermediate(dbValue: 'INTERMEDIATE', label: 'Intermediate'),
+  moderateEvening(dbValue: 'MODERATE_EVENING', label: 'Moderate evening'),
+  extremeEvening(dbValue: 'EXTREME_EVENING', label: 'Extreme evening');
+
+  new({required this.dbValue, required this.label});
+
+  final String dbValue;
+  final String label;
+}
+
+/// Sex values (FR-01), mirroring the `user_profiles.sex` CHECK.
+enum SexChoice {
+  female(dbValue: 'FEMALE', label: 'Female'),
+  male(dbValue: 'MALE', label: 'Male'),
+  otherUnspecified(dbValue: 'OTHER_UNSPECIFIED', label: 'Other / unspecified');
+
+  new({required this.dbValue, required this.label});
+
+  final String dbValue;
+  final String label;
+}
+
+/// Caffeine metabolizer phenotypes (FR-13), mirroring the schema CHECK.
+enum CaffeineMetabolismChoice {
+  fast(dbValue: 'FAST', label: 'Fast'),
+  normal(dbValue: 'NORMAL', label: 'Normal'),
+  slow(dbValue: 'SLOW', label: 'Slow');
+
+  new({required this.dbValue, required this.label});
+
+  final String dbValue;
+  final String label;
+}
+
+/// Display timezone modes (FR-15), mirroring the schema CHECK.
+enum DisplayTzModeChoice {
+  home(dbValue: 'HOME', label: 'Home time'),
+  destination(dbValue: 'DESTINATION', label: 'Destination time'),
+  auto(dbValue: 'AUTO', label: 'Auto');
+
+  new({required this.dbValue, required this.label});
+
+  final String dbValue;
+  final String label;
+}
+
+final _timePattern = RegExp(r'^(\d{2}):(\d{2})$');
+
+/// Parses an `HH:mm` clock reading into minutes since midnight (0–1439, the
+/// `sleep_start_min`/`sleep_end_min` range), or null when malformed or out
+/// of range. Strictly two-digit fields: `7:00` and `23:60` are both invalid.
+int? _parseMinutes(String text) {
+  final match = _timePattern.firstMatch(text.trim());
+  if (match == null) {
+    return null;
+  }
+  final hour = int.parse(match.group(1)!);
+  final minute = int.parse(match.group(2)!);
+  if (hour > 23 || minute > 59) {
+    return null;
+  }
+  return hour * 60 + minute;
+}
+
+/// Formats minutes since midnight as a zero-padded `HH:mm` reading.
+String _formatMinutes(int minutes) {
+  final hour = (minutes ~/ 60).toString().padLeft(2, '0');
+  final minute = (minutes % 60).toString().padLeft(2, '0');
+  return '$hour:$minute';
+}
+
+String? _validateAge(String? value) {
+  final text = value?.trim() ?? '';
+  if (text.isEmpty) {
+    return 'Enter your age';
+  }
+  final age = int.tryParse(text);
+  if (age == null || age > 100) {
+    return 'Age must be between 18 and 100';
+  }
+  if (age < 18) {
+    return under18NoticeText;
+  }
+  return null;
+}
+
+String? _validateSleepTime(String? value) =>
+    _parseMinutes(value ?? '') == null ? 'Enter time as HH:mm (00:00-23:59)' : null;
+
+bool _isUnder18Text(String text) {
+  final age = int.tryParse(text.trim());
+  return age != null && age < 18;
+}
+
+/// Onboarding / profile-edit screen (FR-01, FR-02 defaults, FR-12 consent).
+///
+/// Creating and editing share this screen: an existing profile is preloaded
+/// on open, and saving upserts it (revision bump + outbox row inside
+/// [ProfileRepository]). Saving only ever writes the profile row — it never
+/// touches trips or plan snapshots, so an ACTIVE plan's locked snapshot
+/// (FR-02) is unaffected by profile edits; regenerating plans from edited
+/// settings is Task 10's save path, not this screen's.
+///
+/// Maestro identifiers (the Task 14 contract) on this screen:
+/// `onboarding_age`, `onboarding_save`, `onboarding_sleep_start`,
+/// `onboarding_sleep_start_picker`, `onboarding_sleep_end`,
+/// `onboarding_sleep_end_picker`, `onboarding_under18_notice`,
+/// `melatonin_toggle`, `caffeine_toggle`, `pre_travel_toggle`, `naps_toggle`,
+/// `chronotype_<db_value_lowercase>`, `sex_<db_value_lowercase>`,
+/// `caffeine_metabolism_<value>`, `display_tz_<value>`.
+class OnboardingScreen extends ConsumerStatefulWidget {
+  const new({super.key});
+
+  @override
+  ConsumerState<OnboardingScreen> createState() => _OnboardingScreenState();
+}
+
+class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
+  final _formKey = GlobalKey<FormState>();
+  final _ageController = TextEditingController();
+  final _sleepStartController = TextEditingController(text: '23:00');
+  final _sleepEndController = TextEditingController(text: '07:00');
+
+  String? _profileId;
+  int? _melatoninConsentUtc;
+  ChronotypeChoice? _chronotype;
+  SexChoice? _sex;
+  CaffeineMetabolismChoice _caffeineMetabolism = CaffeineMetabolismChoice.normal;
+  DisplayTzModeChoice _displayTzMode = DisplayTzModeChoice.auto;
+  bool _useMelatonin = false;
+  bool _useCaffeine = true;
+  bool _usePreTravel = true;
+  bool _useNaps = true;
+  bool _chronotypeError = false;
+  bool _sexError = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadExistingProfile());
+  }
+
+  @override
+  void dispose() {
+    _ageController.dispose();
+    _sleepStartController.dispose();
+    _sleepEndController.dispose();
+    super.dispose();
+  }
+
+  /// Preloads the saved profile when editing. Before onboarding completes
+  /// there is none (`getSingle` returns null) and the defaults stand.
+  Future<void> _loadExistingProfile() async {
+    final profile = await ref.read(profileRepositoryProvider).getSingle();
+    if (!mounted || profile == null) {
+      return;
+    }
+    setState(() {
+      _profileId = profile.id;
+      _sleepStartController.text = _formatMinutes(profile.sleepStartMin);
+      _sleepEndController.text = _formatMinutes(profile.sleepEndMin);
+      _chronotype = ChronotypeChoice.values.firstWhere((c) => c.dbValue == profile.chronotype);
+      _sex = SexChoice.values.firstWhere((s) => s.dbValue == profile.sex);
+      _ageController.text = '${profile.ageYears}';
+      _caffeineMetabolism = CaffeineMetabolismChoice.values.firstWhere(
+        (c) => c.dbValue == profile.caffeineMetabolism,
+      );
+      _useMelatonin = profile.defaultUseMelatonin == 1;
+      _melatoninConsentUtc = profile.melatoninConsentUtc;
+      _useCaffeine = profile.defaultUseCaffeine == 1;
+      _usePreTravel = profile.defaultUsePreTravel == 1;
+      _useNaps = profile.defaultUseNaps == 1;
+      _displayTzMode = DisplayTzModeChoice.values.firstWhere(
+        (d) => d.dbValue == profile.displayTzMode,
+      );
+    });
+  }
+
+  Future<void> _pickTime(TextEditingController controller) async {
+    final minutes = _parseMinutes(controller.text);
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: minutes == null
+          ? const TimeOfDay(hour: 23, minute: 0)
+          : TimeOfDay(hour: minutes ~/ 60, minute: minutes % 60),
+    );
+    if (picked != null && mounted) {
+      setState(() => controller.text = _formatMinutes(picked.hour * 60 + picked.minute));
+    }
+  }
+
+  /// Melatonin may only switch on once consent is on file (FR-12): an
+  /// existing consent timestamp (from a saved profile, or acknowledged
+  /// earlier this session) enables immediately; otherwise the
+  /// contraindication sheet must be acknowledged first, which stamps
+  /// `_melatoninConsentUtc` for the next save. Declining leaves it off.
+  Future<void> _onMelatoninToggle(bool value) async {
+    if (!value) {
+      setState(() => _useMelatonin = false);
+      return;
+    }
+    if (_melatoninConsentUtc != null) {
+      setState(() => _useMelatonin = true);
+      return;
+    }
+    final acknowledged = await showMelatoninConsent(context);
+    if (!mounted || !acknowledged) {
+      return;
+    }
+    setState(() {
+      _melatoninConsentUtc = ref.read(nowUtcMsProvider)();
+      _useMelatonin = true;
+    });
+  }
+
+  Future<void> _save() async {
+    if (!_formKey.currentState!.validate()) {
+      return;
+    }
+    if (_chronotype == null) {
+      setState(() => _chronotypeError = true);
+      return;
+    }
+    if (_sex == null) {
+      setState(() => _sexError = true);
+      return;
+    }
+    await ref
+        .read(profileRepositoryProvider)
+        .upsert(
+          ProfileUpsert(
+            id: _profileId,
+            sleepStartMin: _parseMinutes(_sleepStartController.text)!,
+            sleepEndMin: _parseMinutes(_sleepEndController.text)!,
+            chronotype: _chronotype!.dbValue,
+            ageYears: int.parse(_ageController.text.trim()),
+            sex: _sex!.dbValue,
+            caffeineMetabolism: _caffeineMetabolism.dbValue,
+            defaultUseMelatonin: _useMelatonin,
+            melatoninConsentUtc: _melatoninConsentUtc,
+            defaultUseCaffeine: _useCaffeine,
+            defaultUsePreTravel: _usePreTravel,
+            defaultUseNaps: _useNaps,
+            displayTzMode: _displayTzMode.dbValue,
+          ),
+        );
+    if (!mounted) {
+      return;
+    }
+    context.go('/trips');
+  }
+
+  Widget _sleepField({
+    required String label,
+    required TextEditingController controller,
+    required String semanticsId,
+    required String pickerId,
+  }) {
+    return Row(
+      children: [
+        Expanded(
+          child: Semantics(
+            identifier: semanticsId,
+            child: TextFormField(
+              key: ValueKey(semanticsId),
+              controller: controller,
+              decoration: InputDecoration(labelText: label),
+              validator: _validateSleepTime,
+            ),
+          ),
+        ),
+        Semantics(
+          identifier: pickerId,
+          child: IconButton(
+            tooltip: 'Pick $label time',
+            icon: const Icon(Icons.schedule),
+            onPressed: () => unawaited(_pickTime(controller)),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _toggleRow({
+    required String id,
+    required String label,
+    required bool value,
+    required ValueChanged<bool> onChanged,
+  }) {
+    return Semantics(
+      identifier: id,
+      child: SwitchListTile(title: Text(label), value: value, onChanged: onChanged),
+    );
+  }
+
+  Widget _selector<T>({
+    required String title,
+    required List<T> options,
+    required T? selected,
+    required String Function(T) idFor,
+    required String Function(T) labelFor,
+    required ValueChanged<T> onSelect,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(title, style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final option in options)
+              Semantics(
+                identifier: idFor(option),
+                child: ChoiceChip(
+                  label: Text(labelFor(option)),
+                  selected: selected == option,
+                  onSelected: (_) => onSelect(option),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 16),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final errorStyle = TextStyle(color: Theme.of(context).colorScheme.error);
+    return Scaffold(
+      appBar: AppBar(title: const Text('Your sleep baseline')),
+      body: Form(
+        key: _formKey,
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            const Text(
+              'These defaults shape every plan. You can change them before '
+              'generating a plan; saved plans keep the settings they were '
+              'generated with.',
+            ),
+            const SizedBox(height: 16),
+            _sleepField(
+              label: 'Sleep start',
+              controller: _sleepStartController,
+              semanticsId: 'onboarding_sleep_start',
+              pickerId: 'onboarding_sleep_start_picker',
+            ),
+            const SizedBox(height: 12),
+            _sleepField(
+              label: 'Sleep end',
+              controller: _sleepEndController,
+              semanticsId: 'onboarding_sleep_end',
+              pickerId: 'onboarding_sleep_end_picker',
+            ),
+            const SizedBox(height: 12),
+            Semantics(
+              identifier: 'onboarding_age',
+              child: TextFormField(
+                key: const ValueKey('onboarding_age'),
+                controller: _ageController,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'Age (years)'),
+                validator: _validateAge,
+                onChanged: (_) => setState(() {}),
+              ),
+            ),
+            if (_isUnder18Text(_ageController.text))
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Semantics(
+                  identifier: 'onboarding_under18_notice',
+                  child: Text(under18NoticeText, style: errorStyle),
+                ),
+              ),
+            const SizedBox(height: 24),
+            _selector<ChronotypeChoice>(
+              title: 'Chronotype',
+              options: ChronotypeChoice.values,
+              selected: _chronotype,
+              idFor: (c) => 'chronotype_${c.dbValue.toLowerCase()}',
+              labelFor: (c) => c.label,
+              onSelect: (c) => setState(() {
+                _chronotype = c;
+                _chronotypeError = false;
+              }),
+            ),
+            if (_chronotypeError)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: Text('Select a chronotype', style: errorStyle),
+              ),
+            _selector<SexChoice>(
+              title: 'Sex',
+              options: SexChoice.values,
+              selected: _sex,
+              idFor: (s) => 'sex_${s.dbValue.toLowerCase()}',
+              labelFor: (s) => s.label,
+              onSelect: (s) => setState(() {
+                _sex = s;
+                _sexError = false;
+              }),
+            ),
+            if (_sexError)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: Text('Select a sex', style: errorStyle),
+              ),
+            _selector<CaffeineMetabolismChoice>(
+              title: 'Caffeine metabolism',
+              options: CaffeineMetabolismChoice.values,
+              selected: _caffeineMetabolism,
+              idFor: (c) => 'caffeine_metabolism_${c.dbValue.toLowerCase()}',
+              labelFor: (c) => c.label,
+              onSelect: (c) => setState(() => _caffeineMetabolism = c),
+            ),
+            _selector<DisplayTzModeChoice>(
+              title: 'Clock labels',
+              options: DisplayTzModeChoice.values,
+              selected: _displayTzMode,
+              idFor: (d) => 'display_tz_${d.dbValue.toLowerCase()}',
+              labelFor: (d) => d.label,
+              onSelect: (d) => setState(() => _displayTzMode = d),
+            ),
+            _toggleRow(
+              id: 'melatonin_toggle',
+              label: 'Melatonin',
+              value: _useMelatonin,
+              onChanged: (value) => unawaited(_onMelatoninToggle(value)),
+            ),
+            _toggleRow(
+              id: 'caffeine_toggle',
+              label: 'Caffeine guidance',
+              value: _useCaffeine,
+              onChanged: (value) => setState(() => _useCaffeine = value),
+            ),
+            _toggleRow(
+              id: 'pre_travel_toggle',
+              label: 'Pre-travel adjustment',
+              value: _usePreTravel,
+              onChanged: (value) => setState(() => _usePreTravel = value),
+            ),
+            _toggleRow(
+              id: 'naps_toggle',
+              label: 'Naps',
+              value: _useNaps,
+              onChanged: (value) => setState(() => _useNaps = value),
+            ),
+            const SizedBox(height: 24),
+            Semantics(
+              identifier: 'onboarding_save',
+              child: FilledButton(onPressed: _save, child: const Text('Save and continue')),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

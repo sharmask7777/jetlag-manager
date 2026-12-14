@@ -1,0 +1,63 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:jetlag_manager/core/providers.dart';
+import 'package:jetlag_manager/features/onboarding/onboarding_screen.dart';
+import 'package:jetlag_manager/features/placeholder_screens.dart';
+import 'package:material_ui/material_ui.dart';
+
+/// Whether any user profile exists yet. Checked on every navigation so the
+/// root redirect and the trips guard always reflect the persisted profile
+/// (onboarding writes it, then navigates to `/trips`).
+typedef HasProfile = Future<bool> Function();
+
+/// Builds the app router (Task 8 routes):
+///
+/// - `/` redirects to `/onboarding` when no profile exists, else `/trips`;
+/// - `/onboarding` is always reachable (creating or editing the profile);
+/// - every other route requires a profile and redirects to `/onboarding`
+///   until one is saved, because trips/plans/surveys hang off the profile;
+/// - `/trips`, `/trips/:id`, `/trips/:id/plan`, `/survey/:planId` are inert
+///   placeholder screens until Tasks 9 (trip builder), 10 (plan/timeline)
+///   and 13 (survey) replace them — see `placeholder_screens.dart`.
+GoRouter createAppRouter({required HasProfile hasProfile, String initialLocation = '/'}) {
+  return GoRouter(
+    initialLocation: initialLocation,
+    redirect: (context, state) async {
+      if (state.matchedLocation == '/') {
+        return await hasProfile() ? '/trips' : '/onboarding';
+      }
+      if (state.matchedLocation != '/onboarding' && !await hasProfile()) {
+        return '/onboarding';
+      }
+      return null;
+    },
+    errorBuilder: (context, state) => const Scaffold(body: Center(child: Text('Page not found'))),
+    routes: [
+      GoRoute(path: '/onboarding', builder: (context, state) => const OnboardingScreen()),
+      GoRoute(path: '/trips', builder: (context, state) => const TripsListScreen()),
+      GoRoute(
+        path: '/trips/:id',
+        builder: (context, state) => TripDetailScreen(tripId: state.pathParameters['id']!),
+      ),
+      GoRoute(
+        path: '/trips/:id/plan',
+        builder: (context, state) => TripPlanScreen(tripId: state.pathParameters['id']!),
+      ),
+      GoRoute(
+        path: '/survey/:planId',
+        builder: (context, state) => SurveyScreen(planId: state.pathParameters['planId']!),
+      ),
+    ],
+  );
+}
+
+/// App-wide router. The redirect consults [profileRepositoryProvider] on
+/// each navigation, so saving a profile in onboarding immediately unlocks
+/// `/trips` without restarting the app.
+final routerProvider = Provider<GoRouter>((ref) {
+  final router = createAppRouter(
+    hasProfile: () async => await ref.read(profileRepositoryProvider).getSingle() != null,
+  );
+  ref.onDispose(router.dispose);
+  return router;
+});

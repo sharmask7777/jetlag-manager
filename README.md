@@ -162,19 +162,49 @@ A full-world import is a documented follow-up. Guidance copy lives in
   (`AppDatabase.open(file, keyProvider: ..., sqlCipher: true)`). A test asserts the keyed DB
   is unreadable with a wrong or missing key, and another asserts `PRAGMA cipher_version` is
   non-empty so a silent fallback to plain SQLite cannot fake encryption.
-- **Pending Task 10 wiring (loud gap):** the production Keystore-backed `DbKeyProvider` and the
-  `sqlCipher: true` call site in app bootstrap do not exist yet; the default no-key path opens
-  plaintext and is for tests/dev only. Passing a key without the SQLCipher assertion throws
-  instead of silently storing plaintext.
+- **Pending Task 12 wiring (loud gap):** app bootstrap (`lib/main.dart`) opens the user DB
+  **plaintext** through `NoDbKeyProvider` — this is a documented seam-only state, not encryption
+  at rest. The production Keystore/Keychain-backed `DbKeyProvider` (per-install random key,
+  `sqlCipher: true`) lands with the Task 12 platform work; until then do not claim NFR-06
+  encryption for the shipped app. Passing a key without the SQLCipher assertion throws instead
+  of silently storing plaintext.
 - iOS: `applyIosFileProtection` (`lib/data/db/db_key_provider.dart`) is the documented hook for
   `NSFileProtectionCompleteUntilFirstUserAuthentication`; it throws loudly until the native
-  `jetlag_manager/file_protection` handler is registered in `ios/Runner` (Task 10).
+  `jetlag_manager/file_protection` handler is registered in `ios/Runner` (Task 12).
+
+## App shell + onboarding (Task 8)
+
+`lib/main.dart` initializes the bundled tzdata, opens both databases under the
+documents directory (`openDatabases`, plaintext seam — see NFR-06 above) and mounts
+`JetlagManagerApp` (`lib/app.dart`, Material 3) inside a `ProviderScope` that overrides
+`appDatabaseProvider`/`airportDatabaseProvider` (`lib/core/providers.dart`, which also wires
+the repositories and the injectable `nowUtcMsProvider`). `lib/core/router.dart` defines
+go_router routes `/` (redirects to `/onboarding` with no profile, else `/trips`), `/onboarding`
+(real screen: sleep baseline, chronotype, age gate, sex, caffeine metabolism, display mode,
+intervention toggles, melatonin consent sheet), `/trips`, `/trips/:id`, `/trips/:id/plan` and
+`/survey/:planId` (inert placeholder screens for Tasks 9/10/13 — they claim no functionality).
+The `clockGuardProvider` is stubbed to Trusted until Task 12 wires the native monotonic
+source. No golden screenshot is committed for onboarding: `flutter test` renders with the
+Ahem test font and host-dependent rasterization, so a golden would be flaky across machines
+(see task-8 report); widget tests pin layout-relevant semantics and copy instead.
+
+Maestro `Semantics(identifier:)` contract from Task 8 (Task 14 consumes these):
+`onboarding_age`, `onboarding_save`, `onboarding_sleep_start`, `onboarding_sleep_end`,
+`onboarding_sleep_start_picker`, `onboarding_sleep_end_picker`, `onboarding_under18_notice`,
+`melatonin_toggle`, `caffeine_toggle`, `pre_travel_toggle`, `naps_toggle`,
+`chronotype_extreme_morning`, `chronotype_moderate_morning`, `chronotype_intermediate`,
+`chronotype_moderate_evening`, `chronotype_extreme_evening`, `sex_female`, `sex_male`,
+`sex_other_unspecified`, `caffeine_metabolism_fast`, `caffeine_metabolism_normal`,
+`caffeine_metabolism_slow`, `display_tz_home`, `display_tz_destination`, `display_tz_auto`,
+`consent_acknowledge`, `consent_decline`, `trips_create` (disabled stub button until Task 9).
 
 ## Repository layout
 
 ```text
-lib/                 Flutter app (main.dart placeholder until the UI tasks land) + core/time + data layer
-test/                widget/unit tests, including test/tool for the gate tooling and test/data
+lib/                 Flutter app: main.dart bootstrap + app.dart shell + core/ (router, providers,
+                     time layer) + data layer + features/onboarding (Task 8); other feature screens
+                     are Task 9/10/13 placeholders (lib/features/placeholder_screens.dart)
+test/                widget/unit tests, including test/onboarding_test.dart, test/tool for the gate tooling and test/data
 tool/                cognitive-complexity gate (analyzer-based, no runtime deps) + airport seed generator
 assets/              bundled airport seed DB + DRAFT guidance cards (en)
 scripts/             check.sh, coverage_gate.sh, complexity.sh, gate self-tests
