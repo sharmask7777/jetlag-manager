@@ -18,6 +18,43 @@ bool isSurveyDue({required int nowUtcMs, required int finalArrivalUtcMs}) {
   return nowUtcMs - finalArrivalUtcMs >= surveyDelayMs;
 }
 
+/// Minimal leg projection for the survey-due computation (I8).
+typedef SurveyLegSpan = ({int arrUtcMs, String status});
+
+/// Final arrival = max arrival over NON-CANCELED legs (a canceled later
+/// leg never extends the due instant); null when no leg counts.
+int? finalArrivalUtcMsOf(Iterable<SurveyLegSpan> legs) {
+  int? latest;
+  for (final leg in legs) {
+    if (leg.status != 'CANCELED' && (latest == null || leg.arrUtcMs > latest)) {
+      latest = leg.arrUtcMs;
+    }
+  }
+  return latest;
+}
+
+/// How the survey entry should present for a trip (I8):
+/// * [SurveyEntryKind.due] — strictly ≥48 h past the final non-canceled
+///   arrival (the FR-18 prompt);
+/// * [SurveyEntryKind.manual] — a COMPLETED trip before the 48 h mark:
+///   manual/early access only, labelled as such (never "due");
+/// * [SurveyEntryKind.none] — no entry.
+enum SurveyEntryKind { none, due, manual }
+
+SurveyEntryKind surveyEntryKind({
+  required int nowUtcMs,
+  required int? finalArrivalUtcMs,
+  required String tripStatus,
+}) {
+  if (finalArrivalUtcMs == null) {
+    return SurveyEntryKind.none;
+  }
+  if (isSurveyDue(nowUtcMs: nowUtcMs, finalArrivalUtcMs: finalArrivalUtcMs)) {
+    return SurveyEntryKind.due;
+  }
+  return tripStatus == 'COMPLETED' ? SurveyEntryKind.manual : SurveyEntryKind.none;
+}
+
 /// Post-trip survey screen for `/survey/:planId` (FR-18): jet-lag severity
 /// (1–5 Likert), self-reported adherence %, melatonin used, and optional
 /// notes. Submitting persists the row and queues it in the sync outbox

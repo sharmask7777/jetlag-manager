@@ -140,7 +140,7 @@ class TripRepository {
         entityType: 'TRIP',
         entityId: id,
         operation: 'DELETE',
-        payloadJson: jsonEncode(stored.toJson()),
+        payloadJson: jsonEncode(await _payloadJson(stored)),
       );
       return stored;
     });
@@ -223,12 +223,25 @@ class TripRepository {
     }
   }
 
-  Future<void> _enqueueUpsert(Trip trip) {
-    return _outbox.enqueue(
+  Future<void> _enqueueUpsert(Trip trip) async {
+    await _outbox.enqueue(
       entityType: 'TRIP',
       entityId: trip.id,
       operation: 'UPSERT',
-      payloadJson: jsonEncode(trip.toJson()),
+      payloadJson: jsonEncode(await _payloadJson(trip)),
     );
+  }
+
+  /// Outbox payload snapshot (I7): the trip row PLUS its legs at mutation
+  /// time, so a queued mutation always carries the legs of its own
+  /// revision — later local edits cannot leak into earlier queued
+  /// mutations (the sync service prefers this snapshot, falling back to
+  /// the legs table only for legacy rows enqueued before this shape).
+  Future<Map<String, dynamic>> _payloadJson(Trip trip) async {
+    final legs = await getLegsForTrip(trip.id);
+    return <String, dynamic>{
+      ...trip.toJson(),
+      'legs': [for (final leg in legs) leg.toJson()],
+    };
   }
 }

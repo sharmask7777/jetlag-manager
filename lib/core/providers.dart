@@ -72,6 +72,9 @@ final planControllerProvider = Provider<PlanController>(
     onPlanGenerated: () async {
       final result = await ref.read(rollingSchedulerProvider).reconcileQueue();
       ref.read(exactAlarmDeniedProvider.notifier).state = result.exactAlarmsDenied;
+      // Best-effort sync after generation (Task 13 fix I4): the trigger
+      // never throws (typed unavailable is offline-normal).
+      await ref.read(syncTriggerProvider)();
     },
   ),
 );
@@ -115,10 +118,36 @@ final syncServiceProvider = Provider<SyncService>((ref) {
   return DioSyncService(
     baseUrl: configuredApiBaseUrl,
     db: ref.watch(appDatabaseProvider),
+    airportRepository: ref.watch(airportRepositoryProvider),
     authTokenProvider: ref.watch(authTokenProvider),
     cursorStore: ref.watch(syncCursorStoreProvider),
   );
 });
+
+/// Trip ids whose last sync push conflicted (Task 13 fix I4): set by
+/// [syncTriggerProvider] from `SyncPushResult.conflictedTripIds` and
+/// surfaced by the timeline's `sync_conflict_banner`.
+final syncConflictedTripIdsProvider = StateProvider<List<String>>((ref) => const []);
+
+/// Best-effort sync trigger (Task 13 fix I4): pushes the outbox via
+/// [syncServiceProvider], records conflicted trips, and swallows every
+/// failure — typed unavailable is the offline-normal case, and the next
+/// resume/generation trigger retries. Wired at app resume (`app.dart`)
+/// and after plan generation ([planControllerProvider]).
+typedef SyncTrigger = Future<void> Function();
+
+final syncTriggerProvider = Provider<SyncTrigger>(
+  (ref) => () async {
+    try {
+      final result = await ref.read(syncServiceProvider).pushOutbox();
+      if (result.conflictedTripIds.isNotEmpty) {
+        ref.read(syncConflictedTripIdsProvider.notifier).state = result.conflictedTripIds;
+      }
+    } on Object {
+      // Best-effort by design: sync retries on the next trigger.
+    }
+  },
+);
 
 /// Reference-data delta check (§4.3). Typed-offline when unconfigured;
 /// the bundled reference DB is always usable meanwhile.

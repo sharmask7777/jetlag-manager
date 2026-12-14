@@ -51,6 +51,9 @@ class _JetlagManagerAppState extends ConsumerState<JetlagManagerApp> with Widget
     // reconcile below must run against fresh readings. Invalidation makes
     // the next watch (timeline banner) recompute against current values.
     ref.invalidate(clockGuardProvider);
+    // Best-effort outbox sync on resume (Task 13 fix I4): the trigger
+    // swallows typed-unavailable (offline-normal) itself.
+    unawaited(ref.read(syncTriggerProvider)());
     try {
       // Trusted semantics: reconcile still schedules against the plan's UTC
       // trigger instants (correct even under a skewed wall clock); only the

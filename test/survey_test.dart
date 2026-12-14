@@ -118,6 +118,49 @@ void main() {
       expect(surveyDelayMs, const Duration(hours: 48).inMilliseconds);
     });
 
+    test('I8: canceled later legs do not extend the due instant', () {
+      const hourMs = Duration.millisecondsPerHour;
+      final legs = <SurveyLegSpan>[
+        (arrUtcMs: 100 * hourMs, status: 'SCHEDULED'),
+        (arrUtcMs: 200 * hourMs, status: 'CANCELED'),
+      ];
+      expect(finalArrivalUtcMsOf(legs), 100 * hourMs);
+      expect(
+        surveyEntryKind(
+          nowUtcMs: 100 * hourMs + surveyDelayMs,
+          finalArrivalUtcMs: finalArrivalUtcMsOf(legs),
+          tripStatus: 'UPCOMING',
+        ),
+        SurveyEntryKind.due,
+      );
+    });
+
+    test('I8: COMPLETED at +24h is manual access, not due; UPCOMING is none', () {
+      const arrivalMs = 1700000000000;
+      final plus24h = arrivalMs + const Duration(hours: 24).inMilliseconds;
+      expect(
+        surveyEntryKind(nowUtcMs: plus24h, finalArrivalUtcMs: arrivalMs, tripStatus: 'COMPLETED'),
+        SurveyEntryKind.manual,
+      );
+      expect(
+        surveyEntryKind(nowUtcMs: plus24h, finalArrivalUtcMs: arrivalMs, tripStatus: 'UPCOMING'),
+        SurveyEntryKind.none,
+      );
+      expect(
+        surveyEntryKind(
+          nowUtcMs: arrivalMs + surveyDelayMs,
+          finalArrivalUtcMs: arrivalMs,
+          tripStatus: 'COMPLETED',
+        ),
+        SurveyEntryKind.due,
+      );
+      expect(
+        surveyEntryKind(nowUtcMs: plus24h, finalArrivalUtcMs: null, tripStatus: 'COMPLETED'),
+        SurveyEntryKind.none,
+      );
+      expect(finalArrivalUtcMsOf(const <SurveyLegSpan>[(arrUtcMs: 5, status: 'CANCELED')]), isNull);
+    });
+
     test('repository submit persists the row and enqueues a SURVEY outbox mutation', () async {
       final surveys = SurveyRepository(db, nowUtcMs: () => clockMs);
       final row = await surveys.submit(

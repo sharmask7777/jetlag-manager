@@ -123,8 +123,10 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
   DisplayTzMode _tzMode = DisplayTzMode.auto;
 
   /// Plan id eligible for the post-trip survey entry (FR-18), or null
-  /// when no entry should show (not due, or already submitted).
+  /// when no entry should show (not due, or already submitted), plus how
+  /// it presents: due (≥48 h) vs manual early access (COMPLETED trip).
   String? _surveyPlanId;
+  SurveyEntryKind _surveyKind = SurveyEntryKind.none;
 
   @override
   void initState() {
@@ -178,7 +180,7 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
         final byStart = a.startUtcMs.compareTo(b.startUtcMs);
         return byStart != 0 ? byStart : a.priority.compareTo(b.priority);
       });
-      final surveyPlanId = await _pendingSurveyPlanId(trip, legs, plans);
+      final survey = await _pendingSurveyPlanId(trip, legs, plans);
       if (!mounted) {
         return;
       }
@@ -188,7 +190,8 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
         _legs = legs;
         _plans = plans;
         _blocks = blocks;
-        _surveyPlanId = surveyPlanId;
+        _surveyPlanId = survey.planId;
+        _surveyKind = survey.kind;
         _loading = false;
         if (!_tzInitialised) {
           _tzMode = DisplayTzMode.fromDbValue(profile?.displayTzMode ?? 'AUTO');
@@ -218,29 +221,32 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
   }
 
   /// The final segment's plan id when the post-trip survey entry should
-  /// show (FR-18): due (now ≥ final arrival + 48 h) and not yet submitted
-  /// for that plan. Manual access: a COMPLETED trip also surfaces the
-  /// entry before the 48 h mark (the survey screen itself never blocks).
-  /// [plans] arrive in segment order, so the last is the final segment.
-  Future<String?> _pendingSurveyPlanId(
+  /// show (FR-18, I8): due strictly ≥48 h after the final NON-CANCELED
+  /// arrival. A COMPLETED trip before that mark is manual/early access
+  /// only ([SurveyEntryKind.manual], honestly labelled in the button) —
+  /// it never counts as "due". [plans] arrive in segment order, so the
+  /// last is the final segment.
+  Future<({String? planId, SurveyEntryKind kind})> _pendingSurveyPlanId(
     Trip trip,
     List<FlightLeg> legs,
     List<CircadianPlan> plans,
   ) async {
+    const none = (planId: null, kind: SurveyEntryKind.none);
     if (plans.isEmpty || legs.isEmpty) {
-      return null;
+      return none;
     }
-    final finalArrivalMs = legs.map((leg) => leg.arrUtcMs).reduce((a, b) => a > b ? a : b);
-    final due = isSurveyDue(
+    final spans = [for (final leg in legs) (arrUtcMs: leg.arrUtcMs, status: leg.status)];
+    final kind = surveyEntryKind(
       nowUtcMs: ref.read(nowUtcMsProvider)(),
-      finalArrivalUtcMs: finalArrivalMs,
+      finalArrivalUtcMs: finalArrivalUtcMsOf(spans),
+      tripStatus: trip.status,
     );
-    if (!due && trip.status != 'COMPLETED') {
-      return null;
+    if (kind == SurveyEntryKind.none) {
+      return none;
     }
     final planId = plans.last.id;
     final existing = await ref.read(surveyRepositoryProvider).latestForPlan(planId);
-    return existing == null ? planId : null;
+    return existing == null ? (planId: planId, kind: kind) : none;
   }
 
   /// Reconciles the rolling notification queue after a load and refreshes
@@ -520,7 +526,11 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
                   identifier: 'timeline_survey_open',
                   child: TextButton(
                     onPressed: () => context.push('/survey/$_surveyPlanId'),
-                    child: const Text('Complete post-trip survey'),
+                    child: Text(
+                      _surveyKind == SurveyEntryKind.due
+                          ? 'Complete post-trip survey'
+                          : 'Complete post-trip survey (manual)',
+                    ),
                   ),
                 ),
             ],
@@ -590,6 +600,19 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
             const Padding(
               padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
               child: ExactAlarmBanner(denied: true),
+            ),
+          // Sync-conflict surfacing (Task 13 fix I4): the sync trigger
+          // records trip ids whose push conflicted on another device.
+          if (ref.watch(syncConflictedTripIdsProvider).isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: Semantics(
+                identifier: 'sync_conflict_banner',
+                child: const Text(
+                  'Sync conflict: a trip changed on another device. '
+                  'Your local copy is kept and will re-sync as a fork.',
+                ),
+              ),
             ),
           Expanded(child: _plans.isEmpty ? _emptyState() : _content()),
         ],
