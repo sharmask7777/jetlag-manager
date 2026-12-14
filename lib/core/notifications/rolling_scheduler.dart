@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:drift/drift.dart' show OrderingTerm, Value;
 import 'package:jetlag_manager/core/notifications/notification_gateway.dart';
 import 'package:jetlag_manager/data/db/app_database.dart';
@@ -47,6 +49,7 @@ final class ReconcileResult {
     required this.pendingCount,
     required this.scheduledCount,
     required this.canceledCount,
+    required this.rescheduledCount,
     required this.sentinelScheduled,
     required this.exactAlarmsDenied,
   });
@@ -58,8 +61,13 @@ final class ReconcileResult {
   final int scheduledCount;
 
   /// Superseded pending rows retired in this pass (canceled, plus rows
-  /// whose trigger time had already passed and were marked FIRED).
+  /// whose trigger time had already passed and were marked FIRED, plus
+  /// OS-side orphans with no ledger row that were canceled).
   final int canceledCount;
+
+  /// Matched rows re-scheduled in place (same `os_notif_id`) because the
+  /// OS entry was missing or the exact/inexact mode flipped.
+  final int rescheduledCount;
 
   /// Whether the sentinel is part of the pending set.
   final bool sentinelScheduled;
@@ -71,8 +79,8 @@ final class ReconcileResult {
   @override
   String toString() =>
       'ReconcileResult(pending: $pendingCount, scheduled: $scheduledCount, '
-      'canceled: $canceledCount, sentinel: $sentinelScheduled, '
-      'exactAlarmsDenied: $exactAlarmsDenied)';
+      'canceled: $canceledCount, rescheduled: $rescheduledCount, '
+      'sentinel: $sentinelScheduled, exactAlarmsDenied: $exactAlarmsDenied)';
 }
 
 /// Desired notification candidate before slot allocation.
@@ -83,6 +91,10 @@ typedef _Candidate = ({
   String kind,
   int triggerUtcMs,
 });
+
+/// Identity of a pending row: (plan, block, kind, trigger) — exactness is
+/// deliberately NOT part of the ledger identity (see match policy above).
+typedef _Key = ({String planId, String? blockId, String kind, int triggerUtcMs});
 
 /// Desired pending row (a candidate that won a slot, or the sentinel).
 typedef _Desired = ({
@@ -98,18 +110,32 @@ typedef _Desired = ({
 ///
 /// [reconcileQueue] recomputes the desired pending set from the current
 /// plans' future blocks, diffs it against the `scheduled_notifications`
-/// ledger, cancels superseded OS notifications (plan regeneration retires
-/// the previous plan's pending ids), schedules new ones, and persists
-/// every transition. Matched pending rows keep their `os_notif_id` across
+/// ledger AND the OS pending set (`pendingNotificationRequests()`),
+/// cancels superseded OS notifications (plan regeneration retires the
+/// previous plan's pending ids), schedules new ones, and persists every
+/// transition. Matched pending rows keep their `os_notif_id` across
 /// passes (stable allocation; new ids continue past the ledger maximum),
 /// so an unchanged plan reconciles as a no-op.
+///
+/// Convergence policy (ledger ↔ OS): the ledger is the source of truth.
+/// OS entries with no PENDING ledger row are canceled as orphans; PENDING
+/// ledger rows missing OS-side (or scheduled under the other exactness
+/// mode) are re-scheduled in place under their existing id. Exactness is
+/// part of a row's match identity: the ledger has no exactness column, so
+/// the mode each id was last scheduled under is tracked in-memory
+/// ([_exactByNotifId]) — after a cold start the first pass re-schedules
+/// matched rows once to establish the truth.
+///
+/// Concurrency: passes are serialized inside the scheduler. Overlapping
+/// callers coalesce onto ONE follow-up pass (no parallel passes computing
+/// the same next id, PK collisions, or orphaned OS notifications).
 ///
 /// Failure posture: gateway errors propagate to the caller. The OS calls
 /// cannot join the DB write transaction, so a mid-pass plugin failure may
 /// leave the ledger one pass behind the OS — the next reconcile (resume,
-/// plan edit, 12 h top-up) converges it. Call sites that must not fail the
-/// user action (plan generation, app resume) catch and defer to that next
-/// pass.
+/// plan edit, 12 h top-up) converges it via the OS diff above. Call sites
+/// that must not fail the user action (plan generation, app resume) catch
+/// and defer to that next pass.
 final class RollingScheduler {
   new({
     required this.db,
@@ -129,41 +155,101 @@ final class RollingScheduler {
   /// (spec §5.4.2 banner flag). False on iOS and before the first pass.
   bool get exactAlarmsDenied => _exactAlarmsDenied;
 
+  /// Serialization state: the currently running pass and the single
+  /// coalesced follow-up pass queued behind it (see class docs).
+  Future<ReconcileResult>? _inFlight;
+  Completer<ReconcileResult>? _followUp;
+
+  /// Exactness each os_notif_id was last scheduled under in this process
+  /// (the ledger has no exactness column). Absent ⇒ unknown ⇒ the next
+  /// pass re-schedules the matched row to establish the truth.
+  final Map<int, bool> _exactByNotifId = {};
+
   /// Reconciles the OS pending set with the current plans' future blocks.
   ///
   /// Triggers (spec §5.4.1): plan generation completion (PlanController
   /// hook), timeline load, app-resume lifecycle, and the 12 h workmanager
   /// top-up (`background_tasks.dart`).
-  Future<ReconcileResult> reconcileQueue() async {
+  ///
+  /// Safe to call concurrently: overlapping calls never run passes in
+  /// parallel — callers during a running pass coalesce onto one follow-up
+  /// pass and all receive that follow-up's result.
+  Future<ReconcileResult> reconcileQueue() {
+    final running = _inFlight;
+    final queued = _followUp;
+    if (queued != null) {
+      // A follow-up is already queued (running or between passes): every
+      // overlapping caller coalesces onto it.
+      return queued.future;
+    }
+    if (running != null) {
+      final completer = Completer<ReconcileResult>();
+      _followUp = completer;
+      unawaited(
+        running.then(
+          (_) => _runFollowUp(completer),
+          onError: (Object _, StackTrace _) => _runFollowUp(completer),
+        ),
+      );
+      return completer.future;
+    }
+    return _runPass();
+  }
+
+  Future<void> _runFollowUp(Completer<ReconcileResult> completer) async {
+    try {
+      completer.complete(await _runPass());
+    } on Object catch (error, stackTrace) {
+      completer.completeError(error, stackTrace);
+    } finally {
+      if (identical(_followUp, completer)) {
+        _followUp = null;
+      }
+    }
+  }
+
+  Future<ReconcileResult> _runPass() async {
+    final pass = _reconcileOnce();
+    _inFlight = pass;
+    try {
+      return await pass;
+    } finally {
+      if (identical(_inFlight, pass)) {
+        _inFlight = null;
+      }
+    }
+  }
+
+  Future<ReconcileResult> _reconcileOnce() async {
     final now = _nowUtcMs();
     final exact = await gateway.canScheduleExactNotifications();
     _exactAlarmsDenied = !exact;
 
     final desired = await _desiredEntries(now);
     final existing = await _pendingRows();
-    final desiredKeys = {
+    final osPendingIds = {
+      for (final entry in await gateway.pendingNotificationRequests()) entry.id,
+    };
+    final desiredByKey = {
       for (final entry in desired)
-        _keyOf(entry.planId, entry.blockId, entry.kind, entry.triggerUtcMs),
+        _keyOf(entry.planId, entry.blockId, entry.kind, entry.triggerUtcMs): entry,
     };
     final existingKeys = {
       for (final row in existing) _keyOf(row.planId, row.blockId, row.notifKind, row.triggerUtcMs),
     };
 
-    var retired = 0;
-    for (final row in existing) {
-      if (desiredKeys.contains(_keyOf(row.planId, row.blockId, row.notifKind, row.triggerUtcMs))) {
-        continue;
-      }
-      if (row.triggerUtcMs <= now) {
-        // Trigger time passed while pending: the OS already fired (or
-        // dropped) it — record FIRED instead of canceling a ghost.
-        await _setStatus(row.osNotifId, 'FIRED');
-      } else {
-        await gateway.cancel(row.osNotifId);
-        await _setStatus(row.osNotifId, 'CANCELED');
-      }
-      retired++;
-    }
+    final retired = await _retireSuperseded(
+      existing: existing,
+      desiredByKey: desiredByKey,
+      osPendingIds: osPendingIds,
+      now: now,
+    );
+    final rescheduled = await _rescheduleMatched(
+      existing: existing,
+      desiredByKey: desiredByKey,
+      osPendingIds: osPendingIds,
+      exact: exact,
+    );
 
     var nextId = await _nextOsNotifId();
     var scheduled = 0;
@@ -174,14 +260,7 @@ final class RollingScheduler {
         continue;
       }
       final id = nextId++;
-      await gateway.zonedSchedule(
-        id: id,
-        title: entry.title,
-        body: entry.body,
-        triggerUtcMs: entry.triggerUtcMs,
-        exact: exact,
-        payload: entry.blockId ?? 'sentinel',
-      );
+      await _schedule(id, entry, exact);
       await db
           .into(db.scheduledNotifications)
           .insert(
@@ -209,17 +288,94 @@ final class RollingScheduler {
       pendingCount: pendingCount,
       scheduledCount: scheduled,
       canceledCount: retired,
+      rescheduledCount: rescheduled,
       sentinelScheduled: desired.any((entry) => entry.kind == 'SENTINEL'),
       exactAlarmsDenied: _exactAlarmsDenied,
     );
   }
 
-  ({String planId, String? blockId, String kind, int triggerUtcMs}) _keyOf(
-    String planId,
-    String? blockId,
-    String kind,
-    int triggerUtcMs,
-  ) => (planId: planId, blockId: blockId, kind: kind, triggerUtcMs: triggerUtcMs);
+  /// Retires ledger rows no longer desired (cancel, or FIRED when their
+  /// trigger already passed) and cancels OS-side orphans with no PENDING
+  /// ledger row. Returns the total retired count.
+  Future<int> _retireSuperseded({
+    required List<ScheduledNotification> existing,
+    required Map<_Key, _Desired> desiredByKey,
+    required Set<int> osPendingIds,
+    required int now,
+  }) async {
+    var retired = 0;
+    for (final row in existing) {
+      if (desiredByKey.containsKey(
+        _keyOf(row.planId, row.blockId, row.notifKind, row.triggerUtcMs),
+      )) {
+        continue;
+      }
+      if (row.triggerUtcMs <= now) {
+        // Trigger time passed while pending: the OS already fired (or
+        // dropped) it — record FIRED instead of canceling a ghost.
+        await _setStatus(row.osNotifId, 'FIRED');
+      } else {
+        await gateway.cancel(row.osNotifId);
+        await _setStatus(row.osNotifId, 'CANCELED');
+      }
+      _exactByNotifId.remove(row.osNotifId);
+      retired++;
+    }
+    // Ledger↔OS convergence: OS entries with no PENDING ledger row are
+    // orphans (stale schedules the ledger no longer tracks) — cancel them.
+    final ledgerPendingIds = {for (final row in existing) row.osNotifId};
+    for (final orphanId in osPendingIds.difference(ledgerPendingIds)) {
+      await gateway.cancel(orphanId);
+      _exactByNotifId.remove(orphanId);
+      retired++;
+    }
+    return retired;
+  }
+
+  /// Re-schedules matched rows in place when the OS entry is missing or
+  /// the exactness mode flipped since this id was last scheduled.
+  /// Returns the re-scheduled count.
+  Future<int> _rescheduleMatched({
+    required List<ScheduledNotification> existing,
+    required Map<_Key, _Desired> desiredByKey,
+    required Set<int> osPendingIds,
+    required bool exact,
+  }) async {
+    var rescheduled = 0;
+    for (final row in existing) {
+      final entry = desiredByKey[_keyOf(row.planId, row.blockId, row.notifKind, row.triggerUtcMs)];
+      if (entry == null) {
+        continue;
+      }
+      final missingOs = !osPendingIds.contains(row.osNotifId);
+      final flipped = _exactByNotifId[row.osNotifId] != exact;
+      if (missingOs || flipped) {
+        if (flipped && !missingOs) {
+          await gateway.cancel(row.osNotifId);
+        }
+        await _schedule(row.osNotifId, entry, exact);
+        rescheduled++;
+      }
+    }
+    return rescheduled;
+  }
+
+  /// Schedules [entry] under [id] and records the exactness it was
+  /// scheduled with (the match identity for future mode-flip detection).
+  Future<void> _schedule(int id, _Desired entry, bool exact) async {
+    await gateway.zonedSchedule(
+      id: id,
+      title: entry.title,
+      body: entry.body,
+      triggerUtcMs: entry.triggerUtcMs,
+      exact: exact,
+      payload: entry.blockId ?? 'sentinel',
+    );
+    _exactByNotifId[id] = exact;
+  }
+
+  _Key _keyOf(String planId, String? blockId, String kind, int triggerUtcMs) =>
+      (planId: planId, blockId: blockId, kind: kind, triggerUtcMs: triggerUtcMs);
 
   /// Earliest 55 candidates plus the sentinel when a 56th candidate exists
   /// and its sentinel trigger is still in the future.

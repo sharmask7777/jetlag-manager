@@ -8,6 +8,11 @@ analyzer:
   exclude:
     - build/**
     - .dart_tool/**
+    # Nested packages carry their own analysis_options + package gate
+    # (scripts/package_gate.sh runs dart analyze inside each); their tests
+    # import package:test, which only resolves in the package's own context.
+    - packages/circadian_engine/test/**
+    - packages/jetlag_platform_plugin/test/**
     - android/**
     - ios/**
     - macos/**

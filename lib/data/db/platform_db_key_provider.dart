@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:jetlag_manager/data/db/db_key_provider.dart';
+import 'package:jetlag_platform_plugin/jetlag_platform_plugin.dart';
 
 /// Method channel whose native sides own DB key material (NFR-06):
 ///
@@ -12,7 +13,7 @@ import 'package:jetlag_manager/data/db/db_key_provider.dart';
 ///
 /// The passphrase (64 hex chars) crosses the channel only when the DB is
 /// opened; Dart never persists key material itself.
-const String dbKeyChannelName = 'jetlag_manager/db_key';
+const String dbKeyChannelName = jetlagDbKeyChannel;
 
 /// Production [DbKeyProvider] backed by [dbKeyChannelName].
 ///

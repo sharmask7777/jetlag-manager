@@ -119,7 +119,9 @@ final clockSkewServiceProvider = Provider<ClockSkewService>(
 /// Clock-skew guard state (NFR-05): runs [ClockSkewService.checkNow] and
 /// exposes the verdict to the timeline banner. Where the native channel is
 /// absent (desktop/tests) the verdict is [ClockGuardUnavailable] — no
-/// banner, no persisted anchor.
+/// banner, no persisted anchor. The app root invalidates this on every
+/// resume (before reconciling notifications) so a mid-flight clock change
+/// re-evaluates instead of trusting the process-lifetime cached verdict.
 final clockGuardProvider = FutureProvider<ClockGuardResult>(
   (ref) => ref.watch(clockSkewServiceProvider).checkNow(),
 );

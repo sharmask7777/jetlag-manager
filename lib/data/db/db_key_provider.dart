@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:jetlag_platform_plugin/jetlag_platform_plugin.dart';
 
 /// Seam for obtaining the SQLCipher key for the user database (NFR-06).
 ///
@@ -39,7 +40,7 @@ final class StaticDbKeyProvider implements DbKeyProvider {
   Future<String?> databaseKey() async => _key;
 }
 
-const _fileProtectionChannel = MethodChannel('jetlag_manager/file_protection');
+const _fileProtectionChannel = MethodChannel(jetlagFileProtectionChannel);
 
 /// iOS hook: asks the native Runner to apply
 /// `NSFileProtectionCompleteUntilFirstUserAuthentication` to [file]

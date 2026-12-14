@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:drift/drift.dart' show OrderingTerm;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jetlag_manager/core/notifications/background_tasks.dart';
@@ -12,9 +14,30 @@ final class FakeNotificationGateway implements NotificationGateway {
   bool canExact = true;
   bool initialized = false;
   bool permissionRequested = false;
+
+  /// When set, `zonedSchedule` blocks until the test completes it (mutex test).
+  Completer<void>? scheduleGate;
+  final Completer<void> _enteredSchedule = Completer<void>();
+  Future<void> get enteredSchedule => _enteredSchedule.future;
+
+  /// The fake OS pending store: `cancel` removes, `pendingNotificationRequests`
+  /// reports it — exactly like the real plugin's OS-side state.
   final scheduled =
       <({int id, String title, String body, int triggerUtcMs, bool exact, String? payload})>[];
   final canceled = <int>[];
+
+  /// Simulates an OS-side loss (entry dropped without our knowledge).
+  void dropOsEntry(int id) => scheduled.removeWhere((entry) => entry.id == id);
+
+  /// Simulates a stale OS entry the ledger knows nothing about.
+  void injectOsEntry(int id) => scheduled.add((
+    id: id,
+    title: 'orphan',
+    body: '',
+    triggerUtcMs: 0,
+    exact: true,
+    payload: null,
+  ));
 
   @override
   Future<void> initialize() async => initialized = true;
@@ -31,6 +54,13 @@ final class FakeNotificationGateway implements NotificationGateway {
     required bool exact,
     String? payload,
   }) async {
+    if (!_enteredSchedule.isCompleted) {
+      _enteredSchedule.complete();
+    }
+    final gate = scheduleGate;
+    if (gate != null) {
+      await gate.future;
+    }
     scheduled.add((
       id: id,
       title: title,
@@ -42,7 +72,15 @@ final class FakeNotificationGateway implements NotificationGateway {
   }
 
   @override
-  Future<void> cancel(int id) async => canceled.add(id);
+  Future<void> cancel(int id) async {
+    canceled.add(id);
+    scheduled.removeWhere((entry) => entry.id == id);
+  }
+
+  @override
+  Future<List<({int id, String? payload})>> pendingNotificationRequests() async {
+    return [for (final entry in scheduled) (id: entry.id, payload: entry.payload)];
+  }
 
   @override
   Future<void> requestNotificationsPermission() async => permissionRequested = true;
@@ -67,6 +105,10 @@ final class _ThrowingGateway implements NotificationGateway {
 
   @override
   Future<void> cancel(int id) async => throw StateError('plugin unavailable');
+
+  @override
+  Future<List<({int id, String? payload})>> pendingNotificationRequests() async =>
+      throw StateError('plugin unavailable');
 
   @override
   Future<void> requestNotificationsPermission() async => throw StateError('plugin unavailable');
@@ -412,5 +454,106 @@ void main() {
       ),
       isFalse,
     );
+  });
+
+  test('concurrent reconciles serialize and coalesce (no dup rows or orphans)', () async {
+    await seedPlan('plan-1', [
+      blk('b0', t0 + _hourMs, t0 + _hourMs + 30 * _minuteMs, 'SEEK_LIGHT'),
+      blk('b1', t0 + 2 * _hourMs, t0 + 2 * _hourMs + 30 * _minuteMs, 'SEEK_LIGHT'),
+      blk('b2', t0 + 3 * _hourMs, t0 + 3 * _hourMs + 30 * _minuteMs, 'SEEK_LIGHT'),
+    ]);
+    final gate = Completer<void>();
+    gateway.scheduleGate = gate;
+
+    final first = scheduler.reconcileQueue();
+    await gateway.enteredSchedule; // first pass is inside zonedSchedule now.
+    final second = scheduler.reconcileQueue();
+    final third = scheduler.reconcileQueue();
+    gate.complete();
+
+    final results = await Future.wait([first, second, third]);
+    expect(results[0].scheduledCount, 3);
+    // Overlapping callers coalesced onto the single follow-up pass, which
+    // found everything already scheduled.
+    expect(results[1].scheduledCount, 0);
+    expect(results[2].scheduledCount, 0);
+
+    final rows = await pendingRows();
+    expect(rows, hasLength(3));
+    expect(rows.map((row) => row.osNotifId).toSet(), hasLength(3));
+    expect(gateway.scheduled.map((entry) => entry.id).toSet(), hasLength(3));
+    expect(gateway.canceled, isEmpty);
+  });
+
+  test('exact/inexact flips reschedule matched rows in both directions', () async {
+    await seedPlan('plan-1', [
+      blk('b0', t0 + _hourMs, t0 + _hourMs + 30 * _minuteMs, 'SEEK_LIGHT'),
+      blk('b1', t0 + 2 * _hourMs, t0 + 2 * _hourMs + 30 * _minuteMs, 'SEEK_LIGHT'),
+    ]);
+    await scheduler.reconcileQueue();
+    final ids = (await pendingRows()).map((row) => row.osNotifId).toSet();
+    expect(gateway.scheduled.every((entry) => entry.exact), isTrue);
+
+    gateway.canExact = false;
+    final flippedDown = await scheduler.reconcileQueue();
+    expect(flippedDown.scheduledCount, 0);
+    expect(flippedDown.rescheduledCount, 2);
+    expect(gateway.canceled, containsAll(ids));
+    expect(gateway.scheduled.map((entry) => entry.id).toSet(), ids);
+    expect(gateway.scheduled.every((entry) => !entry.exact), isTrue);
+    expect((await pendingRows()).map((row) => row.osNotifId).toSet(), ids);
+
+    gateway.canExact = true;
+    final flippedUp = await scheduler.reconcileQueue();
+    expect(flippedUp.rescheduledCount, 2);
+    expect(gateway.scheduled.every((entry) => entry.exact), isTrue);
+    expect((await pendingRows()).map((row) => row.osNotifId).toSet(), ids);
+  });
+
+  test('cold-start scheduler re-establishes exactness truth for matched rows', () async {
+    await seedPlan('plan-1', [
+      blk('b0', t0 + _hourMs, t0 + _hourMs + 30 * _minuteMs, 'SEEK_LIGHT'),
+    ]);
+    await scheduler.reconcileQueue();
+
+    final restarted = RollingScheduler(
+      db: db,
+      planRepository: plans,
+      gateway: gateway,
+      nowUtcMs: () => nowMs,
+    );
+    final result = await restarted.reconcileQueue();
+
+    expect(result.scheduledCount, 0);
+    expect(result.rescheduledCount, 1);
+    expect((await pendingRows()).single.blockId, 'b0');
+  });
+
+  test('OS diff: missing OS entries rescheduled, orphan OS entries canceled', () async {
+    await seedPlan('plan-1', [
+      blk('b0', t0 + _hourMs, t0 + _hourMs + 30 * _minuteMs, 'SEEK_LIGHT'),
+      blk('b1', t0 + 2 * _hourMs, t0 + 2 * _hourMs + 30 * _minuteMs, 'SEEK_LIGHT'),
+    ]);
+    await scheduler.reconcileQueue();
+    final rows = await pendingRows();
+    final lostId = rows.first.osNotifId;
+
+    gateway.dropOsEntry(lostId); // OS lost one entry the ledger still tracks.
+    final cancelsBefore = gateway.canceled.length;
+    final rescheduled = await scheduler.reconcileQueue();
+    expect(rescheduled.rescheduledCount, 1);
+    // Reschedule without cancel (there was nothing OS-side to cancel).
+    expect(gateway.canceled, hasLength(cancelsBefore));
+    expect(
+      gateway.scheduled.map((entry) => entry.id).toSet(),
+      rows.map((r) => r.osNotifId).toSet(),
+    );
+
+    gateway.injectOsEntry(999); // Stale OS entry with no ledger row.
+    final cleaned = await scheduler.reconcileQueue();
+    expect(cleaned.canceledCount, 1);
+    expect(gateway.canceled, contains(999));
+    expect(gateway.scheduled.map((entry) => entry.id), isNot(contains(999)));
+    expect(await pendingRows(), hasLength(2));
   });
 }

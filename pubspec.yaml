@@ -17,6 +17,10 @@ dependencies:
   flutter_local_notifications: ^18.0.0
   flutter_riverpod: ^2.6.0
   go_router: ^14.6.0
+  # Registers jetlag_manager/* channels on every engine (incl. workmanager
+  # background isolates) via GeneratedPluginRegistrant — see C1 fix round.
+  jetlag_platform_plugin:
+    path: packages/jetlag_platform_plugin
   material_ui: ^1.13.0
   path_provider: ^2.1.5
   # Direct use in lib/ (read-only seed opening in airport_database.dart)

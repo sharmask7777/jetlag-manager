@@ -1,9 +1,12 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:jetlag_manager/core/notifications/notification_gateway.dart';
 import 'package:jetlag_manager/core/notifications/rolling_scheduler.dart';
+import 'package:jetlag_manager/data/db/airport_database.dart';
 import 'package:jetlag_manager/data/db/app_database.dart';
+import 'package:jetlag_manager/data/db/platform_db_key_provider.dart';
 import 'package:jetlag_manager/data/repositories/plan_repository.dart';
 import 'package:jetlag_manager/data/repositories/repository_support.dart';
 import 'package:jetlag_manager/main.dart';
@@ -55,17 +58,32 @@ void callbackDispatcher() {
       // Unknown/foreign task: succeed as a no-op rather than retry-looping.
       return true;
     }
-    final directory = await getApplicationDocumentsDirectory();
-    final databases = await openDatabases(directory: directory, bundle: rootBundle);
+    ({AppDatabase appDb, AirportDatabase airportDb, File userDbFile})? databases;
     try {
+      // Key probe BEFORE opening anything writable (C1): on a real device
+      // build the db_key channel is registered on this background engine by
+      // jetlag_platform_plugin, so a null key (MissingPluginException) means
+      // the plugin is absent here — opening the DB would create a PLAINTEXT
+      // file beside the encrypted one. Refuse and report failure instead;
+      // the next 12 h pass (or a foreground reconcile) converges.
+      final key = await const PlatformDbKeyProvider().databaseKey();
+      if (key == null) {
+        return false;
+      }
+      final directory = await getApplicationDocumentsDirectory();
+      databases = await openDatabases(directory: directory, bundle: rootBundle);
       return await runRollingTopUp(
         db: databases.appDb,
         planRepository: PlanRepository(databases.appDb),
         gateway: PluginNotificationGateway(),
       );
+    } on Object {
+      // Any failure (key channel error, DB open, reconcile) surfaces as a
+      // failed task; WorkManager/BGTaskScheduler retry/next period applies.
+      return false;
     } finally {
-      await databases.appDb.close();
-      await databases.airportDb.close();
+      await databases?.appDb.close();
+      await databases?.airportDb.close();
     }
   });
 }

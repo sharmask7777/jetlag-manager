@@ -29,6 +29,11 @@ abstract interface class NotificationGateway {
   /// Cancels notification [id] if still pending.
   Future<void> cancel(int id);
 
+  /// OS-pending notification ids (with payloads) as the OS currently holds
+  /// them — the scheduler diffs this against its ledger every pass and
+  /// cancels orphans / reschedules missing rows (ledger↔OS convergence).
+  Future<List<({int id, String? payload})>> pendingNotificationRequests();
+
   /// Asks the OS for notification permission (Android 13+ prompt, iOS
   /// authorization alert+badge+sound).
   Future<void> requestNotificationsPermission();
@@ -123,6 +128,12 @@ final class PluginNotificationGateway implements NotificationGateway {
 
   @override
   Future<void> cancel(int id) => _plugin.cancel(id);
+
+  @override
+  Future<List<({int id, String? payload})>> pendingNotificationRequests() async {
+    final pending = await _plugin.pendingNotificationRequests();
+    return [for (final request in pending) (id: request.id, payload: request.payload)];
+  }
 
   @override
   Future<void> requestNotificationsPermission() async {

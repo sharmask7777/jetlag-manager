@@ -277,19 +277,30 @@ top-level `@pragma('vm:entry-point') callbackDispatcher` lives there). Failures 
 non-critical triggers (generation/resume/load) are swallowed and converge on the next pass.
 
 Clock guard (NFR-05): `jetlag_manager/clock` returns `{uptimeMs, bootSessionId}` from
-`SystemClock.elapsedRealtime` + `BOOT_COUNT` (Android, API 28+) / `ProcessInfo.systemUptime`
+`SystemClock.elapsedRealtime` + `boot_count` (Android, API 28+) / `ProcessInfo.systemUptime`
 + `kern.boottime` (iOS). `ClockSkewService` compares against the persisted `clock_anchors`
 row (Task 6 pure logic; an empty boot id always resets) and `clockGuardProvider` feeds the
-timeline `clock_skew_banner` on tampering. No channel (desktop/tests) yields
-`ClockGuardUnavailable` — no banner, nothing persisted.
+timeline `clock_skew_banner` on tampering. The verdict is rechecked on every app resume
+(before the notification reconcile). No channel (desktop/tests) yields
+`ClockGuardUnavailable` — no banner, nothing persisted. The scheduler serializes passes
+(overlapping calls coalesce onto one follow-up), treats exact/inexact mode as part of a
+row's match identity (flips reschedule matched rows), and diffs the ledger against
+`pendingNotificationRequests()` each pass: OS orphans are canceled, PENDING rows missing
+OS-side are rescheduled in place (ledger is the source of truth).
 
-Platform setup: `AndroidManifest.xml` declares `POST_NOTIFICATIONS` +
-`SCHEDULE_EXACT_ALARM` (chosen over `USE_EXACT_ALARM` so users can grant exact timing in
-Settings; denied → inexact + banner) + `RECEIVE_BOOT_COMPLETED` and the plugin's two
-scheduled-notification receivers; permission is requested once at first launch
-(`PluginNotificationGateway.requestNotificationsPermission` from `main()`). iOS
-`Info.plist` carries `BGTaskSchedulerPermittedIdentifiers` (`jetlag.rolling_top_up`) +
-`UIBackgroundModes` (fetch/processing) for the top-up; the
+Platform setup: the clock/db_key/file_protection channels live in the local plugin package
+`packages/jetlag_platform_plugin`, so GeneratedPluginRegistrant registers them on **every**
+engine — the main engine and workmanager background isolates (the background top-up probes
+the db_key channel first and refuses to open the DB writable if the key is unavailable, so
+it can never create a plaintext file beside the encrypted one). iOS `AppDelegate` sets
+`WorkmanagerPlugin.setPluginRegistrantCallback` (registers all plugins on the background
+engine) and calls `registerLaunchHandlers()` for the UIScene lifecycle. `AndroidManifest.xml`
+declares `POST_NOTIFICATIONS` + `SCHEDULE_EXACT_ALARM` (chosen over `USE_EXACT_ALARM` so
+users can grant exact timing in Settings; denied → inexact + banner) +
+`RECEIVE_BOOT_COMPLETED` and the plugin's two scheduled-notification receivers; permission
+is requested once at first launch (`PluginNotificationGateway.requestNotificationsPermission`
+from `main()`). iOS `Info.plist` carries `BGTaskSchedulerPermittedIdentifiers`
+(`jetlag.rolling_top_up`) + `UIBackgroundModes` (fetch/processing) for the top-up; the
 `UNUserNotificationCenter` delegate is set in `AppDelegate`. Local notifications need no
 plist usage-description key (runtime authorization). Minimum iOS target is 15.0
 (`Podfile` platform + `IPHONEOS_DEPLOYMENT_TARGET`, NFR-08).
@@ -311,7 +322,8 @@ lib/                 Flutter app: main.dart bootstrap + app.dart shell + core/ (
                      plan_controller, time layer) + data layer + features/onboarding (Task 8) +
                      features/trip_builder (Task 9) + features/timeline (Task 10); the survey
                      screen remains a Task 13 placeholder (lib/features/placeholder_screens.dart)
-packages/            circadian_engine: pure-Dart JFK/melatonin/sleep solver, isolate facade
+packages/            circadian_engine: pure-Dart JFK/melatonin/sleep solver, isolate facade +
+                     jetlag_platform_plugin: clock/db_key/file-protection channels on every engine
 test/                widget/unit tests, including test/onboarding_test.dart, test/timeline_test.dart,
                      test/tool for the gate tooling and test/data
 tool/                cognitive-complexity gate (analyzer-based, no runtime deps) + airport seed generator

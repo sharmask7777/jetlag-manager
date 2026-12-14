@@ -45,7 +45,17 @@ class _JetlagManagerAppState extends ConsumerState<JetlagManagerApp> with Widget
   }
 
   Future<void> _reconcileOnResume() async {
+    // NFR-05 recheck BEFORE reconciling (fix round 1, I7): the cached
+    // clockGuardProvider verdict is from process start / first read. A
+    // mid-flight wall-clock change must surface the banner now, and the
+    // reconcile below must run against fresh readings. Invalidation makes
+    // the next watch (timeline banner) recompute against current values.
+    ref.invalidate(clockGuardProvider);
     try {
+      // Trusted semantics: reconcile still schedules against the plan's UTC
+      // trigger instants (correct even under a skewed wall clock); only the
+      // future/past classification uses `now`. The banner warns the user;
+      // scheduling is deliberately not blocked on a tampered verdict.
       final result = await ref.read(rollingSchedulerProvider).reconcileQueue();
       ref.read(exactAlarmDeniedProvider.notifier).state = result.exactAlarmsDenied;
     } on Object {

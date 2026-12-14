@@ -3,12 +3,14 @@ import 'package:flutter/services.dart';
 import 'package:jetlag_manager/core/time/clock_skew_guard.dart';
 import 'package:jetlag_manager/data/repositories/clock_anchor_repository.dart';
 import 'package:jetlag_manager/data/repositories/repository_support.dart';
+import 'package:jetlag_platform_plugin/jetlag_platform_plugin.dart';
 
 /// Method channel carrying the native monotonic clock (NFR-05):
 /// Android `SystemClock.elapsedRealtime()`, iOS `ProcessInfo.systemUptime`,
-/// each with a per-boot-session token (Android `Settings.Global.BOOT_COUNT`
-/// on API 28+, iOS `kern.boottime`).
-const String clockChannelName = 'jetlag_manager/clock';
+/// each with a per-boot-session token (Android `boot_count` on API 28+,
+/// iOS `kern.boottime`). Registered on every engine by
+/// `jetlag_platform_plugin` (see that package's Dart constants).
+const String clockChannelName = jetlagClockChannel;
 
 /// One native monotonic reading: device uptime since boot plus the token
 /// identifying that boot session.

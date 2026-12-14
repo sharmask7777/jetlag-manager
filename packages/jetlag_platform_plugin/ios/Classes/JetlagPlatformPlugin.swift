@@ -1,27 +1,13 @@
+import Flutter
 import Foundation
 import Security
 
-/// Task 12 native channels for NFR-05 (clock-skew guard) and NFR-06
-/// (encryption at rest):
-///
-/// - `jetlag_manager/clock` — `getMonotonic` → `{uptimeMs, bootSessionId}`:
-///   `ProcessInfo.systemUptime` plus a per-boot token from `kern.boottime`
-///   (stable within a boot, changes at every reboot).
-/// - `jetlag_manager/db_key` — `getDatabaseKey` → hex SQLCipher passphrase
-///   held in the Keychain (generic password, service
-///   `jetlag_manager.db_key`, accessible after first unlock on this device
-///   only — the same protection class as the DB files). Generated once
-///   with `SecRandomCopyBytes` (32 bytes) and returned to Dart only at
-///   DB-open time.
-/// - `jetlag_manager/file_protection` — `protectFile {path}` applies
-///   `NSFileProtectionCompleteUntilFirstUserAuthentication` via
-///   `FileManager.setAttributes`. Missing paths resolve successfully
-///   (nothing to protect yet; bootstrap re-applies after first open).
-enum JetlagPlatformChannels {
-  static func register(with pluginRegistry: FlutterPluginRegistry) {
-    guard let registrar = pluginRegistry.registrar(forPlugin: "JetlagPlatformChannels") else {
-      return
-    }
+/// Registers the `jetlag_manager/*` channels on every Flutter engine —
+/// main and workmanager background engines alike — via
+/// GeneratedPluginRegistrant. This is what lets the 12 h background top-up
+/// open the encrypted DB (key retrieval must work in the bg isolate too).
+@objc public class JetlagPlatformPlugin: NSObject, FlutterPlugin {
+  public static func register(with registrar: FlutterPluginRegistrar) {
     let messenger = registrar.messenger()
     registerClockChannel(messenger: messenger)
     registerDbKeyChannel(messenger: messenger)
@@ -50,8 +36,8 @@ enum JetlagPlatformChannels {
     if status == 0 {
       return "boot-\(bootTime.tv_sec)"
     }
-    // sysctl failed (should not happen): a per-process token that still
-    // changes across launches, so the guard resets rather than alarms.
+    // sysctl failed (should not happen): a token that still changes across
+    // launches, so the guard resets rather than alarms.
     return "uptime-\(Int(ProcessInfo.processInfo.systemUptime * 1000))"
   }
 
@@ -69,18 +55,39 @@ enum JetlagPlatformChannels {
         result(FlutterMethodNotImplemented)
         return
       }
-      result(databaseKeyHex())
+      do {
+        result(try databaseKeyHex())
+      } catch let error as DbKeyError {
+        // Loud failure: a nil here would silently downgrade Dart to a
+        // plaintext DB beside the encrypted one. PlatformException in Dart
+        // propagates and blocks the open instead.
+        result(FlutterError(
+          code: "DB_KEY_ERROR",
+          message: error.localizedDescription,
+          details: nil))
+      } catch {
+        result(FlutterError(
+          code: "DB_KEY_ERROR",
+          message: error.localizedDescription,
+          details: nil))
+      }
     }
   }
 
-  private static func databaseKeyHex() -> String? {
+  private enum DbKeyError: Error {
+    case randomGenerationFailed(OSStatus)
+    case keychainAddFailed(OSStatus)
+    case keychainReadFailed(OSStatus)
+  }
+
+  private static func databaseKeyHex() throws -> String {
     if let existing = readKeychainKey() {
       return existing
     }
     var bytes = [UInt8](repeating: 0, count: 32)
     let randomStatus = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
     guard randomStatus == errSecSuccess else {
-      return nil
+      throw DbKeyError.randomGenerationFailed(randomStatus)
     }
     let attributes: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
@@ -91,11 +98,14 @@ enum JetlagPlatformChannels {
     ]
     let addStatus = SecItemAdd(attributes as CFDictionary, nil)
     if addStatus == errSecDuplicateItem {
-      // Another call (or the background isolate) won the race; read back.
-      return readKeychainKey()
+      // Another engine/call (e.g. the background isolate) won the race.
+      if let winner = readKeychainKey() {
+        return winner
+      }
+      throw DbKeyError.keychainReadFailed(addStatus)
     }
     guard addStatus == errSecSuccess else {
-      return nil
+      throw DbKeyError.keychainAddFailed(addStatus)
     }
     return hexString(bytes)
   }

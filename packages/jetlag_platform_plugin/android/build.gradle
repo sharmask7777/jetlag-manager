@@ -1,0 +1,70 @@
+group 'com.jetlagmanager.jetlag_platform_plugin'
+version '1.0-SNAPSHOT'
+
+rootProject.allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+apply plugin: 'com.android.library'
+
+// AGP 9+ ships built-in Kotlin support; older AGP needs the Kotlin Gradle
+// Plugin applied explicitly. The app sets android.builtInKotlin=false
+// (Flutter template), so apply KGP unless built-in Kotlin is active —
+// same conditional pattern as workmanager_android 0.10.x.
+def agpMajor = com.android.Version.ANDROID_GRADLE_PLUGIN_VERSION.tokenize('.')[0] as int
+def builtInKotlin = agpMajor >= 9 &&
+    project.findProperty('android.builtInKotlin')?.toString() != 'false'
+if (!builtInKotlin) {
+    apply plugin: 'kotlin-android'
+}
+
+android {
+    if (project.android.hasProperty("namespace")) {
+        namespace 'com.jetlagmanager.jetlag_platform_plugin'
+    }
+
+    sourceSets {
+        main.java.srcDirs += 'src/main/kotlin'
+    }
+
+    defaultConfig {
+        compileSdk 35
+        minSdkVersion 21
+    }
+
+    lintOptions {
+        disable 'InvalidPackage'
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    if (agpMajor < 9) {
+        kotlinOptions {
+            tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+                kotlinOptions.jvmTarget = "1.8"
+            }
+        }
+    }
+}
+
+// AGP 9: `kotlinOptions` inside `android {}` was removed; configure via the
+// `kotlin` extension instead (mirrors workmanager_android 0.10.x).
+if (agpMajor >= 9) {
+    kotlin {
+        compilerOptions {
+            jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_1_8
+        }
+    }
+}
+
+dependencies {
+    // The Flutter tool provides the embedding API (io.flutter.*) to plugin
+    // modules; no explicit flutter_embedding dependency is declared here
+    // (same as other Flutter plugins).
+}
