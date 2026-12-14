@@ -1,0 +1,454 @@
+import 'package:circadian_engine/src/context_mask.dart';
+import 'package:circadian_engine/src/models.dart';
+import 'package:circadian_engine/src/sleep_caffeine.dart';
+
+/// Exact FR-10 dark-fallback instruction attached to every SLEEP block via
+/// [sleepDarkFallbackGuidance] (spec FR-10; design §9a item 4).
+const fr10SleepFallbackText = 'If unable to sleep, remain in darkness / keep eye mask on';
+
+/// Guidance code carried by SLEEP blocks (maps to [fr10SleepFallbackText]).
+const sleepDarkFallbackGuidance = 'sleep_dark_fallback';
+
+/// Guidance code for NAP blocks inserted by the post-pass.
+const napGuidance = 'nap';
+
+/// Guidance code for CAFFEINE_OK overlay blocks (FR-13).
+const caffeineOkGuidance = 'caffeine_ok';
+
+/// Guidance code for CAFFEINE_CUTOFF point markers (FR-13).
+const caffeineCutoffGuidance = 'caffeine_cutoff';
+
+/// Guidance code for MELATONIN point markers (FR-12).
+const melatoninGuidance = 'melatonin';
+
+/// A maximal run of consecutive core SLEEP slots (at least 3 h, §2.4 post-pass
+/// definitions). Short sleep fragments are not core sleep and never anchor
+/// nap/caffeine/melatonin rules.
+class CoreSleepWindow {
+  const new({required this.startMs, required this.endMs});
+
+  final int startMs;
+  final int endMs;
+}
+
+/// One melatonin dose placed by the beam search at slot [slotIndex].
+class MelatoninDosePlacement {
+  const new({required this.slotIndex, required this.doseMg});
+
+  final int slotIndex;
+  final double doseMg;
+}
+
+class _Run {
+  const new({required this.action, required this.start, required this.length});
+
+  final ActionType action;
+  final int start;
+  final int length;
+}
+
+/// Post-beam smoothing and booster layering (spec §2.4 step 4, FR-11..FR-13).
+///
+/// All functions operate on per-slot arrays (30-minute slots, contiguous,
+/// epoch-aligned slot starts) and are pure. The beam trajectory (Process S
+/// values) is treated as fixed: naps/caffeine are advisory overlays layered
+/// on the solved primaries, and smoothing flips affect at most isolated
+/// 30-minute fragments, so checkpoint divergence is bounded and documented.
+abstract final class PostPass {
+  /// Slot length in milliseconds (30 min, FR-09).
+  static const int slotMs = 1800000;
+
+  static const int _hourMs = 3600000;
+
+  /// FR-11 / high-sleep-pressure threshold: S above this counts as high.
+  static const double highSleepPressureThreshold = 0.65;
+
+  /// Minimum duration of a core SLEEP block (3 h, builder call): shorter
+  /// sleep fragments do not anchor nap/caffeine cutoff rules.
+  static const int coreSleepMinMs = 3 * _hourMs;
+
+  /// Reference dose for the FR-13 cutoff computation (spec §2.3: standard
+  /// 80 mg dose must decay to <=15% of peak by sleep onset).
+  static const double caffeineReferenceDoseMg = 80;
+
+  /// Maximal SLEEP runs of at least [coreSleepMinMs].
+  static List<CoreSleepWindow> coreSleepWindows({
+    required List<ActionType> actions,
+    required List<int> slotStartsMs,
+  }) {
+    final windows = <CoreSleepWindow>[];
+    for (final run in _runs(actions)) {
+      if (run.action != ActionType.sleep) {
+        continue;
+      }
+      final startMs = slotStartsMs[run.start];
+      final endMs = slotStartsMs[run.start + run.length - 1] + slotMs;
+      if (endMs - startMs >= coreSleepMinMs) {
+        windows.add(CoreSleepWindow(startMs: startMs, endMs: endMs));
+      }
+    }
+    return windows;
+  }
+
+  /// Merges fragments shorter than 60 min into a neighbouring run.
+  ///
+  /// Slots before [lockedPrefixSlots] are never flipped (FR-07 replan
+  /// preservation). A flip never assigns SLEEP to a sleep-forbidden context;
+  /// when the previous run is the locked prefix, the fragment flips forward
+  /// (or to NEUTRAL) instead of extending the preserved block.
+  static List<ActionType> smoothPrimary({
+    required List<ActionType> actions,
+    required List<ContextEnv> contexts,
+    int lockedPrefixSlots = 0,
+  }) {
+    final result = List<ActionType>.of(actions);
+    for (var pass = 0; pass < result.length; pass++) {
+      if (!_smoothOnePass(result, contexts, lockedPrefixSlots)) {
+        break;
+      }
+    }
+    return result;
+  }
+
+  /// Inserts 30-min NAP primaries (FR-11) into NEUTRAL slots only.
+  ///
+  /// A nap requires modeled S > 0.65 at the slot, a context that permits
+  /// sleep, and an end at least 4 h before the next core SLEEP block.
+  /// Consecutive naps are spaced at least 4 h apart (builder call: the beam
+  /// S trajectory does not reflect nap decay, so stacking naps on stale S
+  /// would over-prescribe). Locked prefix slots are never rewritten.
+  static List<ActionType> insertNaps({
+    required List<ActionType> actions,
+    required List<ContextEnv> contexts,
+    required List<int> slotStartsMs,
+    required List<double> sleepPressureAtSlotStart,
+    int lockedPrefixSlots = 0,
+  }) {
+    final result = List<ActionType>.of(actions);
+    final cores = coreSleepWindows(actions: actions, slotStartsMs: slotStartsMs);
+    int? lastNapStartMs;
+    for (var i = lockedPrefixSlots; i < actions.length; i++) {
+      if (!_napEligible(
+        i,
+        result,
+        contexts,
+        slotStartsMs,
+        sleepPressureAtSlotStart,
+        cores,
+        lastNapStartMs,
+      )) {
+        continue;
+      }
+      result[i] = ActionType.nap;
+      lastNapStartMs = slotStartsMs[i];
+    }
+    return result;
+  }
+
+  /// FR-13 caffeine overlay: CAFFEINE_OK interval blocks over contiguous
+  /// high-S wake slots (S > 0.65) that end by the cutoff, plus one
+  /// CAFFEINE_CUTOFF point marker per core SLEEP block.
+  ///
+  /// The cutoff for a core sleep starting at `T` is the latest 30-min slot
+  /// boundary at or before `T - fr13CutoffH(80 mg)`, i.e. an 80 mg reference
+  /// dose taken at the marker decays to <=15% of peak by `T` and the marker
+  /// is always >=6 h before `T` (floor inside `fr13CutoffH`). A marker is
+  /// only emitted when the cutoff instant falls inside a wake slot of the
+  /// horizon; a cutoff landing inside a sleep block is meaningless advice
+  /// and is skipped.
+  static List<ActionBlock> caffeineBlocks({
+    required List<ActionType> actions,
+    required List<ContextEnv> contexts,
+    required List<int> slotStartsMs,
+    required List<double> sleepPressureAtSlotStart,
+    required CaffeineMetabolism metabolism,
+    required double bodyWeightKg,
+  }) {
+    final cores = coreSleepWindows(actions: actions, slotStartsMs: slotStartsMs);
+    final cutoffByCoreStart = <int, int>{
+      for (final core in cores) core.startMs: _cutoffMs(core.startMs, metabolism, bodyWeightKg),
+    };
+    return <ActionBlock>[
+      ..._caffeineOkBlocks(
+        actions,
+        contexts,
+        slotStartsMs,
+        sleepPressureAtSlotStart,
+        cores,
+        cutoffByCoreStart,
+      ),
+      ..._caffeineCutoffBlocks(actions, contexts, slotStartsMs, cores, cutoffByCoreStart),
+    ];
+  }
+
+  /// FR-12 melatonin markers for beam-placed [doses], defensively filtered:
+  /// forbidden contexts dropped, >1 dose per 24 h dropped (earliest kept),
+  /// doses clamped to [0.5, 3.0] mg and capped at 0.5 mg when more than 2 h
+  /// before the next core SLEEP block.
+  static List<ActionBlock> melatoninBlocks({
+    required List<MelatoninDosePlacement> doses,
+    required List<ActionType> actions,
+    required List<ContextEnv> contexts,
+    required List<int> slotStartsMs,
+  }) {
+    final cores = coreSleepWindows(actions: actions, slotStartsMs: slotStartsMs);
+    final sorted = List<MelatoninDosePlacement>.of(doses)
+      ..sort((a, b) => a.slotIndex.compareTo(b.slotIndex));
+    final blocks = <ActionBlock>[];
+    int? lastKeptStartMs;
+    for (final dose in sorted) {
+      final block = _melatoninBlock(dose, contexts, slotStartsMs, cores, lastKeptStartMs);
+      if (block == null) {
+        continue;
+      }
+      blocks.add(block);
+      lastKeptStartMs = block.startUtcMs;
+    }
+    return blocks;
+  }
+
+  static List<_Run> _runs(List<ActionType> actions) {
+    final runs = <_Run>[];
+    var i = 0;
+    while (i < actions.length) {
+      var j = i + 1;
+      while (j < actions.length && actions[j] == actions[i]) {
+        j++;
+      }
+      runs.add(_Run(action: actions[i], start: i, length: j - i));
+      i = j;
+    }
+    return runs;
+  }
+
+  static bool _smoothOnePass(List<ActionType> actions, List<ContextEnv> contexts, int locked) {
+    final runs = _runs(actions);
+    for (var r = 0; r < runs.length; r++) {
+      final run = runs[r];
+      if (run.length >= 2 || run.start < locked) {
+        continue;
+      }
+      final replacement = _replacementFor(actions, runs, r, contexts, locked);
+      if (replacement == null || replacement == run.action) {
+        continue;
+      }
+      for (var i = run.start; i < run.start + run.length; i++) {
+        actions[i] = replacement;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  static ActionType? _replacementFor(
+    List<ActionType> actions,
+    List<_Run> runs,
+    int runIndex,
+    List<ContextEnv> contexts,
+    int locked,
+  ) {
+    final run = runs[runIndex];
+    final candidates = <ActionType>[];
+    if (runIndex > 0 && runs[runIndex - 1].start >= locked) {
+      candidates.add(runs[runIndex - 1].action);
+    }
+    if (runIndex + 1 < runs.length) {
+      candidates.add(runs[runIndex + 1].action);
+    }
+    candidates.add(ActionType.neutral);
+    for (final candidate in candidates) {
+      if (_allowedAtRun(candidate, actions, run, contexts)) {
+        return candidate;
+      }
+    }
+    return null;
+  }
+
+  static bool _allowedAtRun(
+    ActionType candidate,
+    List<ActionType> actions,
+    _Run run,
+    List<ContextEnv> contexts,
+  ) {
+    if (candidate != ActionType.sleep) {
+      return true;
+    }
+    for (var i = run.start; i < run.start + run.length; i++) {
+      if (ContextMask.sleepForbidden(contexts[i])) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  static bool _napEligible(
+    int i,
+    List<ActionType> actions,
+    List<ContextEnv> contexts,
+    List<int> slotStartsMs,
+    List<double> s,
+    List<CoreSleepWindow> cores,
+    int? lastNapStartMs,
+  ) {
+    if (actions[i] != ActionType.neutral || ContextMask.sleepForbidden(contexts[i])) {
+      return false;
+    }
+    if (s[i] <= highSleepPressureThreshold) {
+      return false;
+    }
+    final nextCore = _nextCoreStartMs(cores, slotStartsMs[i]);
+    if (nextCore != null && slotStartsMs[i] + slotMs > nextCore - 4 * _hourMs) {
+      return false;
+    }
+    if (lastNapStartMs != null && slotStartsMs[i] - lastNapStartMs < 4 * _hourMs) {
+      return false;
+    }
+    return true;
+  }
+
+  static int? _nextCoreStartMs(List<CoreSleepWindow> cores, int fromMs) {
+    for (final core in cores) {
+      if (core.startMs > fromMs) {
+        return core.startMs;
+      }
+    }
+    return null;
+  }
+
+  static int _cutoffMs(int coreStartMs, CaffeineMetabolism metabolism, double bodyWeightKg) {
+    final cutoffH = SleepCaffeine.fr13CutoffH(
+      doseMg: caffeineReferenceDoseMg,
+      metabolism: metabolism,
+      bodyWeightKg: bodyWeightKg,
+    );
+    final rawMs = coreStartMs - (cutoffH * _hourMs).round();
+    return (rawMs ~/ slotMs) * slotMs;
+  }
+
+  static bool _isWake(ActionType action) =>
+      action == ActionType.seekLight ||
+      action == ActionType.avoidLight ||
+      action == ActionType.neutral;
+
+  static List<ActionBlock> _caffeineOkBlocks(
+    List<ActionType> actions,
+    List<ContextEnv> contexts,
+    List<int> slotStartsMs,
+    List<double> s,
+    List<CoreSleepWindow> cores,
+    Map<int, int> cutoffByCoreStart,
+  ) {
+    final blocks = <ActionBlock>[];
+    int? runStartSlot;
+    void flush(int endSlotExclusive) {
+      final startSlot = runStartSlot;
+      if (startSlot == null) {
+        return;
+      }
+      blocks.add(
+        ActionBlock(
+          startUtcMs: slotStartsMs[startSlot],
+          endUtcMs: slotStartsMs[endSlotExclusive - 1] + slotMs,
+          type: ActionType.caffeineOk,
+          contextEnv: contexts[startSlot],
+          guidanceCode: caffeineOkGuidance,
+          priority: 2,
+        ),
+      );
+      runStartSlot = null;
+    }
+
+    for (var i = 0; i < actions.length; i++) {
+      if (_caffeineOkAt(i, actions, slotStartsMs, s, cores, cutoffByCoreStart)) {
+        runStartSlot ??= i;
+      } else {
+        flush(i);
+      }
+    }
+    flush(actions.length);
+    return blocks;
+  }
+
+  static bool _caffeineOkAt(
+    int i,
+    List<ActionType> actions,
+    List<int> slotStartsMs,
+    List<double> s,
+    List<CoreSleepWindow> cores,
+    Map<int, int> cutoffByCoreStart,
+  ) {
+    if (!_isWake(actions[i]) || s[i] <= highSleepPressureThreshold) {
+      return false;
+    }
+    final nextCore = _nextCoreStartMs(cores, slotStartsMs[i]);
+    if (nextCore == null) {
+      return true;
+    }
+    final cutoff = cutoffByCoreStart[nextCore];
+    return cutoff == null || slotStartsMs[i] < cutoff;
+  }
+
+  static List<ActionBlock> _caffeineCutoffBlocks(
+    List<ActionType> actions,
+    List<ContextEnv> contexts,
+    List<int> slotStartsMs,
+    List<CoreSleepWindow> cores,
+    Map<int, int> cutoffByCoreStart,
+  ) {
+    final blocks = <ActionBlock>[];
+    final seen = <int>{};
+    for (final core in cores) {
+      final cutoffMs = cutoffByCoreStart[core.startMs]!;
+      if (cutoffMs < slotStartsMs.first || cutoffMs >= core.startMs || !seen.add(cutoffMs)) {
+        continue;
+      }
+      final idx = (cutoffMs - slotStartsMs.first) ~/ slotMs;
+      if (idx < 0 || idx >= actions.length || !_isWake(actions[idx])) {
+        continue;
+      }
+      blocks.add(
+        ActionBlock(
+          startUtcMs: cutoffMs,
+          endUtcMs: cutoffMs,
+          type: ActionType.caffeineCutoff,
+          contextEnv: contexts[idx],
+          guidanceCode: caffeineCutoffGuidance,
+          priority: 2,
+        ),
+      );
+    }
+    return blocks;
+  }
+
+  static ActionBlock? _melatoninBlock(
+    MelatoninDosePlacement dose,
+    List<ContextEnv> contexts,
+    List<int> slotStartsMs,
+    List<CoreSleepWindow> cores,
+    int? lastKeptStartMs,
+  ) {
+    final i = dose.slotIndex;
+    if (i < 0 || i >= slotStartsMs.length || ContextMask.melatoninForbidden(contexts[i])) {
+      return null;
+    }
+    final startMs = slotStartsMs[i];
+    if (lastKeptStartMs != null && startMs - lastKeptStartMs < 24 * _hourMs) {
+      return null;
+    }
+    var mg = dose.doseMg.clamp(0.5, 3.0);
+    final nextCore = _nextCoreStartMs(cores, startMs);
+    if (mg > 0.5 && nextCore != null && nextCore - startMs > 2 * _hourMs) {
+      mg = 0.5;
+    }
+    return ActionBlock(
+      startUtcMs: startMs,
+      endUtcMs: startMs,
+      type: ActionType.melatonin,
+      contextEnv: contexts[i],
+      guidanceCode: melatoninGuidance,
+      priority: 2,
+      doseMgMin: mg,
+      doseMgMax: mg,
+    );
+  }
+}
