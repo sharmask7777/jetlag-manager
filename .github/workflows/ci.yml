@@ -20,7 +20,12 @@ env:
 jobs:
   quality:
     name: format / analyze / tests / coverage / complexity
-    runs-on: ubuntu-latest
+    # macos-15 (arm64) on purpose: the circadian engine's frozen goldens were
+    # generated under Apple libm, and libm last-ulp differences flip a
+    # horizon-slot classification on Linux x86_64 (first CI run: golden
+    # lhr_sfo block 5 ended +1 h). The gate must run on the same platform
+    # family that generated the goldens; local macOS-arm64 runs match.
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 
