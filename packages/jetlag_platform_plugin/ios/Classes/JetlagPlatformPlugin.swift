@@ -63,7 +63,7 @@ import Security
         // propagates and blocks the open instead.
         result(FlutterError(
           code: "DB_KEY_ERROR",
-          message: error.localizedDescription,
+          message: "\(error) status=\(dbKeyErrorStatus(error))",
           details: nil))
       } catch {
         result(FlutterError(
@@ -71,6 +71,15 @@ import Security
           message: error.localizedDescription,
           details: nil))
       }
+    }
+  }
+
+  private static func dbKeyErrorStatus(_ error: DbKeyError) -> OSStatus {
+    switch error {
+    case .randomGenerationFailed(let status),
+         .keychainAddFailed(let status),
+         .keychainReadFailed(let status):
+      return status
     }
   }
 

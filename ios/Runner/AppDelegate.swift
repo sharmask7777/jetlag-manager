@@ -22,6 +22,19 @@ import workmanager_apple
     WorkmanagerPlugin.setPluginRegistrantCallback { (registry) in
       GeneratedPluginRegistrant.register(with: registry)
     }
+    // Pre-register THIS app's BGTask identifier with BGTaskScheduler (and
+    // persist it for later launches). Required: workmanager_apple's Dart-side
+    // registerPeriodicTask submits the BGAppRefreshTaskRequest before it
+    // registers the launch handler, and iOS aborts a submission whose
+    // identifier has no handler registered in-process
+    // (_handleSubmissionWithoutRegistrationForTaskRequest — found by the
+    // Task 14 Maestro iOS run as a first-launch SIGABRT). The identifier must
+    // match Dart's `rollingTopUpTask` and Info.plist's
+    // BGTaskSchedulerPermittedIdentifiers entry.
+    WorkmanagerPlugin.registerPeriodicTask(
+      withIdentifier: "jetlag.rolling_top_up",
+      earliestBeginInSeconds: NSNumber(value: 12 * 60 * 60)
+    )
     // UIScene lifecycle: plugins register after didFinishLaunching returns,
     // so persisted BGTask launch handlers must be re-registered here, before
     // this method returns, or iOS will never deliver deferred tasks.

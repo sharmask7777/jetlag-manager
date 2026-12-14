@@ -504,8 +504,12 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
         ),
         Align(
           alignment: Alignment.centerRight,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
+          // Wrap (not Row): with the survey entry shown, the three action
+          // buttons exceed a phone-width row by ~28px at 411dp (found by the
+          // Task 14 integration run); wrapping keeps every target reachable.
+          child: Wrap(
+            alignment: WrapAlignment.end,
+            spacing: 8,
             children: [
               Semantics(
                 identifier: 'disruption_open',

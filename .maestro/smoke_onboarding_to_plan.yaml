@@ -1,0 +1,175 @@
+# Smoke (PR-blocking): fresh install -> onboarding -> 2-leg trip -> real plan.
+# Dates are fixed in December 2027: far enough in the future for CI longevity,
+# and December avoids every Asia/Kolkata / America/Los_Angeles DST transition
+# (no gap/overlap ambiguity at any wall time used here).
+appId: com.jetlagmanager.jetlag_manager
+name: Smoke onboarding to plan
+tags:
+  - smoke
+---
+- launchApp:
+    clearState: true
+# First launch shows the Android notification-permission dialog (requested by
+# main()'s bootstrap). Dismiss it when present; harmless when already granted.
+- tapOn:
+    text: "Allow"
+    optional: true
+- waitForAnimationToEnd:
+    timeout: 10000
+- extendedWaitUntil:
+    visible:
+      id: "onboarding_age"
+    timeout: 30000
+# Onboarding minimal path. Sleep start/end keep their valid defaults
+# (23:00 / 07:00); age/chronotype/sex are required selections.
+- tapOn:
+    id: "onboarding_age"
+- inputText: "34"
+- hideKeyboard
+- tapOn:
+    id: "chronotype_intermediate"
+- tapOn:
+    id: "sex_female"
+- swipe:
+    direction: UP
+- swipe:
+    direction: UP
+- swipe:
+    direction: UP
+- tapOn:
+    id: "onboarding_save"
+- extendedWaitUntil:
+    visible:
+      id: "trips_create"
+    timeout: 30000
+# Trip: title + two legs BLR <-> SFO through the manual-entry fields.
+- tapOn:
+    id: "trips_create"
+- extendedWaitUntil:
+    visible:
+      id: "trip_title"
+    timeout: 30000
+- tapOn:
+    id: "trip_title"
+- inputText: "BLR to SFO trip"
+- hideKeyboard
+- tapOn:
+    id: "trip_add_leg"
+- swipe:
+    direction: UP
+- swipe:
+    direction: UP
+- extendedWaitUntil:
+    visible:
+      id: "leg_origin"
+    timeout: 30000
+- tapOn:
+    id: "leg_origin"
+- inputText: "BLR"
+- hideKeyboard
+- tapOn:
+    id: "leg_dest"
+- inputText: "SFO"
+- hideKeyboard
+- tapOn:
+    id: "leg_dep_wall"
+- inputText: "2027-12-20T22:15"
+- hideKeyboard
+- tapOn:
+    id: "leg_arr_wall"
+- inputText: "2027-12-21T01:45"
+- hideKeyboard
+- swipe:
+    direction: UP
+- swipe:
+    direction: UP
+- swipe:
+    direction: UP
+- tapOn:
+    id: "leg_save"
+- extendedWaitUntil:
+    visible:
+      id: "trip_add_leg"
+- swipe:
+    direction: UP
+- swipe:
+    direction: UP
+    timeout: 30000
+- tapOn:
+    id: "trip_add_leg"
+- swipe:
+    direction: UP
+- swipe:
+    direction: UP
+- tapOn:
+    id: "leg_origin"
+- inputText: "SFO"
+- hideKeyboard
+- tapOn:
+    id: "leg_dest"
+- inputText: "BLR"
+- hideKeyboard
+- tapOn:
+    id: "leg_dep_wall"
+- inputText: "2027-12-27T14:05"
+- hideKeyboard
+- tapOn:
+    id: "leg_arr_wall"
+- inputText: "2027-12-28T22:35"
+- hideKeyboard
+- swipe:
+    direction: UP
+- swipe:
+    direction: UP
+- swipe:
+    direction: UP
+- tapOn:
+    id: "leg_save"
+- extendedWaitUntil:
+    visible:
+      id: "trip_add_leg"
+- swipe:
+    direction: UP
+- swipe:
+    direction: UP
+    timeout: 30000
+- swipe:
+    direction: UP
+- swipe:
+    direction: UP
+- swipe:
+    direction: UP
+- tapOn:
+    id: "trip_save"
+- extendedWaitUntil:
+    visible:
+      text: "BLR to SFO trip.*"
+    timeout: 30000
+- tapOn:
+    text: "BLR to SFO trip.*"
+# Plan screen auto-presents the generate sheet; the real engine solve takes
+# seconds on an emulator, hence the generous timeouts.
+- extendedWaitUntil:
+    visible:
+      id: "trip_generate_plan"
+    timeout: 30000
+- tapOn:
+    id: "trip_generate_plan"
+- extendedWaitUntil:
+    visible:
+      id: "generate_confirm"
+    timeout: 60000
+- takeScreenshot: "smoke_generate_sheet"
+- tapOn:
+    id: "generate_confirm"
+- extendedWaitUntil:
+    visible:
+      id: "timeline_list"
+    timeout: 120000
+- waitForAnimationToEnd:
+    timeout: 10000
+- assertVisible:
+    id: "now_current_action"
+- assertVisible:
+    id: "timeline_block_0"
+- takeScreenshot: "smoke_timeline"

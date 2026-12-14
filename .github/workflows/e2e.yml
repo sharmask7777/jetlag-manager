@@ -1,11 +1,13 @@
 name: E2E (nightly)
 
-# Full-device verification: integration_test plus the Maestro flows. PR CI stays fast;
-# device coverage runs here on a schedule and on demand.
+# Full-device verification: flutter integration journey plus the Maestro
+# flows, on Android (nightly) and iOS (manual dispatch, macos runner cost —
+# design §7.4). The PR-blocking Maestro smoke lives in ci.yml; this workflow
+# runs the heavier legs (integration_test + full flows) that PR CI skips.
 #
-# The device legs are wired but stay dormant until Task 14 lands integration_test/ and
-# .maestro/. Until then each guarded step prints an explicit notice instead of pretending
-# to have run, so a green nightly never means "E2E executed".
+# Both scripts build/install the app themselves and upload artifacts with
+# `if: always()`. Nothing here is dormant: a green run means the device legs
+# actually executed (Task 14 verified them locally on emulator + simulator).
 
 on:
   schedule:
@@ -18,10 +20,11 @@ concurrency:
 
 env:
   FLUTTER_VERSION: "3.50.3"
+  MAESTRO_VERSION: "2.12.1"
 
 jobs:
   android-e2e:
-    name: android emulator + Maestro
+    name: android emulator + integration + Maestro (full)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -39,6 +42,12 @@ jobs:
 
       - run: flutter pub get
 
+      - name: Install Maestro (pinned)
+        run: |
+          curl -Ls "https://get.maestro.dev" | bash
+          echo "${HOME}/.maestro/bin" >> "${GITHUB_PATH}"
+          maestro --version
+
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
@@ -46,7 +55,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Boot emulator, run integration_test and Maestro smoke
+      - name: Integration + Maestro full suite on emulator
         uses: ReactiveCircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -54,28 +63,22 @@ jobs:
           profile: pixel_6
           disable-animations: true
           script: |
-            if [ ! -d integration_test ] || [ ! -d .maestro ]; then
-              echo "E2E harness not present yet (created in Task 14); skipping device run."
-              exit 0
-            fi
-            if [ -f scripts/e2e_android.sh ]; then
-              bash scripts/e2e_android.sh
-            else
-              flutter test integration_test -d emulator-5554
-              maestro test .maestro --include-tags=smoke
-            fi
+            export PATH="${HOME}/.maestro/bin:${PATH}"
+            maestro --version
+            E2E_SUITE=all E2E_INTEGRATION=1 bash scripts/e2e_android.sh
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: maestro-android-artifacts
+          name: e2e-android-artifacts
           path: |
+            build/e2e/
             ~/.maestro/tests
             build/app/outputs/logs
           if-no-files-found: ignore
 
   ios-e2e:
-    name: ios simulator + Maestro (manual)
+    name: ios simulator + integration + Maestro (manual)
     if: github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     steps:
@@ -89,23 +92,23 @@ jobs:
 
       - run: flutter pub get
 
-      - name: Run integration_test and Maestro on the simulator
+      - name: Install Maestro (pinned)
         run: |
-          if [ ! -d integration_test ] || [ ! -d .maestro ]; then
-            echo "E2E harness not present yet (created in Task 14); skipping device run."
-            exit 0
-          fi
-          xcrun simctl boot "iPhone 17" || true
-          if [ -f scripts/e2e_ios.sh ]; then
-            bash scripts/e2e_ios.sh
-          else
-            flutter test integration_test -d "iPhone 17"
-            maestro test .maestro --include-tags=smoke
-          fi
+          curl -Ls "https://get.maestro.dev" | bash
+          echo "${HOME}/.maestro/bin" >> "${GITHUB_PATH}"
+          maestro --version
+
+      - name: Integration + Maestro full suite on simulator
+        run: |
+          export PATH="${HOME}/.maestro/bin:${PATH}"
+          maestro --version
+          E2E_SUITE=all E2E_INTEGRATION=1 bash scripts/e2e_ios.sh
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: maestro-ios-artifacts
-          path: ~/.maestro/tests
+          name: e2e-ios-artifacts
+          path: |
+            build/e2e/
+            ~/.maestro/tests
           if-no-files-found: ignore

@@ -43,4 +43,6 @@ if [[ "${device_attached}" -eq 0 ]]; then
 fi
 
 printf 'pre-push: running Maestro smoke flows\n'
-maestro test .maestro --include-tags=smoke
+# Top-level flows only: .maestro/ios/ holds the iOS-appId variants, which must
+# never run against an Android device (scripts/e2e_ios.sh targets that dir).
+maestro test .maestro/*.yaml --include-tags=smoke

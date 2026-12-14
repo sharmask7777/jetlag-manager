@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# Android device E2E: build + install the debug APK, optionally run the
+# flutter integration journey, then run Maestro flows.
+#
+# Env:
+#   E2E_SUITE       smoke | full | all   (default: smoke)
+#   E2E_INTEGRATION 1 | 0                (default: 1; set 0 for the fast PR
+#                                         Maestro-smoke gate)
+#   ANDROID_DEVICE_ID <adb serial>       (default: first attached device)
+#
+# Artifacts land in build/e2e/ (JUnit XML + Maestro output dirs + logs);
+# CI uploads them with if: always().
+#
+# NOTE: `flutter test integration_test` installs its own test-variant APK
+# over the real one, so the real debug APK is re-installed before Maestro.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "${ROOT}"
+
+export PATH="${HOME}/flutter/bin:${HOME}/Library/Android/sdk/platform-tools:${HOME}/Library/Android/sdk/emulator:${PATH}"
+
+SUITE="${E2E_SUITE:-smoke}"
+RUN_INTEGRATION="${E2E_INTEGRATION:-1}"
+APK="build/app/outputs/flutter-apk/app-debug.apk"
+mkdir -p build/e2e
+
+command -v flutter >/dev/null 2>&1 || { echo "flutter is not on PATH" >&2; exit 1; }
+command -v adb >/dev/null 2>&1 || { echo "adb is not on PATH" >&2; exit 1; }
+command -v maestro >/dev/null 2>&1 || { echo "maestro is not on PATH" >&2; exit 1; }
+
+DEVICE_ID="${ANDROID_DEVICE_ID:-}"
+if [[ -z "${DEVICE_ID}" ]]; then
+  DEVICE_ID="$(adb devices | awk 'NR > 1 && $2 == "device" { print $1; exit }')"
+fi
+if [[ -z "${DEVICE_ID}" ]]; then
+  echo "no Android device/emulator attached (adb devices)" >&2
+  exit 1
+fi
+echo "e2e_android: device=${DEVICE_ID} suite=${SUITE} integration=${RUN_INTEGRATION}"
+
+echo "==> build + install debug APK"
+flutter build apk --debug
+adb -s "${DEVICE_ID}" install -r "${APK}"
+
+if [[ "${RUN_INTEGRATION}" == "1" ]]; then
+  echo "==> integration_test (real app journey)"
+  flutter test integration_test -d "${DEVICE_ID}" 2>&1 | tee build/e2e/integration-android.log
+  echo "==> reinstall real APK (integration_test overwrote it)"
+  adb -s "${DEVICE_ID}" install -r "${APK}"
+fi
+
+run_flow() {
+  local flow="$1" junit="$2" outdir="$3"
+  echo "==> maestro ${flow}"
+  maestro test "${flow}" \
+    --udid "${DEVICE_ID}" \
+    --format JUNIT --output "${junit}" \
+    --test-output-dir "${outdir}"
+}
+
+case "${SUITE}" in
+  smoke)
+    run_flow .maestro/smoke_onboarding_to_plan.yaml \
+      build/e2e/maestro-smoke-android.xml build/e2e/maestro-smoke-android
+    ;;
+  full)
+    run_flow .maestro/full_timeline_tz.yaml \
+      build/e2e/maestro-full-android.xml build/e2e/maestro-full-android
+    ;;
+  all)
+    run_flow .maestro/smoke_onboarding_to_plan.yaml \
+      build/e2e/maestro-smoke-android.xml build/e2e/maestro-smoke-android
+    run_flow .maestro/full_timeline_tz.yaml \
+      build/e2e/maestro-full-android.xml build/e2e/maestro-full-android
+    ;;
+  *)
+    echo "unknown E2E_SUITE=${SUITE} (smoke|full|all)" >&2
+    exit 1
+    ;;
+esac
+
+echo "✓ e2e_android (${SUITE}) passed; artifacts in build/e2e/"

@@ -1,0 +1,172 @@
+# iOS variant of ../smoke_onboarding_to_plan.yaml (same journey, iOS bundle id).
+# iOS-specific tactics (verified on iPhone 17 sim, Maestro 2.12.1):
+# - Chips are tapped BEFORE any text entry: once the iOS software keyboard is
+#   up it cannot be dismissed by hideKeyboard (numeric pad has no dismiss key)
+#   and direction swipes stop scrolling the Flutter list.
+# - `pressKey: Enter` after inputText unfocuses the field (keyboard dismisses
+#   or advances), after which swipes scroll again.
+# - The app must be installed from a SIGNED (ad-hoc+) simulator build: a
+#   --no-codesign build has no application-identifier entitlement and Keychain
+#   SecItemAdd fails with errSecMissingEntitlement (-34018), which blocks the
+#   encrypted DB open (scripts/e2e_ios.sh builds signed for this reason).
+# Dates are fixed in December 2027 (see the Android flow for rationale).
+appId: com.jetlagmanager.jetlagManager
+name: Smoke onboarding to plan (iOS)
+tags:
+  - smoke
+---
+- launchApp:
+    clearState: true
+# First launch shows the iOS notification-permission dialog. Dismiss it when
+# present; harmless when already granted.
+- tapOn:
+    text: "Allow"
+    optional: true
+- waitForAnimationToEnd:
+    timeout: 10000
+- extendedWaitUntil:
+    visible:
+      id: "onboarding_age"
+    timeout: 30000
+# Chips first (keyboard still down), then age + Enter.
+- tapOn:
+    id: "chronotype_intermediate"
+- tapOn:
+    id: "sex_female"
+- tapOn:
+    id: "onboarding_age"
+- inputText: "34"
+- pressKey: Enter
+- swipe:
+    direction: UP
+- swipe:
+    direction: UP
+- swipe:
+    direction: UP
+- tapOn:
+    id: "onboarding_save"
+- extendedWaitUntil:
+    visible:
+      id: "trips_create"
+    timeout: 30000
+# Trip: title + two legs BLR <-> SFO through the manual-entry fields.
+- tapOn:
+    id: "trips_create"
+- extendedWaitUntil:
+    visible:
+      id: "trip_title"
+    timeout: 30000
+- tapOn:
+    id: "trip_title"
+- inputText: "BLR to SFO trip"
+- pressKey: Enter
+- tapOn:
+    id: "trip_add_leg"
+- swipe:
+    direction: UP
+- swipe:
+    direction: UP
+- extendedWaitUntil:
+    visible:
+      id: "leg_origin"
+    timeout: 30000
+- tapOn:
+    id: "leg_origin"
+- inputText: "BLR"
+- pressKey: Enter
+- tapOn:
+    id: "leg_dest"
+- inputText: "SFO"
+- pressKey: Enter
+- tapOn:
+    id: "leg_dep_wall"
+- inputText: "2027-12-20T22:15"
+- pressKey: Enter
+- tapOn:
+    id: "leg_arr_wall"
+- inputText: "2027-12-21T01:45"
+- pressKey: Enter
+- swipe:
+    direction: UP
+- swipe:
+    direction: UP
+- swipe:
+    direction: UP
+- tapOn:
+    id: "leg_save"
+- extendedWaitUntil:
+    visible:
+      id: "trip_add_leg"
+    timeout: 30000
+- tapOn:
+    id: "trip_add_leg"
+- swipe:
+    direction: UP
+- swipe:
+    direction: UP
+- tapOn:
+    id: "leg_origin"
+- inputText: "SFO"
+- pressKey: Enter
+- tapOn:
+    id: "leg_dest"
+- inputText: "BLR"
+- pressKey: Enter
+- tapOn:
+    id: "leg_dep_wall"
+- inputText: "2027-12-27T14:05"
+- pressKey: Enter
+- tapOn:
+    id: "leg_arr_wall"
+- inputText: "2027-12-28T22:35"
+- pressKey: Enter
+- swipe:
+    direction: UP
+- swipe:
+    direction: UP
+- swipe:
+    direction: UP
+- tapOn:
+    id: "leg_save"
+- extendedWaitUntil:
+    visible:
+      id: "trip_add_leg"
+    timeout: 30000
+- swipe:
+    direction: UP
+- swipe:
+    direction: UP
+- swipe:
+    direction: UP
+- tapOn:
+    id: "trip_save"
+- extendedWaitUntil:
+    visible:
+      text: "BLR to SFO trip.*"
+    timeout: 30000
+- tapOn:
+    text: "BLR to SFO trip.*"
+- extendedWaitUntil:
+    visible:
+      id: "trip_generate_plan"
+    timeout: 30000
+- tapOn:
+    id: "trip_generate_plan"
+- extendedWaitUntil:
+    visible:
+      id: "generate_confirm"
+    timeout: 60000
+- takeScreenshot: "smoke_generate_sheet_ios"
+- tapOn:
+    id: "generate_confirm"
+- extendedWaitUntil:
+    visible:
+      id: "timeline_list"
+    timeout: 120000
+- waitForAnimationToEnd:
+    timeout: 10000
+- assertVisible:
+    id: "now_current_action"
+- assertVisible:
+    id: "timeline_block_0"
+- takeScreenshot: "smoke_timeline_ios"
