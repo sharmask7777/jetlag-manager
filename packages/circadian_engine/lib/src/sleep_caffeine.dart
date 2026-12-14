@@ -29,10 +29,14 @@ class CaffeineDose {
 abstract final class SleepCaffeine {
   /// Maximum fractional reduction of sleep pressure at saturating caffeine.
   ///
-  /// Calibrated to 0.6: caffeine attenuates but never abolishes homeostatic
-  /// sleep pressure. Puckeridge et al. (2011, J Theor Biol 269:1-14) constrain
-  /// the caffeine-induced reduction of the homeostatic drive to well under
-  /// 100%; 0.6 is the upper end of their reported range and keeps `S_eff >= 0`.
+  /// Calibrated value 0.6 (a modeling choice, not a published fit): chosen so
+  /// typical doses produce a single-digit to ~25% reduction of effective
+  /// sleep pressure — at `C = IC50` the reduction is 30%
+  /// (`0.6 * C/(C+IC50) = 0.3`), at the 80 mg Cmax (~1.56 mg/L) ~7%, and at a
+  /// 450 mg Cmax (~8.8 mg/L) ~25%. No Emax-form bound is claimed from the
+  /// literature: Puckeridge et al. (2011, J Theor Biol 269:1-14) model
+  /// caffeine through a neuronal-population parameterization, not this Emax
+  /// form, so `gMax` is not derived from their results.
   static const double gMax = 0.6;
 
   /// Plasma caffeine concentration at half-maximal adenosine A1 receptor
@@ -53,8 +57,13 @@ abstract final class SleepCaffeine {
   /// Oral absorption rate constant (spec §2.3).
   static const double absorptionRatePerH = 2;
 
-  /// Apparent volume of distribution, 0.6 L/kg (spec §2.3; StatPearls /
-  /// Grzegorzewski et al. 2022 systematic review report 0.5-0.75 L/kg).
+  /// Apparent volume of distribution, 0.6 L/kg.
+  ///
+  /// Literature value (spec §2.3 does not state a Vd): StatPearls' caffeine
+  /// monograph reports ~0.6 L/kg in adults, and systematic reviews report a
+  /// 0.5-0.75 L/kg range (Grzegorzewski et al. 2022). The adopted 0.6 L/kg
+  /// (42 L at 70 kg) is calibrated so that an 80 mg dose peaks at ~1.56 mg/L
+  /// at ~1.4 h (NORMAL metabolism).
   static const double volumeOfDistributionLPerKg = 0.6;
 
   /// Reference adult body weight for the 42 L reference volume.
@@ -64,7 +73,12 @@ abstract final class SleepCaffeine {
   static const double residualFractionTarget = 0.15;
 
   /// FR-13 floor: the cutoff is never placed less than 6 h before sleep.
+  /// Enforced by [fr13CutoffH].
   static const double minimumCutoffH = 6;
+
+  /// Upper bound (hours past the peak) of the residual-fraction search in
+  /// [hoursToResidualFraction]; beyond it a [StateError] is thrown.
+  static const double maxResidualSearchH = 4096;
 
   /// Advances Process S by [dtH] hours.
   ///
@@ -139,34 +153,54 @@ abstract final class SleepCaffeine {
   ///
   /// The model is unimodal, so the answer is found by bisecting the
   /// monotonically decreasing post-peak branch.
+  ///
+  /// Error signalling (deliberate choice): invalid inputs throw
+  /// [ArgumentError] — a non-positive [doseMg], or a [fraction] outside the
+  /// open interval (0, 1). If the residual is still above target after
+  /// searching [maxResidualSearchH] hours past the peak, a [StateError] is
+  /// thrown rather than returning a bogus time. This function never returns a
+  /// placeholder value.
   static double hoursToResidualFraction({
     required double doseMg,
     required CaffeineMetabolism metabolism,
     double bodyWeightKg = defaultBodyWeightKg,
     double fraction = residualFractionTarget,
   }) {
+    if (doseMg <= 0) {
+      throw ArgumentError.value(doseMg, 'doseMg', 'must be positive');
+    }
+    if (fraction <= 0 || fraction >= 1) {
+      throw ArgumentError.value(fraction, 'fraction', 'must be in the open interval (0, 1)');
+    }
     final peak = singleDosePeakMgL(
       doseMg: doseMg,
       metabolism: metabolism,
       bodyWeightKg: bodyWeightKg,
     );
+    if (peak <= 0) {
+      throw ArgumentError.value(doseMg, 'doseMg', 'produces no measurable plasma peak');
+    }
     final target = fraction * peak;
-    var low = singleDosePeakTimeH(metabolism);
-    var high = low + 1;
+    final low = singleDosePeakTimeH(metabolism);
+    var offset = 1.0;
     while (_residualAt(
           doseMg: doseMg,
-          hours: high,
+          hours: low + offset,
           metabolism: metabolism,
           bodyWeightKg: bodyWeightKg,
         ) >
         target) {
-      high += 1;
-      if (high > 240) {
-        return high;
+      offset *= 2;
+      if (offset > maxResidualSearchH) {
+        throw StateError(
+          'residual fraction $fraction unreachable within $maxResidualSearchH h past peak',
+        );
       }
     }
+    var lo = low;
+    var hi = low + offset;
     for (var i = 0; i < 60; i++) {
-      final mid = (low + high) / 2;
+      final mid = (lo + hi) / 2;
       final residual = _residualAt(
         doseMg: doseMg,
         hours: mid,
@@ -174,12 +208,35 @@ abstract final class SleepCaffeine {
         bodyWeightKg: bodyWeightKg,
       );
       if (residual > target) {
-        low = mid;
+        lo = mid;
       } else {
-        high = mid;
+        hi = mid;
       }
     }
-    return high;
+    return hi;
+  }
+
+  /// FR-13 caffeine cutoff: hours before the next core SLEEP block at which
+  /// the last dose must be taken.
+  ///
+  /// Returns `max([minimumCutoffH], t)` where `t` is the time for residual
+  /// plasma to fall to [fraction] of peak (default [residualFractionTarget],
+  /// 15%). The 6 h floor is therefore enforced for every metabolism and every
+  /// fraction, including non-default ones. Invalid inputs propagate the
+  /// [ArgumentError]/[StateError] of [hoursToResidualFraction].
+  static double fr13CutoffH({
+    required double doseMg,
+    required CaffeineMetabolism metabolism,
+    double bodyWeightKg = defaultBodyWeightKg,
+    double fraction = residualFractionTarget,
+  }) {
+    final residualTime = hoursToResidualFraction(
+      doseMg: doseMg,
+      metabolism: metabolism,
+      bodyWeightKg: bodyWeightKg,
+      fraction: fraction,
+    );
+    return residualTime < minimumCutoffH ? minimumCutoffH : residualTime;
   }
 
   static double _residualAt({

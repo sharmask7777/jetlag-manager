@@ -252,17 +252,14 @@ void main() {
   });
 
   group('stepping contract', () {
-    test('subdivides any dt into 0.1 h RK4 steps deterministically', () {
+    test('rejects step sizes above the 0.1 h RK4 contract', () {
       const oscillator = JfkOscillator(tauXh: 24.2);
       const seed = EngineState(x: 0.2, xc: -0.1, n: 0.3);
-      final coarse = oscillator.step(seed, 1000, 1, 0.01);
-      var fine = seed;
-      for (var i = 0; i < 10; i++) {
-        fine = oscillator.step(fine, 1000, 0.1, 0.01);
-      }
-      expect(coarse.x, closeTo(fine.x, 1e-12));
-      expect(coarse.xc, closeTo(fine.xc, 1e-12));
-      expect(coarse.n, closeTo(fine.n, 1e-12));
+      expect(() => oscillator.step(seed, 1000, 0.2, 0), throwsArgumentError);
+      expect(() => oscillator.step(seed, 1000, 1, 0), throwsArgumentError);
+      expect(() => oscillator.step(seed, 1000, -0.1, 0), throwsArgumentError);
+      // The maximum allowed step itself is accepted.
+      expect(oscillator.step(seed, 1000, 0.1, 0).x, isNot(seed.x));
     });
 
     test('advances only oscillator state and preserves coupled compartments', () {
@@ -289,8 +286,12 @@ void main() {
     test('a melatonin drive displaces the oscillator', () {
       const oscillator = JfkOscillator(tauXh: 24.2);
       const seed = EngineState(x: 0.1, xc: 0.2, n: 0.3);
-      final without = oscillator.step(seed, 0, 1, 0);
-      final withDrive = oscillator.step(seed, 0, 1, 0.019513);
+      var without = seed;
+      var withDrive = seed;
+      for (var i = 0; i < 10; i++) {
+        without = oscillator.step(without, 0, 0.1, 0);
+        withDrive = oscillator.step(withDrive, 0, 0.1, 0.019513);
+      }
       expect(withDrive.xc, isNot(closeTo(without.xc, 1e-9)));
     });
   });

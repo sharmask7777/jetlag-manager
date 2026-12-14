@@ -203,6 +203,89 @@ void main() {
       expect(normal / normalPeak, closeTo(0.571, 0.01));
     });
 
+    test('fr13CutoffH enforces the 6 h floor for every metabolism', () {
+      for (final metabolism in CaffeineMetabolism.values) {
+        expect(
+          SleepCaffeine.fr13CutoffH(doseMg: 80, metabolism: metabolism),
+          greaterThanOrEqualTo(SleepCaffeine.minimumCutoffH),
+          reason: '$metabolism',
+        );
+      }
+    });
+
+    test('fr13CutoffH at the default 15% equals the residual time', () {
+      for (final metabolism in CaffeineMetabolism.values) {
+        expect(
+          SleepCaffeine.fr13CutoffH(doseMg: 80, metabolism: metabolism),
+          closeTo(SleepCaffeine.hoursToResidualFraction(doseMg: 80, metabolism: metabolism), 1e-9),
+          reason: '$metabolism',
+        );
+      }
+    });
+
+    test('fr13CutoffH floor binds for a lax fraction (90% of peak)', () {
+      for (final metabolism in CaffeineMetabolism.values) {
+        expect(
+          SleepCaffeine.fr13CutoffH(doseMg: 80, metabolism: metabolism, fraction: 0.9),
+          closeTo(SleepCaffeine.minimumCutoffH, 1e-12),
+          reason: '$metabolism',
+        );
+      }
+    });
+
+    test('fr13CutoffH floor binds when the fraction time is under 6 h', () {
+      // Unfloored, 50% of peak is reached before 6 h for FAST metabolizers.
+      expect(
+        SleepCaffeine.hoursToResidualFraction(
+          doseMg: 80,
+          metabolism: CaffeineMetabolism.fast,
+          fraction: 0.5,
+        ),
+        lessThan(SleepCaffeine.minimumCutoffH),
+      );
+      expect(
+        SleepCaffeine.fr13CutoffH(doseMg: 80, metabolism: CaffeineMetabolism.fast, fraction: 0.5),
+        closeTo(SleepCaffeine.minimumCutoffH, 1e-12),
+      );
+    });
+
+    test('invalid residual-fraction inputs throw instead of returning a time', () {
+      double call({double doseMg = 80, double fraction = 0.15}) =>
+          SleepCaffeine.hoursToResidualFraction(
+            doseMg: doseMg,
+            metabolism: CaffeineMetabolism.normal,
+            fraction: fraction,
+          );
+
+      expect(() => call(fraction: 0), throwsArgumentError);
+      expect(() => call(fraction: 1), throwsArgumentError);
+      expect(() => call(fraction: 1.5), throwsArgumentError);
+      expect(() => call(fraction: -0.1), throwsArgumentError);
+      expect(() => call(doseMg: 0), throwsArgumentError);
+      expect(() => call(doseMg: -80), throwsArgumentError);
+      // A positive but subnormal-tiny dose underflows to a zero peak.
+      expect(() => call(doseMg: 1e-323), throwsArgumentError);
+      expect(
+        () => SleepCaffeine.fr13CutoffH(
+          doseMg: 80,
+          metabolism: CaffeineMetabolism.normal,
+          fraction: 0,
+        ),
+        throwsArgumentError,
+      );
+    });
+
+    test('an unreachable residual fraction throws StateError', () {
+      expect(
+        () => SleepCaffeine.hoursToResidualFraction(
+          doseMg: 80,
+          metabolism: CaffeineMetabolism.slow,
+          fraction: 1e-200,
+        ),
+        throwsStateError,
+      );
+    });
+
     test('residual ordering at 6 h is FAST < NORMAL < SLOW', () {
       final fractions = CaffeineMetabolism.values.map((metabolism) {
         final peak = SleepCaffeine.singleDosePeakMgL(doseMg: 80, metabolism: metabolism);

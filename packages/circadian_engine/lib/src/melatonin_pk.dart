@@ -13,32 +13,45 @@ import 'package:circadian_engine/src/models.dart';
 /// M(H2)  =  M_max / (1 + exp((H_sat - H2) / sigma))
 /// ```
 ///
-/// [step] freezes `A(phi)` and the light drive `B` over the requested interval
-/// (operator splitting at 0.1 h), matching the solver's fixed-step integration.
+/// [step] freezes `A(phi)` and the light drive `B` within each single
+/// <=0.1 h step (operator splitting); callers MUST use `dtH <= 0.1` h
+/// ([step] throws [ArgumentError] otherwise).
 class MelatoninPk {
   const new();
 
-  // --- Published PK constants (Breslow 2013 Table 2, s^-1 -> h^-1) ----------
+  // --- Melatonin PK constants (rates in h^-1 unless noted) --------------------
 
-  /// Pineal infusion rate `beta_IP` = 7.83e-4 s^-1.
+  /// Pineal infusion rate `beta_IP` = 7.83e-4 s^-1 (Breslow 2013 Table 2).
   static const double betaIpPerH = 2.8188;
 
-  /// Plasma clearance rate `beta_CP` = 3.35e-4 s^-1 (t1/2 ≈ 35 min).
+  /// Plasma clearance rate `beta_CP` = 3.35e-4 s^-1 (Breslow 2013 Table 2;
+  /// analytic t1/2 = ln2/beta_CP ≈ 35 min).
   static const double betaCpPerH = 1.206;
 
-  /// Oral absorption rate `beta_AP`, calibrated to the spec's immediate-release
-  /// profile (peak 45-60 min). Breslow's gelatin preparations bracket this:
-  /// Aldhous (6.67e-4 s^-1) peaks at ~35 min, Wyatt (1.62e-4 s^-1) at ~70 min;
-  /// 1.4 h^-1 (= 3.89e-4 s^-1) sits between them and yields a 46 min peak.
+  /// Oral absorption rate `beta_AP`, calibrated to the spec §2.2
+  /// immediate-release profile (plasma peak 45-60 min).
+  ///
+  /// Calibration basis: Breslow et al. (2013) report simulated peaks of
+  /// ~50 min for their Aldhous gelatin preparation
+  /// (`beta_AP = 6.67e-4 s^-1`, `epsilon = 0.03`) and ~100 min for their
+  /// Wyatt preparation (`beta_AP = 1.62e-4 s^-1`, `epsilon = 0.10`). Note
+  /// the undisclosed discrepancy: the simple two-exponential analytic peak
+  /// for those same beta values is ~35 / ~70 min, so the paper's simulated
+  /// peaks are later than a bare H3->H2 analytic estimate; that difference
+  /// is not explained in the paper and is not reproduced here. Our
+  /// `beta_AP = 1.4 h^-1` (= 3.89e-4 s^-1, between the two published
+  /// preparations) yields a measured 46 min peak in this model, inside the
+  /// spec's 45-60 min band.
   static const double betaApPerH = 1.4;
 
-  /// Maximum melatonin receptor drive.
+  /// Maximum melatonin receptor drive (Breslow 2013 Table 2).
   static const double mMax = 0.019513;
 
-  /// Plasma concentration at half-maximal receptor drive: 200 pg/mL.
+  /// Plasma concentration at half-maximal receptor drive: 200 pg/mL
+  /// = 861 pmol/L (Breslow 2013 Table 2).
   static const double hSatPmolPerL = 861;
 
-  /// Sigmoid steepness.
+  /// Sigmoid steepness (Breslow 2013 Table 2).
   static const double sigmaPmolPerL = 50;
 
   /// Light suppression gain `m` in `(1 - m B)` (St. Hilaire 2007 best fit).
@@ -56,9 +69,9 @@ class MelatoninPk {
   ///
   /// Breslow converts mass to concentration through a 5 L blood volume; that
   /// conversion does not reproduce the paper's own reported Cmax values
-  /// (0.3 mg -> ~5e2 pmol/L, 5 mg -> ~1e4 pmol/L). 100 L is the effective
-  /// volume that reproduces those published peaks with epsilon = 0.10 and the
-  /// [betaApPerH] absorption rate.
+  /// (0.3 mg -> ~5e2 pmol/L, 5 mg -> ~1e4 pmol/L). 100 L is calibrated as
+  /// the effective volume that reproduces those reported peaks with
+  /// epsilon = 0.10 and the [betaApPerH] absorption rate.
   static const double apparentVolumeL = 100;
 
   /// Melatonin molar mass conversion: 1 mg/L = 4.305e6 pmol/L.
@@ -98,16 +111,30 @@ class MelatoninPk {
 
   /// Advances the melatonin compartments by [dtH] hours.
   ///
+  /// **Step-size contract (enforced):** callers MUST pass `dtH <=`
+  /// [integrationStepH] (0.1 h); larger or negative [dtH] throws
+  /// [ArgumentError]. Endogenous synthesis `A(phi)` and the light drive `B`
+  /// are frozen within each single <=0.1 h step.
+  ///
   /// [lightDrive] is the oscillator's photic drive `B` at the current state
-  /// (see `JfkOscillator.lightDrive`). An [oralDoseMg] bolus is added to `H3`
-  /// at the start of the interval. Only the three melatonin compartments
-  /// change; the oscillator, Process S and caffeine are preserved.
+  /// (see `JfkOscillator.lightDrive`). During SLEEP slots callers MUST pass
+  /// the drive computed at 0 lux (see the SLEEP contract on
+  /// `JfkOscillator.step`). An [oralDoseMg] bolus is added to `H3` at the
+  /// start of the interval. Only the three melatonin compartments change;
+  /// the oscillator, Process S and caffeine are preserved.
   EngineState step(
     EngineState state, {
     required double dtH,
     required double lightDrive,
     double oralDoseMg = 0,
   }) {
+    if (dtH < 0 || dtH > integrationStepH) {
+      throw ArgumentError.value(
+        dtH,
+        'dtH',
+        'must be in [0, $integrationStepH] h; subdivide larger slots into <=0.1 h steps',
+      );
+    }
     var h1 = state.melatoninH1;
     var h2 = state.melatoninH2;
     var h3 = state.melatoninH3 + bolusH3PmolPerL(oralDoseMg);

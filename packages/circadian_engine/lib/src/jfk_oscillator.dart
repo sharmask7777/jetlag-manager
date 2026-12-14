@@ -16,9 +16,9 @@ import 'package:circadian_engine/src/models.dart';
 /// alpha(I)= alpha0 * (I / I0)^p   (0 in darkness / during SLEEP)
 /// ```
 ///
-/// Integration is fixed-step RK4 at [integrationStepH] (0.1 h). A larger `dtH`
-/// is split into 0.1 h sub-steps, so callers may request coarse slots without
-/// changing the numerical trajectory.
+/// Integration is fixed-step RK4 at [integrationStepH] (0.1 h). Callers MUST
+/// step with `dtH <= integrationStepH` ([step] throws [ArgumentError]
+/// otherwise); subdivide larger decision slots into 0.1 h steps themselves.
 ///
 /// CBTmin corresponds to phase `atan2(xc, x) = pi`, i.e. `x ≈ -1`, `xc = 0`.
 class JfkOscillator {
@@ -71,15 +71,18 @@ class JfkOscillator {
   /// has the same physical drive direction, so the gains are signed here and
   /// the spec's `+ eta*M` / `+ xi*M` structure is preserved.
   ///
-  /// Magnitudes are scaled 12x relative to Breslow's fitted values
-  /// (`eta = -0.48`, `xi = -6.48`). Rationale: the simplified JFK oscillator
-  /// has no gamma-cubic stiffness term and therefore a lower phase sensitivity
-  /// than the Kronauer form; with Breslow's raw gains a 3 x 3 mg course shifts
-  /// phase by only ~0.12 h, far outside the Burgess et al. (2008, J Physiol
-  /// 586:639-647) PRC (max advance 1.8 h, max delay 1.3 h). The 12x scale is
-  /// within the order-of-magnitude parameter sweep Breslow reports, and
-  /// reproduces the published PRC amplitude in this oscillator form
-  /// (measured with this implementation: 1.22 h advance peak at 14:00,
+  /// Magnitudes are calibrated to 12x Breslow's fitted values
+  /// (`eta = -0.48`, `xi = -6.48`); this is a calibration to an observable,
+  /// not a published fit. Breslow explored `eta`/`zeta` over a joint ±10x
+  /// sweep (`eta` in [0.004, 0.4], `zeta` in [0.054, 5.4]); the values used
+  /// here (0.48, 6.48) EXCEED that sweep and are not claimed to lie within
+  /// it. Rationale: the simplified JFK oscillator has no gamma-cubic
+  /// stiffness term and therefore a lower phase sensitivity than the
+  /// Kronauer form; with Breslow's raw gains a 3 x 3 mg course shifts phase
+  /// by only ~0.12 h. The 12x scale is calibrated to the Burgess et al.
+  /// (2008, J Physiol 586:639-647) PRC observable (empirical peaks: 1.8 h
+  /// advance, 1.3 h delay) and reproduces its amplitude in this oscillator
+  /// form (measured with this implementation: 1.22 h advance peak at 14:00,
   /// 1.22 h delay peak at 02:00, 0.72 h for an 18:00 dose, 0.45 h for an
   /// 08:00 dose over 3 daily 3 mg doses).
   static const double melatoninXGain = -0.48;
@@ -112,9 +115,25 @@ class JfkOscillator {
   /// Advances the oscillator by [dtH] hours under constant [lightLux] and a
   /// constant melatonin receptor drive [melatoninEffect] (`M`, 0..~0.0195).
   ///
+  /// **Step-size contract (enforced):** callers MUST pass `dtH <=`
+  /// [integrationStepH] (0.1 h); larger or negative [dtH] throws
+  /// [ArgumentError]. [lightLux] and [melatoninEffect] are frozen for the
+  /// whole step.
+  ///
+  /// **SLEEP contract (caller obligation):** during SLEEP slots callers MUST
+  /// pass `lightLux = 0` — the spec's `alpha = 0` in SLEEP (eyelids closed) is
+  /// realised by the caller, since this method has no sleep flag.
+  ///
   /// Only `x`, `xc` and `n` change; Process S, caffeine and melatonin
   /// compartments are preserved.
   EngineState step(EngineState state, double lightLux, double dtH, double melatoninEffect) {
+    if (dtH < 0 || dtH > integrationStepH) {
+      throw ArgumentError.value(
+        dtH,
+        'dtH',
+        'must be in [0, $integrationStepH] h; subdivide larger slots into <=0.1 h steps',
+      );
+    }
     var current = state;
     var remaining = dtH;
     while (remaining > 1e-12) {
