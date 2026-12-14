@@ -124,6 +124,7 @@ run` to stay true:
 | Dependency | Spec | Used here | Why |
 | :--- | :--- | :--- | :--- |
 | `workmanager` | `^0.5.2` | `^0.10.10` | 0.5.2 does not compile on Flutter 3.50: `WorkmanagerPlugin.kt` references `PluginRegistrantCallback`, removed from the engine (`flutter build apk --debug` fails). Same background-top-up capability, current API. |
+| `circadian_engine` | (in-repo package) | path dep `packages/circadian_engine` | Wired in Task 10: the root app now depends on the pure-Dart engine package by path, and `PlanController` calls its isolate facade (`computeTripPlanOffline`). |
 | `flutter_local_notifications` | `^18.0.0` | `^18.0.0` (18.0.1) | Unchanged, but Android needs Java 8+ API desugaring: `isCoreLibraryDesugaringEnabled = true` plus `coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")` in `android/app/build.gradle.kts`. |
 | `sqlcipher_flutter_libs` | spec §5 / design §9a | `sqlite3` hooks `source: sqlcipher` | `sqlcipher_flutter_libs` is end-of-life (0.7.0+eol is a stub pointing at `package:sqlite3` 3.x). The supported setup selects SQLCipher NFR-06 encryption through pubspec `hooks.user_defines.sqlite3.source: sqlcipher`; verified on this host: `PRAGMA cipher_version` non-empty, keyed DB header is not `SQLite format 3`, wrong/no key fails to read, debug APK bundles `libsqlcipher.so` for all ABIs. |
 
@@ -183,8 +184,8 @@ go_router routes `/` (redirects to `/onboarding` with no profile, else `/trips`)
 (real screen: sleep baseline, chronotype, age gate, sex, caffeine metabolism, display mode,
 intervention toggles, melatonin consent sheet), `/trips` (Task 9 trips list), `/trips/new` and
 `/trips/:id` (Task 9 trip builder: 1–12 offline legs, IATA autocomplete, DST validation with
-ambiguous-time chooser, >36 h layover segment preview), `/trips/:id/plan` and `/survey/:planId`
-(inert placeholder screens for Tasks 10/13 — they claim no functionality).
+ambiguous-time chooser, >36 h layover segment preview), `/trips/:id/plan` (Task 10 plan screen:
+Now view + full timeline + generation), and `/survey/:planId` (inert placeholder for Task 13).
 The `clockGuardProvider` is stubbed to Trusted until Task 12 wires the native monotonic
 source. No golden screenshot is committed for onboarding: `flutter test` renders with the
 Ahem test font and host-dependent rasterization, so a golden would be flaky across machines
@@ -203,20 +204,59 @@ Maestro `Semantics(identifier:)` contract from Task 8 (Task 14 consumes these):
 Maestro `Semantics(identifier:)` contract from Task 9 (Task 14 consumes these):
 `trips_create`, `trip_title`, `trip_home_tz`, `trip_add_leg`, `leg_origin`, `leg_dest`,
 `leg_dep_wall`, `leg_arr_wall`, `leg_dep_picker`, `leg_arr_picker`, `leg_save`, `leg_cancel`,
-`trip_save`, `trip_generate_plan` (navigates to the Task 10 plan route; disabled until the
-trip is saved), `lookup_carrier`, `lookup_number`, `lookup_date`, `lookup_button`,
-`ambiguous_choice_<i>` (DST fall-back candidate chooser). The flight-lookup seam is
+`trip_save`, `trip_generate_plan` (navigates to the Task 10 plan route, which presents the
+generate sheet when no current plan exists; disabled until the trip is saved), `lookup_carrier`,
+`lookup_number`, `lookup_date`, `lookup_button`, `ambiguous_choice_<i>` (DST fall-back
+candidate chooser). The flight-lookup seam is
 `lib/data/sync/flight_lookup_service.dart` (Task 13 adds the Dio implementation; the default
 provider is the offline fake).
+
+## Plan generation + timeline (Task 10)
+
+`lib/core/plan_controller.dart` (`PlanController.generate`, wired through
+`planControllerProvider`) loads trip + legs + profile, gates on melatonin consent (FR-12) and
+the FR-02 lock, builds the engine `SolverInput` (profile snapshot, dual-store UTC legs,
+`AirportRepository` locations per distinct IATA — a missing airport is a typed
+`MissingAirportError` thrown before solving, so no partial plan persists), solves via the
+engine isolate facade, and persists one current plan row per FR-05 segment through
+`PlanRepository.savePlan`. Every segment row of one generation stores the same immutable
+snapshot JSON (profile fields, toggles, engine/tzdata versions, generation instant);
+`settings_locked` is 1 only for ACTIVE trips, and regenerating a locked plan requires the
+"Regenerate from now?" confirmation. Checkpoints are assigned from the stitched trajectory to
+the segment covering their timestamp (none dropped). Regeneration rebuilds the prior
+trajectory as an engine prior plan (fresh-solve fallback when it no longer covers the new
+horizon). Minimal trip-status rule: generation leaves status unchanged except DRAFT →
+UPCOMING on the first generated plan (full lifecycle lands in Tasks 11/13). The bundled
+airport DB has no elevation column and the engine uses elevation only as a validation gate,
+so locations pass elevation 0 explicitly until the seed gains elevations.
+
+`lib/features/timeline/` renders `/trips/:id/plan`: a Now view (current + next primary
+action at the injected clock; completion state when finished), the full stitched timeline,
+and the HOME / DESTINATION / AUTO clock-label toggle (FR-15 — AUTO interpolates the offset
+in flight by leg progress and uses the traveller's current ground-local offset otherwise;
+labels only, block UTC never changes). Tapping a block opens the FR-16 detail sheet resolving
+guidance per the asset `_meta` contract (composite `ACTION_CONTEXT` → engine guidance code →
+action key), with the FR-10 fallback on every SLEEP card. With no current plan the screen
+presents the generate-confirm sheet (per-plan toggles from profile defaults; melatonin routes
+through the Task 8 consent sheet and is blocked by the controller without consent).
+
+Maestro `Semantics(identifier:)` contract from Task 10:
+`generate_confirm`, `generate_cancel`, `generate_error`, `generate_consent_blocked`,
+`settings_melatonin_toggle`, `settings_caffeine_toggle`, `settings_pre_travel_toggle`,
+`settings_naps_toggle`, `now_current_action`, `now_next_action`, `timeline_list`,
+`timeline_block_<i>`, `timeline_generate_plan`, `regenerate_plan`, `regenerate_confirm`,
+`regenerate_cancel`, `tz_toggle`, `block_detail_sheet`.
 
 ## Repository layout
 
 ```text
 lib/                 Flutter app: main.dart bootstrap + app.dart shell + core/ (router, providers,
-                     time layer) + data layer + features/onboarding (Task 8) + features/trip_builder
-                     (Task 9); plan/survey screens remain Task 10/13 placeholders
-                     (lib/features/placeholder_screens.dart)
-test/                widget/unit tests, including test/onboarding_test.dart, test/tool for the gate tooling and test/data
+                     plan_controller, time layer) + data layer + features/onboarding (Task 8) +
+                     features/trip_builder (Task 9) + features/timeline (Task 10); the survey
+                     screen remains a Task 13 placeholder (lib/features/placeholder_screens.dart)
+packages/            circadian_engine: pure-Dart JFK/melatonin/sleep solver, isolate facade
+test/                widget/unit tests, including test/onboarding_test.dart, test/timeline_test.dart,
+                     test/tool for the gate tooling and test/data
 tool/                cognitive-complexity gate (analyzer-based, no runtime deps) + airport seed generator
 assets/              bundled airport seed DB + DRAFT guidance cards (en)
 scripts/             check.sh, coverage_gate.sh, complexity.sh, gate self-tests

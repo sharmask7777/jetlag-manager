@@ -1,0 +1,803 @@
+import 'dart:convert';
+
+import 'package:circadian_engine/circadian_engine.dart' as eng;
+import 'package:drift/native.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:jetlag_manager/app.dart';
+import 'package:jetlag_manager/core/plan_controller.dart';
+import 'package:jetlag_manager/core/providers.dart';
+import 'package:jetlag_manager/core/router.dart';
+import 'package:jetlag_manager/core/time/dst_validation.dart';
+import 'package:jetlag_manager/core/time/tz_resolver.dart';
+import 'package:jetlag_manager/data/db/airport_database.dart';
+import 'package:jetlag_manager/data/db/app_database.dart';
+import 'package:jetlag_manager/data/repositories/airport_repository.dart';
+import 'package:jetlag_manager/data/repositories/plan_repository.dart';
+import 'package:jetlag_manager/data/repositories/profile_repository.dart';
+import 'package:jetlag_manager/data/repositories/trip_repository.dart';
+import 'package:jetlag_manager/features/timeline/block_detail_sheet.dart';
+import 'package:jetlag_manager/features/timeline/now_view.dart';
+import 'package:jetlag_manager/features/timeline/timeline_screen.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:sqlite3/sqlite3.dart' as sqlite3pkg;
+
+Finder byId(String id) =>
+    find.byWidgetPredicate((widget) => widget is Semantics && widget.properties.identifier == id);
+
+Future<void> settle(WidgetTester tester) {
+  return tester.pumpAndSettle(
+    const Duration(milliseconds: 100),
+    EnginePhase.sendSemanticsUpdate,
+    const Duration(seconds: 30),
+  );
+}
+
+Future<void> ensureVisibleSlow(WidgetTester tester, Finder finder) async {
+  final visible = tester.ensureVisible(finder);
+  await settle(tester);
+  await visible;
+}
+
+/// Pumps until [finder] matches (bounded): the guidance asset loads over
+/// real async IO, which fake-time settling alone may not flush — drain the
+/// real event loop briefly first, then pump in fake time.
+Future<void> pumpUntilFound(WidgetTester tester, Finder finder) async {
+  await tester.runAsync(() async {
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+  });
+  for (var i = 0; i < 30 && finder.evaluate().isEmpty; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+  await settle(tester);
+}
+
+Future<void> tapId(WidgetTester tester, String id) async {
+  final finder = byId(id);
+  await ensureVisibleSlow(tester, finder);
+  await tester.tap(finder);
+  await settle(tester);
+}
+
+AirportDatabase makeAirportDb() {
+  final raw = sqlite3pkg.sqlite3.openInMemory()
+    ..execute('''
+    CREATE TABLE airports (
+      iata_code TEXT PRIMARY KEY CHECK (length(iata_code) = 3),
+      icao_code TEXT,
+      name TEXT NOT NULL,
+      city TEXT NOT NULL,
+      country_iso2 TEXT NOT NULL,
+      latitude REAL NOT NULL CHECK (latitude BETWEEN -90.0 AND 90.0),
+      longitude REAL NOT NULL CHECK (longitude BETWEEN -180.0 AND 180.0),
+      iana_timezone TEXT NOT NULL,
+      data_version INTEGER NOT NULL
+    );
+    ''')
+    ..execute(
+      'INSERT INTO airports VALUES '
+      " ('BLR','VOBL','Kempegowda International Airport','Bengaluru','IN',13.1986,77.7066,'Asia/Kolkata',1),"
+      " ('SFO','KSFO','San Francisco International','San Francisco','US',37.6213,-122.379,'America/Los_Angeles',1),"
+      " ('JFK','KJFK','John F. Kennedy International','New York','US',40.6413,-73.7781,'America/New_York',1),"
+      " ('LHR','EGLL','London Heathrow','London','GB',51.47,-0.4543,'Europe/London',1);",
+    );
+  return AirportDatabase(NativeDatabase.opened(raw, enableMigrations: false));
+}
+
+ResolvedLeg mustLeg({
+  String origin = 'BLR',
+  String dest = 'SFO',
+  String depTz = 'Asia/Kolkata',
+  String depWall = '2026-12-20T22:15',
+  String arrTz = 'America/Los_Angeles',
+  String arrWall = '2026-12-21T01:45',
+}) {
+  final result = validateLeg(
+    originIata: origin,
+    destIata: dest,
+    depIanaTz: depTz,
+    depLocalWall: depWall,
+    arrIanaTz: arrTz,
+    arrLocalWall: arrWall,
+  );
+  return switch (result) {
+    Valid(:final leg) => leg,
+    Invalid(:final reason) => fail('expected a valid leg but got $reason'),
+  };
+}
+
+ResolvedLeg returnLeg() => mustLeg(
+  origin: 'SFO',
+  dest: 'BLR',
+  depTz: 'America/Los_Angeles',
+  depWall: '2026-12-27T14:05',
+  arrTz: 'Asia/Kolkata',
+  arrWall: '2026-12-28T22:35',
+);
+
+/// A canned solver result for widget tests: one SLEEP block + one checkpoint
+/// on the input's first leg, so persistence runs the real controller path
+/// without paying isolate latency inside the fake-async zone.
+Future<eng.SegmentedPlanResult> fakeSolver(eng.SolverInput input) async {
+  final start = input.legs.first.depUtcMs;
+  const hourMs = Duration.millisecondsPerHour;
+  final block = eng.ActionBlock(
+    startUtcMs: start,
+    endUtcMs: start + hourMs,
+    type: eng.ActionType.sleep,
+    contextEnv: eng.ContextEnv.groundNight,
+    guidanceCode: 'sleep_dark_fallback',
+  );
+  final checkpoint = eng.StateCheckpoint(
+    timestampUtcMs: start + hourMs,
+    predictedCbtminMs: start + 2 * hourMs,
+    state: const eng.EngineState(x: 0.5, xc: 0.1, n: 0.2, s: 0.4),
+  );
+  final plan = eng.PlanResult(
+    blocks: [block],
+    checkpoints: [checkpoint],
+    strategy: eng.Strategy.shiftAdvance,
+  );
+  final segment = eng.TripSegment(index: 0, type: eng.SegmentType.outbound, legs: input.legs);
+  return eng.SegmentedPlanResult(
+    segments: [eng.SegmentPlan(segment: segment, plan: plan)],
+    stitchedPlan: plan,
+  );
+}
+
+ActionBlock rowBlock(int startMs, int endMs, String type, {int priority = 1}) {
+  return ActionBlock(
+    id: 'b$startMs-$priority',
+    planId: 'p1',
+    startUtcMs: startMs,
+    endUtcMs: endMs,
+    actionType: type,
+    priority: priority,
+    contextEnv: 'GROUND_DAY',
+    guidanceCode: 'seek_light',
+  );
+}
+
+void main() {
+  late AppDatabase db;
+  late AirportDatabase airportDb;
+  late UserProfile profile;
+  late int clockMs;
+
+  final depMs = DateTime.utc(2026, 12, 20, 16, 45).millisecondsSinceEpoch;
+  const hourMs = Duration.millisecondsPerHour;
+  final preTripMs = DateTime.utc(2026, 12).millisecondsSinceEpoch;
+
+  setUp(() async {
+    db = AppDatabase.memory();
+    airportDb = makeAirportDb();
+    clockMs = preTripMs;
+    addTearDown(db.close);
+    addTearDown(airportDb.close);
+    profile = await ProfileRepository(db).upsert(
+      const ProfileUpsert(
+        sleepStartMin: 1380,
+        sleepEndMin: 420,
+        chronotype: 'INTERMEDIATE',
+        ageYears: 30,
+        sex: 'FEMALE',
+      ),
+    );
+  });
+
+  PlanController makeController({bool fake = false}) {
+    return PlanController(
+      tripRepository: TripRepository(db),
+      profileRepository: ProfileRepository(db),
+      planRepository: PlanRepository(db),
+      airportRepository: AirportRepository(airportDb),
+      nowUtcMs: () => clockMs,
+      solve: fake ? fakeSolver : null,
+    );
+  }
+
+  Future<Trip> makeTrip({String status = 'UPCOMING', List<ResolvedLeg>? legs}) {
+    return TripRepository(db).createTrip(
+      TripUpsert(
+        profileId: profile.id,
+        title: 'BLR to SFO',
+        status: status,
+        homeIanaTz: 'Asia/Kolkata',
+      ),
+      legs: [
+        for (var i = 0; i < (legs ?? [mustLeg()]).length; i++)
+          LegUpsert(legOrder: i, resolved: (legs ?? [mustLeg()])[i]),
+      ],
+    );
+  }
+
+  Future<CircadianPlan> seedPlan(
+    String tripId, {
+    required List<BlockUpsert> blocks,
+    bool locked = false,
+  }) {
+    final start = blocks.first.startUtcMs;
+    final end = blocks.map((b) => b.endUtcMs).reduce((a, b) => a > b ? a : b);
+    return PlanRepository(db).savePlan(
+      PlanUpsert(
+        tripId: tripId,
+        segmentType: 'OUTBOUND',
+        strategy: 'SHIFT_ADVANCE',
+        engineVersion: 'test-engine',
+        settingsLocked: locked,
+        profileSnapshotJson: '{}',
+        horizonStartUtcMs: start,
+        horizonEndUtcMs: end,
+      ),
+      blocks: blocks,
+    );
+  }
+
+  BlockUpsert blk(int startMs, int endMs, String type, String context, String guidance) {
+    return BlockUpsert(
+      startUtcMs: startMs,
+      endUtcMs: endMs,
+      actionType: type,
+      contextEnv: context,
+      guidanceCode: guidance,
+    );
+  }
+
+  Future<void> pumpPlan(WidgetTester tester, Trip trip, {PlanController? controller}) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          airportDatabaseProvider.overrideWithValue(airportDb),
+          nowUtcMsProvider.overrideWithValue(() => clockMs),
+          routerProvider.overrideWithValue(
+            createAppRouter(
+              hasProfile: () async => await ProfileRepository(db).getSingle() != null,
+              initialLocation: '/trips/${trip.id}/plan',
+            ),
+          ),
+          if (controller != null) planControllerProvider.overrideWithValue(controller),
+        ],
+        child: const JetlagManagerApp(),
+      ),
+    );
+    await settle(tester);
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 1));
+    });
+  }
+
+  group('PlanController.generate (real engine, plain async)', () {
+    test('persists current plan with locked snapshot + conservation', () async {
+      final trip = await makeTrip();
+      final outcome = await makeController().generate(trip.id);
+
+      expect(outcome.plans, hasLength(1));
+      final plan = outcome.plans.single;
+      expect(plan.segmentType, 'OUTBOUND');
+      // UPCOMING trip: snapshot is stored immutable, settings not locked.
+      expect(plan.settingsLocked, 0);
+      expect(plan.engineVersion, planEngineVersion);
+
+      final snapshot = jsonDecode(plan.profileSnapshotJson) as Map<String, dynamic>;
+      expect(snapshot['engine_version'], planEngineVersion);
+      expect(snapshot['tzdata_version'], bundledTzdataVersion);
+      expect(snapshot['generated_at_utc_ms'], preTripMs);
+      final toggles = snapshot['toggles'] as Map<String, dynamic>;
+      expect(toggles['use_melatonin'], isFalse);
+      expect(toggles['use_caffeine'], isTrue);
+      expect(toggles['use_pre_travel'], isTrue);
+      expect(toggles['use_naps'], isTrue);
+      final snapProfile = snapshot['profile'] as Map<String, dynamic>;
+      expect(snapProfile['sleep_start_min'], 1380);
+      expect(snapProfile['chronotype'], 'INTERMEDIATE');
+
+      final currents = await PlanRepository(db).getCurrentPlans(trip.id);
+      expect(currents, hasLength(1));
+      expect(currents.single.id, plan.id);
+
+      final blocks = await PlanRepository(db).getPlanBlocks(plan.id);
+      expect(blocks, hasLength(outcome.segmented.stitchedPlan.blocks.length));
+      final checkpoints = await PlanRepository(db).getPlanCheckpoints(plan.id);
+      expect(checkpoints, hasLength(outcome.segmented.stitchedPlan.checkpoints.length));
+      // A SLEEP block exists in a long-haul plan and carries FR-10 guidance.
+      expect(blocks.any((b) => b.actionType == 'SLEEP'), isTrue);
+    });
+
+    test('multi-segment trip persists one current plan per segment', () async {
+      final trip = await makeTrip(legs: [mustLeg(), returnLeg()]);
+      final outcome = await makeController().generate(trip.id);
+
+      expect(outcome.segmented.segments, hasLength(2));
+      final currents = await PlanRepository(db).getCurrentPlans(trip.id);
+      expect(currents.map((p) => p.segmentType), ['OUTBOUND', 'HOMEBOUND']);
+
+      var blockCount = 0;
+      var checkpointCount = 0;
+      for (final plan in currents) {
+        blockCount += (await PlanRepository(db).getPlanBlocks(plan.id)).length;
+        checkpointCount += (await PlanRepository(db).getPlanCheckpoints(plan.id)).length;
+      }
+      // Conservation: no block/checkpoint dropped across segment slicing.
+      expect(blockCount, outcome.segmented.stitchedPlan.blocks.length);
+      expect(checkpointCount, outcome.segmented.stitchedPlan.checkpoints.length);
+    });
+
+    test('snapshot is immutable after a profile edit (FR-02)', () async {
+      final trip = await makeTrip();
+      final outcome = await makeController().generate(trip.id);
+      final before = outcome.plans.single.profileSnapshotJson;
+
+      await ProfileRepository(db).upsert(
+        ProfileUpsert(
+          id: profile.id,
+          sleepStartMin: 1320,
+          sleepEndMin: 360,
+          chronotype: 'EXTREME_MORNING',
+          ageYears: 41,
+          sex: 'FEMALE',
+          defaultUseCaffeine: false,
+        ),
+      );
+
+      final stored = await PlanRepository(db).getPlan(outcome.plans.single.id);
+      expect(stored!.profileSnapshotJson, before);
+    });
+
+    test('melatonin without consent is blocked before solving', () async {
+      final trip = await makeTrip();
+      await expectLater(
+        makeController().generate(trip.id, settings: const PlanSettings(useMelatonin: true)),
+        throwsA(isA<MelatoninConsentRequiredError>()),
+      );
+      expect(await PlanRepository(db).getCurrentPlans(trip.id), isEmpty);
+    });
+
+    test('missing airport is a typed error with no partial plan', () async {
+      final ghostLeg = ResolvedLeg(
+        originIata: 'BLR',
+        destIata: 'ZZZ',
+        depIanaTz: 'Asia/Kolkata',
+        depWall: '2026-12-20T22:15',
+        arrIanaTz: 'UTC',
+        arrWall: '2026-12-21T10:00',
+        depUtcMs: depMs,
+        arrUtcMs: depMs + 12 * hourMs,
+        depTzOffsetMin: 330,
+        arrTzOffsetMin: 0,
+        tzdataVersion: bundledTzdataVersion,
+      );
+      final trip = await makeTrip(legs: [ghostLeg]);
+
+      await expectLater(
+        makeController().generate(trip.id),
+        throwsA(isA<MissingAirportError>().having((e) => e.iata, 'iata', 'ZZZ')),
+      );
+      expect(await PlanRepository(db).getCurrentPlans(trip.id), isEmpty);
+    });
+
+    test('unknown trip id is a typed error', () async {
+      await expectLater(makeController().generate('ghost-trip'), throwsA(isA<TripNotFoundError>()));
+    });
+
+    test('DRAFT trip becomes UPCOMING on first generation', () async {
+      final trip = await makeTrip(status: 'DRAFT');
+      await makeController().generate(trip.id);
+      final stored = await TripRepository(db).getById(trip.id);
+      expect(stored!.status, 'UPCOMING');
+    });
+
+    test('prior-plan mismatch falls back to a fresh solve', () async {
+      final trip = await makeTrip(status: 'ACTIVE');
+      await seedPlan(
+        trip.id,
+        locked: true,
+        blocks: [blk(depMs, depMs + hourMs, 'SEEK_LIGHT', 'GROUND_DAY', 'seek_light')],
+      );
+      var calls = 0;
+      Future<eng.SegmentedPlanResult> flaky(eng.SolverInput input) async {
+        calls++;
+        if (calls == 1 && input.priorPlan != null) {
+          throw eng.PriorPlanMismatchError('test mismatch');
+        }
+        return await fakeSolver(input);
+      }
+
+      final controller = PlanController(
+        tripRepository: TripRepository(db),
+        profileRepository: ProfileRepository(db),
+        planRepository: PlanRepository(db),
+        airportRepository: AirportRepository(airportDb),
+        nowUtcMs: () => clockMs,
+        solve: flaky,
+      );
+
+      final outcome = await controller.generate(trip.id, confirmRegenerate: true);
+      expect(calls, 2);
+      expect(outcome.plans, hasLength(1));
+    });
+
+    test('regenerating an ACTIVE locked plan requires confirm', () async {
+      final trip = await makeTrip(status: 'ACTIVE');
+      final first = await makeController().generate(trip.id);
+      expect(first.plans.single.settingsLocked, 1);
+      final firstId = first.plans.single.id;
+
+      await expectLater(
+        makeController().generate(trip.id),
+        throwsA(isA<LockedPlanRegenerationRequiredError>()),
+      );
+      var currents = await PlanRepository(db).getCurrentPlans(trip.id);
+      expect(currents.single.id, firstId);
+
+      final second = await makeController().generate(trip.id, confirmRegenerate: true);
+      expect(second.plans.single.id, isNot(firstId));
+      currents = await PlanRepository(db).getCurrentPlans(trip.id);
+      expect(currents.single.id, second.plans.single.id);
+    });
+  });
+
+  group('computeNowView', () {
+    final t0 = depMs;
+
+    test('current and next primaries around now', () {
+      final blocks = [
+        rowBlock(t0, t0 + hourMs, 'SEEK_LIGHT'),
+        rowBlock(t0 + hourMs, t0 + 2 * hourMs, 'SLEEP'),
+        // Overlay markers never become the Now current/next.
+        rowBlock(t0, t0, 'MELATONIN', priority: 2),
+      ];
+      final view = computeNowView(blocks, t0 + hourMs ~/ 2);
+      expect(view.current?.actionType, 'SEEK_LIGHT');
+      expect(view.next?.actionType, 'SLEEP');
+      expect(view.finished, isFalse);
+    });
+
+    test('before the horizon: no current, next upcoming', () {
+      final view = computeNowView([rowBlock(t0, t0 + hourMs, 'SEEK_LIGHT')], t0 - hourMs);
+      expect(view.current, isNull);
+      expect(view.next?.actionType, 'SEEK_LIGHT');
+      expect(view.finished, isFalse);
+    });
+
+    test('after the horizon: finished', () {
+      final view = computeNowView([rowBlock(t0, t0 + hourMs, 'SEEK_LIGHT')], t0 + hourMs);
+      expect(view.current, isNull);
+      expect(view.next, isNull);
+      expect(view.finished, isTrue);
+    });
+
+    test('empty plan', () {
+      final view = computeNowView(const [], t0);
+      expect(view.current, isNull);
+      expect(view.next, isNull);
+      expect(view.finished, isFalse);
+    });
+  });
+
+  group('displayOffsetMin / formatDisplayTime (FR-15)', () {
+    final legs = <LegSpan>[
+      (depUtcMs: depMs, arrUtcMs: depMs + 10 * hourMs, depTzOffsetMin: 330, arrTzOffsetMin: -480),
+      (
+        depUtcMs: depMs + 50 * hourMs,
+        arrUtcMs: depMs + 60 * hourMs,
+        depTzOffsetMin: -480,
+        arrTzOffsetMin: 330,
+      ),
+    ];
+
+    test('HOME and DESTINATION are fixed endpoint offsets', () {
+      expect(displayOffsetMin(mode: DisplayTzMode.home, utcMs: depMs, legs: legs), 330);
+      expect(displayOffsetMin(mode: DisplayTzMode.destination, utcMs: depMs, legs: legs), 330);
+      // Destination = final leg arrival offset.
+      expect(
+        displayOffsetMin(mode: DisplayTzMode.destination, utcMs: depMs, legs: [legs.first]),
+        -480,
+      );
+    });
+
+    test('AUTO interpolates in flight and uses ground-local offset', () {
+      // Before first departure: origin offset.
+      expect(displayOffsetMin(mode: DisplayTzMode.auto, utcMs: depMs - hourMs, legs: legs), 330);
+      // Mid-flight: linear interpolation 330 -> -480 at 50% = -75.
+      expect(
+        displayOffsetMin(mode: DisplayTzMode.auto, utcMs: depMs + 5 * hourMs, legs: legs),
+        -75,
+      );
+      // Layover: previous arrival offset.
+      expect(
+        displayOffsetMin(mode: DisplayTzMode.auto, utcMs: depMs + 20 * hourMs, legs: legs),
+        -480,
+      );
+      // After final arrival: final destination offset.
+      expect(
+        displayOffsetMin(mode: DisplayTzMode.auto, utcMs: depMs + 61 * hourMs, legs: legs),
+        330,
+      );
+    });
+
+    test('empty legs resolve to offset 0; label formatting is wall-clock', () {
+      expect(displayOffsetMin(mode: DisplayTzMode.auto, utcMs: depMs, legs: const []), 0);
+      expect(formatDisplayTime(depMs, 330), '2026-12-20 22:15');
+      expect(formatDisplayTime(depMs, -480), '2026-12-20 08:45');
+    });
+  });
+
+  group('guidance resolution (FR-16)', () {
+    GuidanceCard card(String text) => GuidanceCard(instruction: text, whyNow: 'w', tips: const []);
+
+    test('composite > guidance_code > action_type > null', () {
+      final cards = {
+        'SEEK_LIGHT_GROUND_DAY': card('composite'),
+        'seek_light': card('guidance'),
+        'SEEK_LIGHT': card('action'),
+      };
+      expect(
+        resolveGuidanceCard(
+          cards,
+          guidanceCode: 'seek_light',
+          actionType: 'SEEK_LIGHT',
+          contextEnv: 'GROUND_DAY',
+        )?.instruction,
+        'composite',
+      );
+      expect(
+        resolveGuidanceCard(
+          cards,
+          guidanceCode: 'seek_light',
+          actionType: 'SEEK_LIGHT',
+          contextEnv: 'IN_FLIGHT',
+        )?.instruction,
+        'guidance',
+      );
+      expect(
+        resolveGuidanceCard(
+          cards,
+          guidanceCode: 'other',
+          actionType: 'SEEK_LIGHT',
+          contextEnv: 'IN_FLIGHT',
+        )?.instruction,
+        'action',
+      );
+      expect(
+        resolveGuidanceCard(
+          cards,
+          guidanceCode: 'other',
+          actionType: 'NAP',
+          contextEnv: 'IN_FLIGHT',
+        ),
+        isNull,
+      );
+    });
+
+    test('parse defaults missing tips/fallback', () {
+      final parsed = parseGuidanceCards(
+        jsonEncode({
+          'cards': {
+            'x': {'instruction': 'Do it', 'why_now': 'Because'},
+          },
+        }),
+      );
+      expect(parsed['x']!.instruction, 'Do it');
+      expect(parsed['x']!.whyNow, 'Because');
+      expect(parsed['x']!.tips, isEmpty);
+      expect(parsed['x']!.fallback, isNull);
+    });
+  });
+
+  group('timeline widgets', () {
+    testWidgets('Now view shows current and next at fake clock', (tester) async {
+      clockMs = depMs + hourMs ~/ 2;
+      final trip = await makeTrip();
+      await seedPlan(
+        trip.id,
+        blocks: [
+          blk(depMs, depMs + hourMs, 'SEEK_LIGHT', 'GROUND_DAY', 'seek_light'),
+          blk(depMs + hourMs, depMs + 2 * hourMs, 'SLEEP', 'GROUND_NIGHT', 'sleep_dark_fallback'),
+        ],
+      );
+
+      await pumpPlan(tester, trip);
+
+      expect(byId('now_current_action'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: byId('now_current_action'),
+          matching: find.textContaining('SEEK_LIGHT'),
+        ),
+        findsWidgets,
+      );
+      expect(
+        find.descendant(of: byId('now_next_action'), matching: find.textContaining('SLEEP')),
+        findsWidgets,
+      );
+      expect(byId('timeline_list'), findsOneWidget);
+      expect(byId('tz_toggle'), findsOneWidget);
+    });
+
+    testWidgets('finished plan shows completion state', (tester) async {
+      clockMs = depMs + 3 * hourMs;
+      final trip = await makeTrip();
+      await seedPlan(
+        trip.id,
+        blocks: [blk(depMs, depMs + hourMs, 'SEEK_LIGHT', 'GROUND_DAY', 'seek_light')],
+      );
+
+      await pumpPlan(tester, trip);
+
+      expect(
+        find.descendant(
+          of: byId('now_current_action'),
+          matching: find.textContaining('Plan complete'),
+        ),
+        findsWidgets,
+      );
+    });
+
+    testWidgets('TZ toggle re-labels times without changing block UTC', (tester) async {
+      clockMs = depMs - 2 * hourMs;
+      final trip = await makeTrip();
+      final plan = await seedPlan(
+        trip.id,
+        blocks: [blk(depMs, depMs + hourMs, 'SEEK_LIGHT', 'GROUND_DAY', 'seek_light')],
+      );
+      final before = (await PlanRepository(db).getPlanBlocks(plan.id)).single.startUtcMs;
+
+      await pumpPlan(tester, trip);
+      // AUTO at the departure instant = origin offset (+05:30): 22:15.
+      expect(find.textContaining('2026-12-20 22:15'), findsWidgets);
+
+      await tester.tap(find.text('Destination time').first);
+      await settle(tester);
+      expect(find.textContaining('2026-12-20 08:45'), findsWidgets);
+
+      final after = (await PlanRepository(db).getPlanBlocks(plan.id)).single.startUtcMs;
+      expect(after, before);
+      expect(after, depMs);
+    });
+
+    testWidgets('tapping a SLEEP block opens guidance with FR-10 fallback', (tester) async {
+      clockMs = depMs - hourMs;
+      final trip = await makeTrip();
+      await seedPlan(
+        trip.id,
+        blocks: [blk(depMs, depMs + 2 * hourMs, 'SLEEP', 'GROUND_NIGHT', 'sleep_dark_fallback')],
+      );
+
+      await pumpPlan(tester, trip);
+      await tapId(tester, 'timeline_block_0');
+      await pumpUntilFound(tester, find.textContaining('Sleep now in a dark, cool room'));
+
+      expect(byId('block_detail_sheet'), findsOneWidget);
+      // Composite SLEEP_GROUND_NIGHT wins over the generic engine code.
+      expect(find.textContaining('Sleep now in a dark, cool room'), findsOneWidget);
+      expect(find.textContaining('Why now?'), findsOneWidget);
+      expect(find.textContaining(fr10FallbackText), findsWidgets);
+    });
+
+    testWidgets('missing guidance card shows honest unavailable + FR-10 for SLEEP', (tester) async {
+      clockMs = depMs - hourMs;
+      final trip = await makeTrip();
+      await seedPlan(
+        trip.id,
+        blocks: [blk(depMs, depMs + hourMs, 'SLEEP', 'AIRPORT_TRANSIT', 'bogus_code')],
+      );
+
+      await pumpPlan(tester, trip);
+      await tapId(tester, 'timeline_block_0');
+      await pumpUntilFound(tester, find.textContaining('Guidance unavailable'));
+
+      expect(byId('block_detail_sheet'), findsOneWidget);
+      expect(find.textContaining('Guidance unavailable'), findsOneWidget);
+      expect(find.textContaining(fr10FallbackText), findsWidgets);
+    });
+
+    testWidgets('generate sheet confirms and persists a plan (fake solver)', (tester) async {
+      final trip = await makeTrip();
+
+      await pumpPlan(tester, trip, controller: makeController(fake: true));
+
+      // No current plan: the generate sheet is presented on arrival.
+      expect(byId('generate_confirm'), findsOneWidget);
+      expect(byId('settings_melatonin_toggle'), findsOneWidget);
+      expect(byId('settings_caffeine_toggle'), findsOneWidget);
+      expect(byId('settings_pre_travel_toggle'), findsOneWidget);
+      expect(byId('settings_naps_toggle'), findsOneWidget);
+
+      await tapId(tester, 'generate_confirm');
+
+      expect(byId('timeline_list'), findsOneWidget);
+      final currents = await PlanRepository(db).getCurrentPlans(trip.id);
+      expect(currents, hasLength(1));
+      final snapshot = jsonDecode(currents.single.profileSnapshotJson) as Map<String, dynamic>;
+      final toggles = snapshot['toggles'] as Map<String, dynamic>;
+      expect(toggles['use_melatonin'], isFalse);
+      expect(toggles['use_caffeine'], isTrue);
+    });
+
+    testWidgets('melatonin toggle without consent routes to consent sheet', (tester) async {
+      final trip = await makeTrip();
+
+      await pumpPlan(tester, trip, controller: makeController(fake: true));
+      await tapId(tester, 'settings_melatonin_toggle');
+      expect(find.textContaining('Melatonin safety check'), findsOneWidget);
+
+      await tapId(tester, 'consent_decline');
+      await tapId(tester, 'generate_confirm');
+
+      final currents = await PlanRepository(db).getCurrentPlans(trip.id);
+      expect(currents, hasLength(1));
+      final snapshot = jsonDecode(currents.single.profileSnapshotJson) as Map<String, dynamic>;
+      expect((snapshot['toggles'] as Map<String, dynamic>)['use_melatonin'], isFalse);
+    });
+
+    testWidgets('acknowledging consent enables melatonin for this plan', (tester) async {
+      final trip = await makeTrip();
+
+      await pumpPlan(tester, trip, controller: makeController(fake: true));
+      await tapId(tester, 'settings_melatonin_toggle');
+      await tapId(tester, 'consent_acknowledge');
+      await tapId(tester, 'generate_confirm');
+
+      final currents = await PlanRepository(db).getCurrentPlans(trip.id);
+      expect(currents, hasLength(1));
+      final snapshot = jsonDecode(currents.single.profileSnapshotJson) as Map<String, dynamic>;
+      expect((snapshot['toggles'] as Map<String, dynamic>)['use_melatonin'], isTrue);
+      expect((await ProfileRepository(db).getSingle())!.melatoninConsentUtc, isNotNull);
+    });
+
+    testWidgets('missing airport surfaces typed error in sheet, no plan saved', (tester) async {
+      final ghostLeg = ResolvedLeg(
+        originIata: 'BLR',
+        destIata: 'ZZZ',
+        depIanaTz: 'Asia/Kolkata',
+        depWall: '2026-12-20T22:15',
+        arrIanaTz: 'UTC',
+        arrWall: '2026-12-21T10:00',
+        depUtcMs: depMs,
+        arrUtcMs: depMs + 12 * hourMs,
+        depTzOffsetMin: 330,
+        arrTzOffsetMin: 0,
+        tzdataVersion: bundledTzdataVersion,
+      );
+      final trip = await makeTrip(legs: [ghostLeg]);
+
+      await pumpPlan(tester, trip);
+      await tapId(tester, 'generate_confirm');
+
+      expect(byId('generate_error'), findsOneWidget);
+      expect(find.textContaining('ZZZ'), findsWidgets);
+      expect(await PlanRepository(db).getCurrentPlans(trip.id), isEmpty);
+    });
+
+    testWidgets('regenerating a locked ACTIVE plan: cancel keeps old plan', (tester) async {
+      final trip = await makeTrip(status: 'ACTIVE');
+      final seeded = await seedPlan(
+        trip.id,
+        locked: true,
+        blocks: [blk(depMs, depMs + hourMs, 'SEEK_LIGHT', 'GROUND_DAY', 'seek_light')],
+      );
+
+      await pumpPlan(tester, trip);
+      await tapId(tester, 'regenerate_plan');
+      expect(find.text('Regenerate from now?'), findsOneWidget);
+
+      await tapId(tester, 'regenerate_cancel');
+      var currents = await PlanRepository(db).getCurrentPlans(trip.id);
+      expect(currents.single.id, seeded.id);
+
+      // Confirming opens the settings sheet; cancelling it also keeps plan.
+      await tapId(tester, 'regenerate_plan');
+      await tapId(tester, 'regenerate_confirm');
+      expect(byId('generate_confirm'), findsOneWidget);
+      await tapId(tester, 'generate_cancel');
+      currents = await PlanRepository(db).getCurrentPlans(trip.id);
+      expect(currents.single.id, seeded.id);
+    });
+  });
+}

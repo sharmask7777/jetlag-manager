@@ -8,6 +8,8 @@ environment:
   flutter: ">=3.50.0"
 
 dependencies:
+  circadian_engine:
+    path: packages/circadian_engine
   dio: ^5.7.0
   drift: ^2.22.0
   flutter:

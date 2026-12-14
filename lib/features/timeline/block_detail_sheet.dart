@@ -1,0 +1,155 @@
+import 'dart:convert';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:jetlag_manager/data/db/app_database.dart';
+import 'package:material_ui/material_ui.dart';
+
+/// Exact FR-10 dark-fallback string (spec FR-10; engine `post_pass.dart`
+/// carries the same constant). Every SLEEP detail sheet shows it.
+const String fr10FallbackText = 'If unable to sleep, remain in darkness / keep eye mask on';
+
+/// Asset path of the bundled English guidance copy (FR-16).
+const String guidanceAssetPath = 'assets/copy/guidance_cards_en.json';
+
+/// One education card from the guidance JSON: behavioural instruction,
+/// physiological rationale ("Why now?"), practical tips, and the optional
+/// explicit fallback (carried by SLEEP cards, FR-10).
+final class GuidanceCard {
+  const new({required this.instruction, required this.whyNow, required this.tips, this.fallback});
+
+  final String instruction;
+  final String whyNow;
+  final List<String> tips;
+  final String? fallback;
+}
+
+/// Parses the guidance asset JSON (`{"cards": {...}}`).
+Map<String, GuidanceCard> parseGuidanceCards(String source) {
+  final decoded = jsonDecode(source) as Map<String, dynamic>;
+  final cards = decoded['cards'] as Map<String, dynamic>? ?? const {};
+  return {
+    for (final entry in cards.entries) entry.key: _parseCard(entry.value as Map<String, dynamic>),
+  };
+}
+
+GuidanceCard _parseCard(Map<String, dynamic> json) {
+  return GuidanceCard(
+    instruction: json['instruction'] as String? ?? '',
+    whyNow: json['why_now'] as String? ?? '',
+    tips: [for (final tip in json['tips'] as List<dynamic>? ?? const []) tip as String],
+    fallback: json['fallback'] as String?,
+  );
+}
+
+/// Guidance resolution per the asset `_meta` contract, applied in order:
+/// 1. context-specific composite key `<ACTION_TYPE>_<CONTEXT_ENV>`;
+/// 2. the exact engine `guidanceCode`; 3. the uppercase action type.
+/// Returns null when no card matches (the sheet then says so honestly).
+GuidanceCard? resolveGuidanceCard(
+  Map<String, GuidanceCard> cards, {
+  required String guidanceCode,
+  required String actionType,
+  required String contextEnv,
+}) {
+  return cards['${actionType}_$contextEnv'] ?? cards[guidanceCode] ?? cards[actionType];
+}
+
+/// Bundled guidance cards (FR-16), loaded once from the asset bundle.
+final guidanceCardsProvider = FutureProvider<Map<String, GuidanceCard>>((ref) async {
+  // cache: false — the provider itself memoizes per scope; bypassing the
+  // asset bundle's string cache avoids futures created in a previous
+  // (test) zone being replayed into a new one.
+  final source = await rootBundle.loadString(guidanceAssetPath, cache: false);
+  return parseGuidanceCards(source);
+});
+
+/// The FR-10 fallback to display for a SLEEP block: the card's own fallback
+/// when present, else the exact spec string. Non-SLEEP blocks show none.
+String? sleepFallbackFor(ActionBlock block, GuidanceCard? card) {
+  if (block.actionType != 'SLEEP') {
+    return null;
+  }
+  return card?.fallback ?? fr10FallbackText;
+}
+
+/// Tap-to-learn detail sheet (FR-16): instruction, rationale and tips for
+/// one persisted block. SLEEP blocks always carry the FR-10 fallback text
+/// (FR-10); a missing card renders an honest "unavailable" message.
+class BlockDetailSheet extends ConsumerWidget {
+  const new({required this.block, super.key});
+
+  final ActionBlock block;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final cardsAsync = ref.watch(guidanceCardsProvider);
+    return Semantics(
+      identifier: 'block_detail_sheet',
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: SingleChildScrollView(
+          child: cardsAsync.when(
+            loading: () => const Text('Loading guidance…'),
+            error: (error, stackTrace) => _unavailable(context, null),
+            data: (cards) {
+              final card = resolveGuidanceCard(
+                cards,
+                guidanceCode: block.guidanceCode,
+                actionType: block.actionType,
+                contextEnv: block.contextEnv,
+              );
+              return card == null ? _unavailable(context, null) : _content(context, card);
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _unavailable(BuildContext context, GuidanceCard? card) {
+    final fallback = sleepFallbackFor(block, card);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(block.actionType, style: Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height: 12),
+        const Text('Guidance unavailable for this action yet.'),
+        if (fallback != null) ...[const SizedBox(height: 12), Text(fallback)],
+      ],
+    );
+  }
+
+  Widget _content(BuildContext context, GuidanceCard card) {
+    final fallback = sleepFallbackFor(block, card);
+    final showFallback = fallback != null && !card.tips.contains(fallback);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(block.actionType, style: Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height: 12),
+        Text(card.instruction),
+        const SizedBox(height: 16),
+        Text('Why now?', style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 8),
+        Text(card.whyNow),
+        if (card.tips.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          Text('Tips', style: Theme.of(context).textTheme.titleMedium),
+          for (final tip in card.tips) Text('• $tip'),
+        ],
+        if (showFallback) ...[const SizedBox(height: 16), Text(fallback)],
+      ],
+    );
+  }
+}
+
+/// Opens [BlockDetailSheet] for [block] as a modal bottom sheet (FR-16).
+Future<void> showBlockDetail(BuildContext context, ActionBlock block) {
+  return showModalBottomSheet<void>(
+    context: context,
+    builder: (context) => BlockDetailSheet(block: block),
+  );
+}

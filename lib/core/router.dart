@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:jetlag_manager/core/providers.dart';
 import 'package:jetlag_manager/features/onboarding/onboarding_screen.dart';
 import 'package:jetlag_manager/features/placeholder_screens.dart';
+import 'package:jetlag_manager/features/timeline/timeline_screen.dart';
 import 'package:jetlag_manager/features/trip_builder/trip_builder_screen.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -19,9 +20,9 @@ typedef HasProfile = Future<bool> Function();
 ///   until one is saved, because trips/plans/surveys hang off the profile;
 /// - `/trips` is the Task 9 trips list; `/trips/new` creates and
 ///   `/trips/:id` edits a trip (Task 9 trip builder);
-/// - `/trips/:id/plan` and `/survey/:planId` are inert placeholder screens
-///   until Tasks 10 (plan/timeline) and 13 (survey) replace them — see
-///   `placeholder_screens.dart`.
+/// - `/trips/:id/plan` is the Task 10 plan screen (Now view + full timeline
+///   + generation sheet) and `/survey/:planId` is an inert placeholder until
+///   Task 13 replaces it — see `placeholder_screens.dart`.
 GoRouter createAppRouter({required HasProfile hasProfile, String initialLocation = '/'}) {
   return GoRouter(
     initialLocation: initialLocation,
@@ -45,7 +46,7 @@ GoRouter createAppRouter({required HasProfile hasProfile, String initialLocation
       ),
       GoRoute(
         path: '/trips/:id/plan',
-        builder: (context, state) => TripPlanScreen(tripId: state.pathParameters['id']!),
+        builder: (context, state) => TimelineScreen(tripId: state.pathParameters['id']!),
       ),
       GoRoute(
         path: '/survey/:planId',

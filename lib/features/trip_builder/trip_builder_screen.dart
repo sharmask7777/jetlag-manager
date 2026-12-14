@@ -13,9 +13,9 @@ import 'package:material_ui/material_ui.dart';
 /// Layover length that splits a trip into distinct segments (FR-05):
 /// strictly greater than 36 h splits; exactly 36 h does not. Mirrors the
 /// engine's `segmentSplitLayoverMs` (Task 4/5 `trip_segments.dart`): the
-/// root package has no engine dependency yet (Task 10 wires the solver),
-/// so the builder recomputes the same labels for its preview from the
-/// legs it already holds — persistence stays trip+legs only, no plan rows.
+/// builder recomputes the same labels for its preview from the legs it
+/// already holds — persistence here stays trip+legs only, no plan rows
+/// (plan generation is Task 10's `PlanController`).
 const int segmentSplitLayoverMs = 36 * Duration.millisecondsPerHour;
 
 /// Per-leg FR-05 segment labels (`OUTBOUND` / `STOPOVER` / `HOMEBOUND`) for
@@ -122,8 +122,9 @@ final class _SavedLeg {
 ///
 /// The home timezone defaults to the device zone when it reports an IANA
 /// name, else `UTC` (the profile schema carries no home-tz field), and is
-/// always editable. `trip_generate_plan` only navigates to the Task 10
-/// plan route for an already-saved trip — it never fakes generation here.
+/// always editable. `trip_generate_plan` navigates to the plan route
+/// (`/trips/:id/plan`, Task 10) for an already-saved trip; that screen
+/// presents the generate-confirm sheet when no current plan exists.
 class TripBuilderScreen extends ConsumerStatefulWidget {
   const new({this.tripId, super.key});
 

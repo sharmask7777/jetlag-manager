@@ -113,6 +113,13 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.0.4"
+  circadian_engine:
+    dependency: "direct main"
+    description:
+      path: "packages/circadian_engine"
+      relative: true
+    source: path
+    version: "0.1.0"
   cli_util:
     dependency: transitive
     description:

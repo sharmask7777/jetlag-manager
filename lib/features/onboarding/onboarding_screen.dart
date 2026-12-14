@@ -15,8 +15,8 @@ const under18NoticeText =
     'medical advice.';
 
 /// Chronotype bands (FR-01), mirroring the `user_profiles.chronotype` CHECK.
-/// Kept local to the app layer: the root package deliberately has no engine
-/// dependency (see Task 7), and the DB stores these strings verbatim.
+/// Kept local to the app layer (the DB stores these strings verbatim);
+/// `PlanController` maps them onto the engine enums at generation time.
 enum ChronotypeChoice {
   extremeMorning(dbValue: 'EXTREME_MORNING', label: 'Extreme morning'),
   moderateMorning(dbValue: 'MODERATE_MORNING', label: 'Moderate morning'),

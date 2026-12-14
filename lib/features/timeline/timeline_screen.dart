@@ -1,0 +1,434 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:jetlag_manager/core/plan_controller.dart';
+import 'package:jetlag_manager/core/providers.dart';
+import 'package:jetlag_manager/data/db/app_database.dart';
+import 'package:jetlag_manager/data/repositories/profile_repository.dart';
+import 'package:jetlag_manager/features/timeline/block_detail_sheet.dart';
+import 'package:jetlag_manager/features/timeline/generate_plan_sheet.dart';
+import 'package:jetlag_manager/features/timeline/now_view.dart';
+import 'package:material_ui/material_ui.dart';
+
+/// Display-zone modes for timeline clock labels (FR-15), mirroring the
+/// `user_profiles.display_tz_mode` CHECK.
+enum DisplayTzMode {
+  home(dbValue: 'HOME', label: 'Home time'),
+  destination(dbValue: 'DESTINATION', label: 'Destination time'),
+  auto(dbValue: 'AUTO', label: 'Auto');
+
+  new({required this.dbValue, required this.label});
+
+  final String dbValue;
+  final String label;
+
+  /// Parses a persisted mode string; unknown values fall back to AUTO.
+  static DisplayTzMode fromDbValue(String value) {
+    return DisplayTzMode.values.firstWhere(
+      (mode) => mode.dbValue == value,
+      orElse: () => DisplayTzMode.auto,
+    );
+  }
+}
+
+/// One leg's UTC span + endpoint offsets (the AUTO interpolation inputs).
+typedef LegSpan = ({int depUtcMs, int arrUtcMs, int depTzOffsetMin, int arrTzOffsetMin});
+
+/// The UTC offset (minutes) used to label [utcMs] in [mode] (FR-15):
+///
+/// * HOME: the first leg's departure offset (home).
+/// * DESTINATION: the final leg's arrival offset.
+/// * AUTO: while in flight, linear interpolation between that leg's
+///   departure and arrival offsets by flight progress ("Auto (In-Flight
+///   Interpolated)", §9a); on the ground, the offset of where the traveller
+///   currently is — origin before the first departure, the previous leg's
+///   arrival airport during a layover, the final destination afterwards.
+///
+/// Labels only: block UTC instants are never altered by the mode.
+int displayOffsetMin({
+  required DisplayTzMode mode,
+  required int utcMs,
+  required List<LegSpan> legs,
+}) {
+  if (legs.isEmpty) {
+    return 0;
+  }
+  return switch (mode) {
+    DisplayTzMode.home => legs.first.depTzOffsetMin,
+    DisplayTzMode.destination => legs.last.arrTzOffsetMin,
+    DisplayTzMode.auto => _autoOffsetMin(utcMs, legs),
+  };
+}
+
+int _autoOffsetMin(int utcMs, List<LegSpan> legs) {
+  for (var i = 0; i < legs.length; i++) {
+    final leg = legs[i];
+    if (utcMs < leg.depUtcMs) {
+      return i == 0 ? leg.depTzOffsetMin : legs[i - 1].arrTzOffsetMin;
+    }
+    if (utcMs <= leg.arrUtcMs) {
+      final progress = (utcMs - leg.depUtcMs) / (leg.arrUtcMs - leg.depUtcMs);
+      final offset = leg.depTzOffsetMin + (leg.arrTzOffsetMin - leg.depTzOffsetMin) * progress;
+      return offset.round();
+    }
+  }
+  return legs.last.arrTzOffsetMin;
+}
+
+/// Formats [utcMs] shifted by [offsetMin] as `YYYY-MM-DD HH:mm` (a label
+/// projection of the instant; the instant itself is unchanged).
+String formatDisplayTime(int utcMs, int offsetMin) {
+  final shifted = DateTime.fromMillisecondsSinceEpoch(
+    utcMs + offsetMin * Duration.millisecondsPerMinute,
+    isUtc: true,
+  );
+  String two(int value) => value.toString().padLeft(2, '0');
+  return '${shifted.year}-${two(shifted.month)}-${two(shifted.day)} '
+      '${two(shifted.hour)}:${two(shifted.minute)}';
+}
+
+/// Plan screen for `/trips/:id/plan` (FR-02/FR-15/FR-16): Now view + full
+/// stitched timeline over the trip's current per-segment plans, the
+/// HOME/DESTINATION/AUTO label toggle, tap-to-learn block details, and
+/// plan (re)generation through the FR-02-confirming generate sheet — which
+/// is presented automatically when the trip has no current plan yet (the
+/// `trip_generate_plan` button in the trip builder lands here).
+class TimelineScreen extends ConsumerStatefulWidget {
+  const new({required this.tripId, super.key});
+
+  final String tripId;
+
+  @override
+  ConsumerState<TimelineScreen> createState() => _TimelineScreenState();
+}
+
+class _TimelineScreenState extends ConsumerState<TimelineScreen> {
+  bool _loading = true;
+  bool _loadError = false;
+  bool _tripMissing = false;
+  bool _tzInitialised = false;
+  bool _generateSheetShown = false;
+  Trip? _trip;
+  UserProfile? _profile;
+  List<FlightLeg> _legs = const [];
+  List<CircadianPlan> _plans = const [];
+  List<ActionBlock> _blocks = const [];
+  DisplayTzMode _tzMode = DisplayTzMode.auto;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  List<LegSpan> get _spans => [
+    for (final leg in _legs)
+      (
+        depUtcMs: leg.depUtcMs,
+        arrUtcMs: leg.arrUtcMs,
+        depTzOffsetMin: leg.depTzOffsetMin,
+        arrTzOffsetMin: leg.arrTzOffsetMin,
+      ),
+  ];
+
+  /// `START → END` label for [block] in the active display zone. The end
+  /// instant gets its own AUTO offset (in-flight interpolation is per
+  /// instant); the stored UTC instants are untouched.
+  String _labelFor(ActionBlock block) {
+    final startOffset = displayOffsetMin(mode: _tzMode, utcMs: block.startUtcMs, legs: _spans);
+    final endOffset = displayOffsetMin(mode: _tzMode, utcMs: block.endUtcMs, legs: _spans);
+    return '${formatDisplayTime(block.startUtcMs, startOffset)} → '
+        '${formatDisplayTime(block.endUtcMs, endOffset)}';
+  }
+
+  Future<void> _load() async {
+    try {
+      final trip = await ref.read(tripRepositoryProvider).getById(widget.tripId);
+      if (!mounted) {
+        return;
+      }
+      if (trip == null) {
+        setState(() {
+          _tripMissing = true;
+          _loading = false;
+        });
+        return;
+      }
+      final profileRepo = ref.read(profileRepositoryProvider);
+      final profile = await profileRepo.get(trip.profileId) ?? await profileRepo.getSingle();
+      final legs = await ref.read(tripRepositoryProvider).getLegsForTrip(widget.tripId);
+      final planRepo = ref.read(planRepositoryProvider);
+      final plans = await planRepo.getCurrentPlans(widget.tripId);
+      final blocks = <ActionBlock>[];
+      for (final plan in plans) {
+        blocks.addAll(await planRepo.getPlanBlocks(plan.id));
+      }
+      blocks.sort((a, b) {
+        final byStart = a.startUtcMs.compareTo(b.startUtcMs);
+        return byStart != 0 ? byStart : a.priority.compareTo(b.priority);
+      });
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _trip = trip;
+        _profile = profile;
+        _legs = legs;
+        _plans = plans;
+        _blocks = blocks;
+        _loading = false;
+        if (!_tzInitialised) {
+          _tzMode = DisplayTzMode.fromDbValue(profile?.displayTzMode ?? 'AUTO');
+          _tzInitialised = true;
+        }
+      });
+      if (plans.isEmpty && !_generateSheetShown) {
+        _generateSheetShown = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            unawaited(_openGenerateSheet());
+          }
+        });
+      }
+    } on Object {
+      if (mounted) {
+        setState(() {
+          _loadError = true;
+          _loading = false;
+        });
+      }
+    }
+  }
+
+  /// Persists an acknowledged melatonin consent (FR-12) on the profile row,
+  /// preserving all other fields (including the melatonin default toggle —
+  /// consent is an acknowledgement, not a default).
+  Future<void> _stampConsent(int consentMs) async {
+    final profile = _profile;
+    if (profile == null) {
+      return;
+    }
+    await ref
+        .read(profileRepositoryProvider)
+        .upsert(
+          ProfileUpsert(
+            id: profile.id,
+            sleepStartMin: profile.sleepStartMin,
+            sleepEndMin: profile.sleepEndMin,
+            chronotype: profile.chronotype,
+            ageYears: profile.ageYears,
+            sex: profile.sex,
+            caffeineMetabolism: profile.caffeineMetabolism,
+            defaultUseMelatonin: profile.defaultUseMelatonin == 1,
+            melatoninConsentUtc: consentMs,
+            defaultUseCaffeine: profile.defaultUseCaffeine == 1,
+            defaultUsePreTravel: profile.defaultUsePreTravel == 1,
+            defaultUseNaps: profile.defaultUseNaps == 1,
+            displayTzMode: profile.displayTzMode,
+          ),
+        );
+  }
+
+  /// Maps controller failures to sheet-facing messages; returns null on
+  /// success. The typed errors keep their specifics (missing IATA, consent).
+  Future<String?> _generate(PlanSettings settings, {required bool confirmRegenerate}) async {
+    try {
+      await ref
+          .read(planControllerProvider)
+          .generate(widget.tripId, settings: settings, confirmRegenerate: confirmRegenerate);
+      return null;
+    } on MissingAirportError catch (error) {
+      return 'Airport data is missing for ${error.iata}. That leg cannot be planned yet.';
+    } on MelatoninConsentRequiredError {
+      return 'Melatonin needs the safety acknowledgement first. Edit your profile to continue.';
+    } on LockedPlanRegenerationRequiredError {
+      return 'This plan is locked. Confirm regeneration from now to replace it.';
+    } on Object {
+      return 'Could not generate the plan. Please try again.';
+    }
+  }
+
+  Future<void> _openGenerateSheet({bool confirmRegenerate = false}) async {
+    final profile = _profile;
+    if (!mounted || profile == null) {
+      return;
+    }
+    final generated = await showGeneratePlanSheet(
+      context,
+      profile: profile,
+      nowUtcMs: ref.read(nowUtcMsProvider),
+      onConsentGranted: _stampConsent,
+      onGenerate: (settings) => _generate(settings, confirmRegenerate: confirmRegenerate),
+    );
+    if (generated == true && mounted) {
+      await _load();
+    }
+  }
+
+  /// Regeneration entry point. A locked current plan (FR-02) first asks
+  /// "Regenerate from now?"; cancelling keeps the current plan untouched.
+  Future<void> _onRegenerateTap() async {
+    final locked = _plans.any((plan) => plan.settingsLocked == 1);
+    if (!locked) {
+      await _openGenerateSheet();
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Regenerate from now?'),
+        content: const Text(
+          "This plan's settings are locked. Regenerating replaces it with a "
+          'fresh plan computed from now with the settings you choose.',
+        ),
+        actions: [
+          Semantics(
+            identifier: 'regenerate_cancel',
+            child: TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Cancel'),
+            ),
+          ),
+          Semantics(
+            identifier: 'regenerate_confirm',
+            child: FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Regenerate'),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && mounted) {
+      await _openGenerateSheet(confirmRegenerate: true);
+    }
+  }
+
+  Widget _tzToggle() {
+    return Semantics(
+      identifier: 'tz_toggle',
+      child: SegmentedButton<DisplayTzMode>(
+        segments: [
+          for (final mode in DisplayTzMode.values)
+            ButtonSegment<DisplayTzMode>(value: mode, label: Text(mode.label)),
+        ],
+        selected: {_tzMode},
+        onSelectionChanged: (selection) => setState(() => _tzMode = selection.first),
+      ),
+    );
+  }
+
+  Widget _blockTile(int index) {
+    final block = _blocks[index];
+    return Semantics(
+      identifier: 'timeline_block_$index',
+      child: Card(
+        child: ListTile(
+          title: Text(block.actionType),
+          subtitle: Text('${_labelFor(block)} · ${block.contextEnv}'),
+          onTap: () => unawaited(showBlockDetail(context, block)),
+        ),
+      ),
+    );
+  }
+
+  Widget _emptyState() {
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Text('No plan yet for this trip.'),
+          const SizedBox(height: 16),
+          Semantics(
+            identifier: 'timeline_generate_plan',
+            child: FilledButton(
+              onPressed: () => unawaited(_openGenerateSheet()),
+              child: const Text('Generate plan'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _content() {
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+          child: NowView(
+            blocks: _blocks,
+            nowMs: ref.read(nowUtcMsProvider)(),
+            labelFor: _labelFor,
+            onTapBlock: (block) => unawaited(showBlockDetail(context, block)),
+          ),
+        ),
+        Align(
+          alignment: Alignment.centerRight,
+          child: Semantics(
+            identifier: 'regenerate_plan',
+            child: TextButton(
+              onPressed: () => unawaited(_onRegenerateTap()),
+              child: const Text('Regenerate plan'),
+            ),
+          ),
+        ),
+        Expanded(
+          child: Semantics(
+            identifier: 'timeline_list',
+            child: ListView.builder(
+              itemCount: _blocks.length,
+              itemBuilder: (context, index) => _blockTile(index),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return const Scaffold(body: Center(child: Text('Loading plan…')));
+    }
+    if (_tripMissing) {
+      return const Scaffold(body: Center(child: Text('Trip not found')));
+    }
+    if (_loadError) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Plan')),
+        body: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('Could not load this plan.'),
+              const SizedBox(height: 16),
+              Semantics(
+                identifier: 'timeline_load_retry',
+                child: FilledButton(
+                  onPressed: () {
+                    setState(() {
+                      _loading = true;
+                      _loadError = false;
+                    });
+                    unawaited(_load());
+                  },
+                  child: const Text('Retry'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    return Scaffold(
+      appBar: AppBar(title: Text(_trip?.title ?? 'Plan')),
+      body: Column(
+        children: [
+          Padding(padding: const EdgeInsets.fromLTRB(16, 16, 16, 0), child: _tzToggle()),
+          Expanded(child: _plans.isEmpty ? _emptyState() : _content()),
+        ],
+      ),
+    );
+  }
+}

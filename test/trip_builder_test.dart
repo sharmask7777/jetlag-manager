@@ -441,7 +441,9 @@ void main() {
       await tester.tap(find.text('New title'));
       await settle(tester);
       await tapId(tester, 'trip_generate_plan');
-      expect(find.textContaining('coming in Task 10'), findsOneWidget);
+      // Task 10: the plan screen presents the generate-confirm sheet when
+      // the trip has no current plan yet.
+      expect(byId('generate_confirm'), findsOneWidget);
     });
 
     testWidgets('generate plan button is disabled on the create screen', (tester) async {

@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:jetlag_manager/core/plan_controller.dart';
 import 'package:jetlag_manager/core/time/clock_skew_guard.dart';
 import 'package:jetlag_manager/data/db/airport_database.dart';
 // The drift row class for `clock_anchors` shares the name ClockAnchor with
@@ -42,6 +43,19 @@ final tripRepositoryProvider = Provider<TripRepository>(
 /// [appDatabaseProvider].
 final planRepositoryProvider = Provider<PlanRepository>(
   (ref) => PlanRepository(ref.watch(appDatabaseProvider)),
+);
+
+/// Plan generation (FR-02): loads trip/profile/legs, solves via the engine
+/// isolate facade and persists per-segment current plans. Wired to the
+/// repositories above and the injectable [nowUtcMsProvider] clock.
+final planControllerProvider = Provider<PlanController>(
+  (ref) => PlanController(
+    tripRepository: ref.watch(tripRepositoryProvider),
+    profileRepository: ref.watch(profileRepositoryProvider),
+    planRepository: ref.watch(planRepositoryProvider),
+    airportRepository: ref.watch(airportRepositoryProvider),
+    nowUtcMs: ref.watch(nowUtcMsProvider),
+  ),
 );
 
 /// Airport lookups over the bundled reference DB. Wired to
