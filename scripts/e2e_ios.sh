@@ -128,7 +128,13 @@ esac
 # (scripts/e2e_android.sh / verify_notifications.sh) pre-authorize fully.
 if [[ "${RUN_INTEGRATION}" == "1" ]]; then
   echo "==> integration_test (real app journey; notification_delivery excluded, see comment)"
-  mapfile -t INTEGRATION_TESTS < <(ls integration_test/*_test.dart | grep -v 'notification_delivery_test.dart$')
+  # Bash-3-compatible enumeration: stock macOS /bin/bash is 3.2, where
+  # bash4 array-read builtins do not exist (rc127 killed this leg in review).
+  INTEGRATION_TESTS=()
+  for f in integration_test/*_test.dart; do
+    [[ "${f}" == *notification_delivery_test.dart ]] && continue
+    INTEGRATION_TESTS+=("${f}")
+  done
   flutter test "${INTEGRATION_TESTS[@]}" -d "${SIM_UDID}" 2>&1 | tee build/e2e/integration-ios.log
   if [[ "${NOTIF_DELIVERY_IOS:-0}" == "1" ]]; then
     echo "==> notification_delivery_test (dedicated step; requires authorized sim — see comment above)"
