@@ -129,6 +129,38 @@ Future<void> tapId(WidgetTester tester, String id) async {
   await settle(tester);
 }
 
+/// Tolerates the v1.0.1 notification-permission explainer when it
+/// intercepts the first generate on a non-pre-granted device: if the
+/// explainer's Allow appears shortly after generate_confirm is tapped,
+/// tap it (the run then proceeds exactly as on a pre-granted device — the
+/// e2e scripts pm-grant Android up front, so this is a no-op there). Also
+/// taps the iOS system prompt's Allow if it surfaces. Bounded and
+/// best-effort: absence is the normal pre-granted case.
+Future<void> dismissExplainerIfPresent(WidgetTester tester) async {
+  final explainerAllow = byId('notification_explainer_allow');
+  final stopwatch = Stopwatch()..start();
+  while (explainerAllow.evaluate().isEmpty && stopwatch.elapsed < const Duration(seconds: 10)) {
+    await tester.pump(const Duration(milliseconds: 100));
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+  }
+  if (explainerAllow.evaluate().isEmpty) {
+    return;
+  }
+  await tester.tap(explainerAllow.first);
+  await settle(tester);
+  // iOS only: the OS authorization prompt follows the explainer's Allow.
+  final osAllow = find.text('Allow');
+  final promptWatch = Stopwatch()..start();
+  while (osAllow.evaluate().isEmpty && promptWatch.elapsed < const Duration(seconds: 5)) {
+    await tester.pump(const Duration(milliseconds: 100));
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+  }
+  if (osAllow.evaluate().isNotEmpty) {
+    await tester.tap(osAllow.first);
+    await settle(tester);
+  }
+}
+
 /// Types into the (keyed) text field carrying [key] = [text].
 Future<void> enterByKey(WidgetTester tester, String key, String text) async {
   final finder = find.descendant(
@@ -278,6 +310,9 @@ void main() {
     // The plan screen auto-presents the generate sheet when no plan exists.
     await pumpUntilFound(tester, byId('generate_confirm'));
     await tapId(tester, 'generate_confirm');
+    // Fresh installs without a pre-grant intercept here with the
+    // notification-permission explainer (v1.0.1); no-op when pre-granted.
+    await dismissExplainerIfPresent(tester);
     await pumpUntilFound(tester, byId('timeline_list'), timeout: const Duration(seconds: 120));
     expect(
       find.descendant(of: byId('now_current_action'), matching: find.textContaining('·')),

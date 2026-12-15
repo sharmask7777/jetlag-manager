@@ -49,12 +49,24 @@ if ! flutter build apk --debug; then
   flutter build apk --debug
 fi
 adb -s "${DEVICE_ID}" install -r "${APK}"
+# Pre-grant notifications (Task 4): a fresh install's first generate now
+# intercepts at the permission explainer (v1.0.1). Granting up front keeps
+# the Maestro/integration journeys on the generate_confirm path; the flows
+# also tolerate the explainer via optional taps. Grant survives -r installs,
+# and the reinstall below re-grants in case the test-variant install resets it.
+adb -s "${DEVICE_ID}" shell pm grant com.jetlagmanager.jetlag_manager android.permission.POST_NOTIFICATIONS || true
 
 if [[ "${RUN_INTEGRATION}" == "1" ]]; then
   echo "==> integration_test (real app journey)"
   flutter test integration_test -d "${DEVICE_ID}" 2>&1 | tee build/e2e/integration-android.log
   echo "==> reinstall real APK (integration_test overwrote it)"
   adb -s "${DEVICE_ID}" install -r "${APK}"
+# Pre-grant notifications (Task 4): a fresh install's first generate now
+# intercepts at the permission explainer (v1.0.1). Granting up front keeps
+# the Maestro/integration journeys on the generate_confirm path; the flows
+# also tolerate the explainer via optional taps. Grant survives -r installs,
+# and the reinstall below re-grants in case the test-variant install resets it.
+adb -s "${DEVICE_ID}" shell pm grant com.jetlagmanager.jetlag_manager android.permission.POST_NOTIFICATIONS || true
 fi
 
 run_flow() {
@@ -78,11 +90,17 @@ case "${SUITE}" in
     run_flow .maestro/full_timeline_tz.yaml \
       build/e2e/maestro-full-android.xml build/e2e/maestro-full-android
     ;;
+  visual)
+    run_flow .maestro/visual_plan.yaml \
+      build/e2e/maestro-visual-android.xml build/e2e/maestro-visual-android
+    ;;
   all)
     run_flow .maestro/smoke_onboarding_to_plan.yaml \
       build/e2e/maestro-smoke-android.xml build/e2e/maestro-smoke-android
     run_flow .maestro/full_timeline_tz.yaml \
       build/e2e/maestro-full-android.xml build/e2e/maestro-full-android
+    run_flow .maestro/visual_plan.yaml \
+      build/e2e/maestro-visual-android.xml build/e2e/maestro-visual-android
     ;;
   *)
     echo "unknown E2E_SUITE=${SUITE} (smoke|full|all)" >&2

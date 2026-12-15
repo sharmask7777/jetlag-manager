@@ -15,6 +15,16 @@
 # Maestro iOS run). Signed simulator builds (flutter run / flutter test /
 # plain flutter build ios --simulator) work.
 #
+# Notification permission (Task 4): `xcrun simctl privacy` has no
+# notifications service (calendar/contacts/location/photos/motion/... only),
+# so there is no CLI grant for the simulator — authorization persists
+# per-app across installs in the sim, and on a never-authorized sim the OS
+# prompt appears when the generation-time explainer is allowed. The Maestro
+# flows tolerate both (optional explainer-Allow and system-Allow taps) and
+# the integration journey's generation path fails open. If a run ever hangs
+# on the system prompt, allow it once by hand in the Simulator GUI; the sim
+# remembers the choice for that app identity.
+#
 # Artifacts land in build/e2e/.
 set -euo pipefail
 

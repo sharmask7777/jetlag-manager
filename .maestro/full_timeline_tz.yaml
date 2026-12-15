@@ -159,10 +159,18 @@ name: Full timeline timezone toggle
     timeout: 60000
 - tapOn:
     id: "generate_confirm"
+# The plan opens in Visual mode (v1.0.1 default); timeline_list only
+# exists in List mode, so switch views before asserting list ids.
+- extendedWaitUntil:
+    visible:
+      id: "plan_visual_grid"
+    timeout: 120000
+- tapOn:
+    id: "plan_view_toggle_list"
 - extendedWaitUntil:
     visible:
       id: "timeline_list"
-    timeout: 120000
+    timeout: 60000
 - assertVisible:
     id: "timeline_block_0"
 - takeScreenshot: "tz_before_home"

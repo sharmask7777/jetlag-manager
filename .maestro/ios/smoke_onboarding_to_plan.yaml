@@ -159,14 +159,22 @@ tags:
 - takeScreenshot: "smoke_generate_sheet_ios"
 - tapOn:
     id: "generate_confirm"
+# The plan opens in Visual mode (v1.0.1 default); timeline_list only
+# exists in List mode, so switch views before asserting list ids.
 - extendedWaitUntil:
     visible:
-      id: "timeline_list"
+      id: "plan_visual_grid"
     timeout: 120000
 - waitForAnimationToEnd:
     timeout: 10000
 - assertVisible:
     id: "now_current_action"
+- tapOn:
+    id: "plan_view_toggle_list"
+- extendedWaitUntil:
+    visible:
+      id: "timeline_list"
+    timeout: 60000
 - assertVisible:
     id: "timeline_block_0"
 - takeScreenshot: "smoke_timeline_ios"
