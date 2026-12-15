@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io' show Platform;
+import 'dart:typed_data' show Uint8List;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -20,6 +21,35 @@ Finder byId(String id) =>
 
 String? labelOf(WidgetTester tester, Finder finder) =>
     tester.widget<Semantics>(finder).properties.label;
+
+/// Tolerant golden comparator (flutter_test docs pattern): passes when the
+/// pixel diff is within the precision tolerance. The day-row golden is
+/// rasterized on the developer Mac (macOS 27) but compared on the macos-15
+/// CI runner, whose rasterizer anti-aliases a handful of edge pixels
+/// differently (observed: 7px, 0.00% diff — no layout change). 1% absorbs
+/// that class of variance while any real PlanVisual change (geometry,
+/// colors, labels) moves orders of magnitude more pixels.
+final class _TolerantGoldenFileComparator extends LocalFileComparator {
+  new(super.testFile, {required this._precisionTolerance});
+
+  final double _precisionTolerance;
+
+  @override
+  Future<bool> compare(Uint8List imageBytes, Uri golden) async {
+    final result = await GoldenFileComparator.compareLists(
+      imageBytes,
+      await getGoldenBytes(golden),
+    );
+    final passed = result.passed || result.diffPercent <= _precisionTolerance;
+    if (passed) {
+      result.dispose();
+      return true;
+    }
+    final error = await generateFailureOutput(result, golden, basedir);
+    result.dispose();
+    throw FlutterError(error);
+  }
+}
 
 final int baseMs = DateTime.utc(2026, 12, 20).millisecondsSinceEpoch;
 const int hourMs = Duration.millisecondsPerHour;
@@ -480,6 +510,12 @@ void main() {
         nowMs: at(0, 9),
         tapped: <ActionBlock>[],
       );
+      final previousComparator = goldenFileComparator;
+      goldenFileComparator = _TolerantGoldenFileComparator(
+        Uri.parse('test/timeline/plan_visual_test.dart'),
+        precisionTolerance: 0.01,
+      );
+      addTearDown(() => goldenFileComparator = previousComparator);
       await expectLater(find.byType(PlanVisual), matchesGoldenFile('goldens/plan_visual_day.png'));
       // JETLAG_SKIP_GOLDENS=1 (CI ubuntu quality job): the golden was
       // rasterized on macOS, so it runs on the macos CI job instead —
