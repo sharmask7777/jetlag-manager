@@ -1,0 +1,603 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:jetlag_manager/core/providers.dart';
+import 'package:jetlag_manager/core/time/dst_validation.dart';
+import 'package:jetlag_manager/data/db/app_database.dart';
+import 'package:jetlag_manager/data/repositories/plan_repository.dart';
+import 'package:jetlag_manager/data/repositories/profile_repository.dart';
+import 'package:jetlag_manager/data/repositories/trip_repository.dart';
+import 'package:jetlag_manager/features/timeline/plan_visual.dart';
+import 'package:jetlag_manager/features/timeline/timeline_screen.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+Finder byId(String id) =>
+    find.byWidgetPredicate((widget) => widget is Semantics && widget.properties.identifier == id);
+
+String? labelOf(WidgetTester tester, Finder finder) =>
+    tester.widget<Semantics>(finder).properties.label;
+
+final int baseMs = DateTime.utc(2026, 12, 20).millisecondsSinceEpoch;
+const int hourMs = Duration.millisecondsPerHour;
+const int minMs = Duration.millisecondsPerMinute;
+
+int at(int dayOffset, int hour, [int minute = 0]) =>
+    baseMs + dayOffset * 24 * hourMs + hour * hourMs + minute * minMs;
+
+ActionBlock blk(
+  String id,
+  int startMs,
+  int endMs,
+  String type, {
+  int priority = 1,
+  String context = 'GROUND_DAY',
+}) {
+  return ActionBlock(
+    id: id,
+    planId: 'p1',
+    startUtcMs: startMs,
+    endUtcMs: endMs,
+    actionType: type,
+    priority: priority,
+    contextEnv: context,
+    guidanceCode: 'g_$type',
+  );
+}
+
+/// HOME-offset legs pinned at UTC so displayed times equal UTC times.
+List<LegSpan> utcLegs() => [
+  (
+    depUtcMs: baseMs - 24 * hourMs,
+    arrUtcMs: baseMs + 72 * hourMs,
+    depTzOffsetMin: 0,
+    arrTzOffsetMin: 0,
+  ),
+];
+
+Future<void> pumpVisual(
+  WidgetTester tester, {
+  required List<ActionBlock> blocks,
+  required int nowMs,
+  required List<ActionBlock> tapped,
+  int Function()? clock,
+  DisplayTzMode mode = DisplayTzMode.home,
+  List<LegSpan>? legs,
+  Brightness brightness = Brightness.light,
+}) async {
+  tester.view.physicalSize = const Size(800, 1200);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [nowUtcMsProvider.overrideWithValue(clock ?? () => nowMs)],
+      child: MaterialApp(
+        theme: ThemeData(brightness: brightness),
+        home: Scaffold(
+          body: PlanVisual(
+            blocks: blocks,
+            mode: mode,
+            legs: legs ?? utcLegs(),
+            nowUtcMs: nowMs,
+            onTapBlock: tapped.add,
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.pump();
+  await tester.pump();
+}
+
+/// X fraction of [finder]'s center within [trackFinder]'s rect.
+double centerFraction(WidgetTester tester, Finder trackFinder, Finder finder) {
+  final track = tester.getRect(trackFinder);
+  final center = tester.getCenter(finder);
+  return (center.dx - track.left) / track.width;
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  group('palette / labels / icons (pure)', () {
+    test('palette consts match the brief hex values', () {
+      expect(planSeekColor, const Color(0xFFF2B705));
+      expect(planAvoidColor, const Color(0xFF8A93A6));
+      expect(planSleepColor, const Color(0xFF26356E));
+      expect(planNapColor, const Color(0xFF7FA3C8));
+    });
+
+    test('light palette is solid; dark palette uses alpha adjustments', () {
+      expect(planActionColor('SEEK_LIGHT', Brightness.light), planSeekColor);
+      expect(planActionColor('AVOID_LIGHT', Brightness.light), planAvoidColor);
+      expect(planActionColor('SLEEP', Brightness.light), planSleepColor);
+      expect(planActionColor('NAP', Brightness.light), planNapColor);
+      expect(planActionColor('NEUTRAL', Brightness.light), Colors.transparent);
+      for (final type in ['SEEK_LIGHT', 'AVOID_LIGHT', 'SLEEP', 'NAP']) {
+        final dark = planActionColor(type, Brightness.dark);
+        expect(dark.a, lessThan(1), reason: '$type dark alpha');
+        expect(dark.a, greaterThan(0), reason: '$type dark alpha');
+      }
+      expect(planActionColor('NEUTRAL', Brightness.dark), Colors.transparent);
+      expect(planActionColor('UNKNOWN', Brightness.light), Colors.transparent);
+      expect(planActionColor('UNKNOWN', Brightness.dark), Colors.transparent);
+    });
+
+    test('pretty labels and icons cover every action type', () {
+      expect(planActionLabel('SEEK_LIGHT'), 'Seek light');
+      expect(planActionLabel('AVOID_LIGHT'), 'Avoid light');
+      expect(planActionLabel('SLEEP'), 'Sleep');
+      expect(planActionLabel('NAP'), 'Nap');
+      expect(planActionLabel('NEUTRAL'), 'Neutral');
+      expect(planActionLabel('MELATONIN'), 'Melatonin');
+      expect(planActionLabel('CAFFEINE_OK'), 'Caffeine OK');
+      expect(planActionLabel('CAFFEINE_CUTOFF'), 'Caffeine cutoff');
+      expect(planActionLabel('WHATEVER'), 'WHATEVER');
+
+      expect(planActionIcon('SEEK_LIGHT'), Icons.wb_sunny);
+      expect(planActionIcon('AVOID_LIGHT'), Icons.block);
+      expect(planActionIcon('SLEEP'), Icons.nightlight_round);
+      expect(planActionIcon('NAP'), Icons.bed);
+      expect(planActionIcon('NEUTRAL'), Icons.schedule);
+      expect(planActionIcon('MELATONIN'), Icons.medication);
+      expect(planActionIcon('CAFFEINE_OK'), Icons.coffee);
+      expect(planActionIcon('CAFFEINE_CUTOFF'), Icons.coffee_outlined);
+      expect(planActionIcon('WHATEVER'), Icons.schedule);
+    });
+
+    test('clamp helper: inverted segments get 2dp at max(start, prevEnd)', () {
+      final plain = clampSegmentExtent(startX: 100, endX: 200, previousEndX: 0, trackWidth: 800);
+      expect(plain.left, 100);
+      expect(plain.width, 100);
+
+      final inverted = clampSegmentExtent(startX: 300, endX: 100, previousEndX: 0, trackWidth: 800);
+      expect(inverted.left, 300);
+      expect(inverted.width, 2);
+
+      final behindPrev = clampSegmentExtent(
+        startX: 300,
+        endX: 100,
+        previousEndX: 450,
+        trackWidth: 800,
+      );
+      expect(behindPrev.left, 450);
+      expect(behindPrev.width, 2);
+
+      final atEdge = clampSegmentExtent(startX: 799, endX: 10, previousEndX: 0, trackWidth: 800);
+      expect(atEdge.left, 798);
+      expect(atEdge.width, 2);
+    });
+  });
+
+  group('PlanVisual day rows', () {
+    testWidgets('(a) midnight-spanning block clips onto both day rows; either part taps it', (
+      tester,
+    ) async {
+      final tapped = <ActionBlock>[];
+      final night = blk('night1', at(0, 22), at(1, 2), 'SLEEP', context: 'GROUND_NIGHT');
+      await pumpVisual(tester, blocks: [night], nowMs: at(0, 12), tapped: tapped);
+
+      expect(byId('plan_visual_grid'), findsOneWidget);
+      expect(byId('plan_visual_day_2026-12-20'), findsOneWidget);
+      expect(byId('plan_visual_day_2026-12-21'), findsOneWidget);
+      expect(byId('plan_visual_legend'), findsOneWidget);
+
+      final parts = byId('plan_segment_night1');
+      expect(parts, findsNWidgets(2));
+      expect(labelOf(tester, parts.first), contains('Sleep 22:00–02:00'));
+
+      // Each clipped part is 2 h of its 24 h row.
+      final day20 = tester.getRect(byId('plan_visual_day_2026-12-20'));
+      final day21 = tester.getRect(byId('plan_visual_day_2026-12-21'));
+      expect(tester.getSize(parts.first).width / day20.width, closeTo(2 / 24, 0.02));
+      expect(tester.getSize(parts.last).width / day21.width, closeTo(2 / 24, 0.02));
+
+      await tester.tap(parts.first);
+      await tester.pump();
+      await tester.tap(parts.last);
+      await tester.pump();
+      expect(tapped.map((b) => b.id), ['night1', 'night1']);
+    });
+
+    testWidgets('hour ticks and legend labels render', (tester) async {
+      final tapped = <ActionBlock>[];
+      await pumpVisual(
+        tester,
+        blocks: [blk('s1', at(0, 8), at(0, 9), 'SEEK_LIGHT')],
+        nowMs: at(0, 7),
+        tapped: tapped,
+      );
+      for (final tick in ['00', '06', '12', '18', '24']) {
+        expect(find.text(tick), findsWidgets, reason: 'tick $tick');
+      }
+      final legend = find.descendant(of: byId('plan_visual_legend'), matching: find.byType(Text));
+      expect(legend, findsWidgets);
+      for (final label in ['Seek light', 'Avoid light', 'Sleep', 'Nap', 'Caffeine', 'Melatonin']) {
+        expect(
+          find.descendant(of: byId('plan_visual_legend'), matching: find.text(label)),
+          findsOneWidget,
+          reason: label,
+        );
+      }
+    });
+
+    testWidgets('(b) overlay markers sit at their instants and tap their blocks', (tester) async {
+      final tapped = <ActionBlock>[];
+      await pumpVisual(
+        tester,
+        blocks: [
+          blk('fly1', at(0, 5), at(0, 7), 'NEUTRAL', context: 'IN_FLIGHT'),
+          blk('s1', at(0, 8), at(0, 16), 'SEEK_LIGHT'),
+          blk('caf1', at(0, 9), at(0, 12), 'CAFFEINE_OK', priority: 2),
+          blk('cut1', at(0, 15), at(0, 15), 'CAFFEINE_CUTOFF', priority: 2),
+          blk('mel1', at(0, 18), at(0, 18), 'MELATONIN', priority: 2),
+        ],
+        nowMs: at(0, 4),
+        tapped: tapped,
+      );
+
+      final day = byId('plan_visual_day_2026-12-20');
+      expect(day, findsOneWidget);
+
+      expect(
+        find.descendant(of: byId('plan_marker_caf1'), matching: find.byIcon(Icons.coffee)),
+        findsOneWidget,
+      );
+      expect(centerFraction(tester, day, byId('plan_marker_caf1')), closeTo(9 / 24, 0.02));
+      expect(labelOf(tester, byId('plan_marker_caf1')), contains('caf1'));
+      expect(labelOf(tester, byId('plan_marker_caf1')), contains('09:00'));
+
+      expect(
+        find.descendant(of: byId('plan_marker_cut1'), matching: find.byIcon(Icons.coffee_outlined)),
+        findsOneWidget,
+      );
+      expect(centerFraction(tester, day, byId('plan_marker_cut1')), closeTo(15 / 24, 0.02));
+      expect(labelOf(tester, byId('plan_marker_cut1')), contains('cut1'));
+
+      expect(
+        find.descendant(of: byId('plan_marker_mel1'), matching: find.byIcon(Icons.medication)),
+        findsOneWidget,
+      );
+      expect(centerFraction(tester, day, byId('plan_marker_mel1')), closeTo(18 / 24, 0.02));
+      expect(labelOf(tester, byId('plan_marker_mel1')), contains('mel1'));
+      expect(labelOf(tester, byId('plan_marker_mel1')), contains('18:00'));
+
+      // Flight-context segment carries the plane icon at its start.
+      expect(find.byIcon(Icons.flight), findsOneWidget);
+      expect(centerFraction(tester, day, find.byIcon(Icons.flight)), closeTo(5 / 24, 0.02));
+
+      await tester.tap(byId('plan_marker_mel1'));
+      await tester.pump();
+      expect(tapped.map((b) => b.id), ['mel1']);
+    });
+
+    testWidgets('(c) westbound-warped AUTO segment renders clamped, no overflow', (tester) async {
+      // BLR (+330) -> SFO (-480) over 10 h: the offset falls 810 min while
+      // only 600 min elapse, so the projected end (12:00) precedes the
+      // projected start (15:30) — an inverted segment.
+      final dep = at(0, 10);
+      final legs = <LegSpan>[
+        (depUtcMs: dep, arrUtcMs: dep + 10 * hourMs, depTzOffsetMin: 330, arrTzOffsetMin: -480),
+      ];
+      final tapped = <ActionBlock>[];
+      await pumpVisual(
+        tester,
+        blocks: [blk('warp1', dep, dep + 10 * hourMs, 'SEEK_LIGHT', context: 'IN_FLIGHT')],
+        mode: DisplayTzMode.auto,
+        legs: legs,
+        nowMs: dep + 5 * hourMs,
+        tapped: tapped,
+      );
+
+      expect(tester.takeException(), isNull);
+      expect(byId('plan_visual_day_2026-12-20'), findsOneWidget);
+      final segment = byId('plan_segment_warp1');
+      expect(segment, findsOneWidget);
+      // Clamped to the 2dp minimum width.
+      expect(tester.getSize(segment).width, closeTo(2, 0.01));
+      // Bucketed by the projected local date of the segment start.
+      expect(
+        centerFraction(tester, byId('plan_visual_day_2026-12-20'), segment),
+        closeTo(15.5 / 24, 0.02),
+      );
+    });
+
+    testWidgets('(d) AVOID segments carry the hatch painter (light and dark)', (tester) async {
+      Finder hatch() => find.byWidgetPredicate(
+        (widget) => widget is CustomPaint && widget.painter is AvoidHatchPainter,
+      );
+
+      final tapped = <ActionBlock>[];
+      await pumpVisual(
+        tester,
+        blocks: [blk('av1', at(0, 8), at(0, 12), 'AVOID_LIGHT')],
+        nowMs: at(0, 7),
+        tapped: tapped,
+      );
+      expect(hatch(), findsWidgets);
+      expect(labelOf(tester, byId('plan_segment_av1')), contains('Avoid light 08:00–12:00'));
+
+      await pumpVisual(
+        tester,
+        blocks: [blk('av1', at(0, 8), at(0, 12), 'AVOID_LIGHT')],
+        nowMs: at(0, 7),
+        brightness: Brightness.dark,
+        tapped: tapped,
+      );
+      expect(hatch(), findsWidgets);
+    });
+
+    testWidgets('now-line and past-dim sit at the projected now on the today row only', (
+      tester,
+    ) async {
+      final tapped = <ActionBlock>[];
+      await pumpVisual(
+        tester,
+        blocks: [
+          blk('s1', at(0, 8), at(0, 16), 'SEEK_LIGHT'),
+          blk('s2', at(1, 8), at(1, 16), 'SEEK_LIGHT'),
+        ],
+        nowMs: at(0, 10),
+        tapped: tapped,
+      );
+
+      expect(byId('plan_now_line'), findsOneWidget);
+      expect(
+        centerFraction(tester, byId('plan_visual_day_2026-12-20'), byId('plan_now_line')),
+        closeTo(10 / 24, 0.02),
+      );
+      expect(byId('plan_past_dim'), findsOneWidget);
+      expect(
+        tester.getSize(byId('plan_past_dim')).width /
+            tester.getRect(byId('plan_visual_day_2026-12-20')).width,
+        closeTo(10 / 24, 0.02),
+      );
+      // The now-line container uses the error color.
+      final line = tester.widget<Container>(
+        find.descendant(of: byId('plan_now_line'), matching: find.byType(Container)).first,
+      );
+      expect(
+        (line.decoration! as BoxDecoration).color,
+        Theme.of(tester.element(find.byType(PlanVisual))).colorScheme.error,
+      );
+    });
+
+    testWidgets('minute timer refresh re-reads the injected clock; dispose cancels it', (
+      tester,
+    ) async {
+      var clock = at(0, 10);
+      final tapped = <ActionBlock>[];
+      await pumpVisual(
+        tester,
+        blocks: [blk('s1', at(0, 0), at(0, 23), 'SEEK_LIGHT')],
+        nowMs: at(0, 10),
+        clock: () => clock,
+        tapped: tapped,
+      );
+      final day = byId('plan_visual_day_2026-12-20');
+      expect(centerFraction(tester, day, byId('plan_now_line')), closeTo(10 / 24, 0.02));
+
+      clock = at(0, 12);
+      await tester.pump(const Duration(minutes: 60));
+      await tester.pump();
+      expect(centerFraction(tester, day, byId('plan_now_line')), closeTo(12 / 24, 0.02));
+
+      // Disposing cancels the periodic timer: advancing time is inert.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(minutes: 120));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('empty block list still renders the grid shell and legend', (tester) async {
+      await pumpVisual(tester, blocks: const [], nowMs: at(0, 10), tapped: <ActionBlock>[]);
+      expect(byId('plan_visual_grid'), findsOneWidget);
+      expect(byId('plan_visual_legend'), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is Semantics && (w.properties.identifier ?? '').startsWith('plan_visual_day_'),
+        ),
+        findsNothing,
+      );
+    });
+
+    testWidgets('golden: one fixture day in light theme', (tester) async {
+      await pumpVisual(
+        tester,
+        blocks: [
+          blk('s1', at(0, 6), at(0, 10), 'SEEK_LIGHT'),
+          blk('av1', at(0, 10), at(0, 14), 'AVOID_LIGHT'),
+          blk('nap1', at(0, 14), at(0, 15), 'NAP'),
+          blk('sl1', at(0, 22), at(1, 2), 'SLEEP', context: 'GROUND_NIGHT'),
+          blk('mel1', at(0, 21, 30), at(0, 21, 30), 'MELATONIN', priority: 2),
+          blk('caf1', at(0, 7), at(0, 9), 'CAFFEINE_OK', priority: 2),
+        ],
+        nowMs: at(0, 9),
+        tapped: <ActionBlock>[],
+      );
+      await expectLater(find.byType(PlanVisual), matchesGoldenFile('goldens/plan_visual_day.png'));
+    });
+  });
+
+  group('display_tz helpers (extracted)', () {
+    test('projected date/time helpers agree with formatDisplayTime', () {
+      final legs = utcLegs();
+      final dt = displayDateTime(at(0, 22, 15), DisplayTzMode.home, legs);
+      expect(formatDisplayDateKey(dt), '2026-12-20');
+      expect(formatDisplayTimeOfDay(dt), '22:15');
+      expect(displayMinutesOfDay(dt), closeTo(22 * 60 + 15, 0.001));
+      expect(formatDisplayTime(at(0, 22, 15), 0), '2026-12-20 22:15');
+    });
+  });
+
+  group('TimelineScreen wiring: default Visual, List toggle, tz persistence', () {
+    late AppDatabase db;
+    late UserProfile profile;
+    late Trip trip;
+    late int depMs;
+    late int clockMs;
+
+    setUp(() async {
+      db = AppDatabase.memory();
+      addTearDown(db.close);
+      SharedPreferences.setMockInitialValues({});
+      depMs = DateTime.utc(2026, 12, 20, 16, 45).millisecondsSinceEpoch;
+      clockMs = depMs - 2 * hourMs;
+      profile = await ProfileRepository(db).upsert(
+        const ProfileUpsert(
+          sleepStartMin: 1380,
+          sleepEndMin: 420,
+          chronotype: 'INTERMEDIATE',
+          ageYears: 30,
+          sex: 'FEMALE',
+        ),
+      );
+      final leg = ResolvedLeg(
+        originIata: 'BLR',
+        destIata: 'SFO',
+        depIanaTz: 'Asia/Kolkata',
+        depWall: '2026-12-20T22:15',
+        arrIanaTz: 'America/Los_Angeles',
+        arrWall: '2026-12-21T01:45',
+        depUtcMs: depMs,
+        arrUtcMs: depMs + 12 * hourMs,
+        depTzOffsetMin: 330,
+        arrTzOffsetMin: -480,
+        tzdataVersion: 'test',
+      );
+      trip = await TripRepository(db).createTrip(
+        TripUpsert(
+          profileId: profile.id,
+          title: 'BLR to SFO',
+          status: 'UPCOMING',
+          homeIanaTz: 'Asia/Kolkata',
+        ),
+        legs: [LegUpsert(legOrder: 0, resolved: leg)],
+      );
+      final planRepo = PlanRepository(db);
+      await planRepo.savePlan(
+        PlanUpsert(
+          tripId: trip.id,
+          segmentType: 'OUTBOUND',
+          strategy: 'SHIFT_ADVANCE',
+          engineVersion: 'test-engine',
+          profileSnapshotJson: '{}',
+          horizonStartUtcMs: depMs,
+          horizonEndUtcMs: depMs + hourMs,
+        ),
+        blocks: [
+          BlockUpsert(
+            startUtcMs: depMs,
+            endUtcMs: depMs + hourMs,
+            actionType: 'SEEK_LIGHT',
+            contextEnv: 'GROUND_DAY',
+            guidanceCode: 'seek_light',
+          ),
+        ],
+      );
+    });
+
+    Future<void> pumpScreen(WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1080, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDatabaseProvider.overrideWithValue(db),
+            nowUtcMsProvider.overrideWithValue(() => clockMs),
+          ],
+          child: MaterialApp(home: TimelineScreen(tripId: trip.id)),
+        ),
+      );
+      await tester.runAsync(() async {
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+      });
+      for (var i = 0; i < 30 && byId('plan_visual_grid').evaluate().isEmpty; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      await tester.pumpAndSettle(
+        const Duration(milliseconds: 100),
+        EnginePhase.sendSemanticsUpdate,
+        const Duration(seconds: 30),
+      );
+    }
+
+    Future<void> drain(WidgetTester tester) async {
+      await tester.runAsync(() async {
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+      });
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    testWidgets('default is Visual; List toggle swaps bodies and back', (tester) async {
+      await pumpScreen(tester);
+
+      expect(byId('plan_visual_grid'), findsOneWidget);
+      expect(byId('timeline_list'), findsNothing);
+      expect(byId('plan_view_toggle_visual'), findsOneWidget);
+      expect(byId('plan_view_toggle_list'), findsOneWidget);
+      expect(byId('tz_toggle'), findsOneWidget);
+
+      await tester.tap(byId('plan_view_toggle_list'));
+      await tester.pumpAndSettle();
+      expect(byId('timeline_list'), findsOneWidget);
+      expect(byId('plan_visual_grid'), findsNothing);
+      // List mode keeps the adherence controls.
+      expect(find.text('Followed'), findsWidgets);
+
+      await tester.tap(byId('plan_view_toggle_visual'));
+      await tester.pumpAndSettle();
+      expect(byId('plan_visual_grid'), findsOneWidget);
+      expect(byId('timeline_list'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('a newer shared_preferences mirror overrides the profile mode on load', (
+      tester,
+    ) async {
+      // Simulates a toggle whose profile write lagged: the mirror carries
+      // a far-future write timestamp, newer than the seeded profile row.
+      SharedPreferences.setMockInitialValues({
+        'display_tz_mode_v1': 'DESTINATION',
+        'display_tz_mode_v1_at': 9999999999999,
+      });
+      await pumpScreen(tester);
+      await drain(tester);
+      await drain(tester);
+      expect(find.textContaining('2026-12-20 08:45'), findsWidgets);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('(f) tz toggle persists to the profile row and shared_preferences', (tester) async {
+      await pumpScreen(tester);
+      // AUTO at the departure instant uses the origin offset (+05:30): 22:15.
+      expect(find.textContaining('2026-12-20 22:15'), findsWidgets);
+
+      await tester.tap(find.text('Destination time').first);
+      await tester.pumpAndSettle();
+      await drain(tester);
+      await drain(tester);
+
+      expect(find.textContaining('2026-12-20 08:45'), findsWidgets);
+      final stored = await ProfileRepository(db).getSingle();
+      expect(stored!.displayTzMode, 'DESTINATION');
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('display_tz_mode_v1'), 'DESTINATION');
+
+      // A brand-new screen instance reads the persisted destination mode.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 1));
+      await pumpScreen(tester);
+      expect(find.textContaining('2026-12-20 08:45'), findsWidgets);
+      expect(find.textContaining('2026-12-20 22:15'), findsNothing);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 1));
+    });
+  });
+}

@@ -13,87 +13,17 @@ import 'package:jetlag_manager/features/survey/survey_screen.dart';
 import 'package:jetlag_manager/features/timeline/adherence_controls.dart';
 import 'package:jetlag_manager/features/timeline/block_detail_sheet.dart';
 import 'package:jetlag_manager/features/timeline/clock_skew_banner.dart';
+import 'package:jetlag_manager/features/timeline/display_tz.dart';
 import 'package:jetlag_manager/features/timeline/generate_plan_sheet.dart';
 import 'package:jetlag_manager/features/timeline/notification_permission_banner.dart';
 import 'package:jetlag_manager/features/timeline/now_view.dart';
+import 'package:jetlag_manager/features/timeline/plan_visual.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
-/// Display-zone modes for timeline clock labels (FR-15), mirroring the
-/// `user_profiles.display_tz_mode` CHECK.
-enum DisplayTzMode {
-  home(dbValue: 'HOME', label: 'Home time'),
-  destination(dbValue: 'DESTINATION', label: 'Destination time'),
-  auto(dbValue: 'AUTO', label: 'Auto');
-
-  new({required this.dbValue, required this.label});
-
-  final String dbValue;
-  final String label;
-
-  /// Parses a persisted mode string; unknown values fall back to AUTO.
-  static DisplayTzMode fromDbValue(String value) {
-    return DisplayTzMode.values.firstWhere(
-      (mode) => mode.dbValue == value,
-      orElse: () => DisplayTzMode.auto,
-    );
-  }
-}
-
-/// One leg's UTC span + endpoint offsets (the AUTO interpolation inputs).
-typedef LegSpan = ({int depUtcMs, int arrUtcMs, int depTzOffsetMin, int arrTzOffsetMin});
-
-/// The UTC offset (minutes) used to label [utcMs] in [mode] (FR-15):
-///
-/// * HOME: the first leg's departure offset (home).
-/// * DESTINATION: the final leg's arrival offset.
-/// * AUTO: while in flight, linear interpolation between that leg's
-///   departure and arrival offsets by flight progress ("Auto (In-Flight
-///   Interpolated)", §9a); on the ground, the offset of where the traveller
-///   currently is — origin before the first departure, the previous leg's
-///   arrival airport during a layover, the final destination afterwards.
-///
-/// Labels only: block UTC instants are never altered by the mode.
-int displayOffsetMin({
-  required DisplayTzMode mode,
-  required int utcMs,
-  required List<LegSpan> legs,
-}) {
-  if (legs.isEmpty) {
-    return 0;
-  }
-  return switch (mode) {
-    DisplayTzMode.home => legs.first.depTzOffsetMin,
-    DisplayTzMode.destination => legs.last.arrTzOffsetMin,
-    DisplayTzMode.auto => _autoOffsetMin(utcMs, legs),
-  };
-}
-
-int _autoOffsetMin(int utcMs, List<LegSpan> legs) {
-  for (var i = 0; i < legs.length; i++) {
-    final leg = legs[i];
-    if (utcMs < leg.depUtcMs) {
-      return i == 0 ? leg.depTzOffsetMin : legs[i - 1].arrTzOffsetMin;
-    }
-    if (utcMs <= leg.arrUtcMs) {
-      final progress = (utcMs - leg.depUtcMs) / (leg.arrUtcMs - leg.depUtcMs);
-      final offset = leg.depTzOffsetMin + (leg.arrTzOffsetMin - leg.depTzOffsetMin) * progress;
-      return offset.round();
-    }
-  }
-  return legs.last.arrTzOffsetMin;
-}
-
-/// Formats [utcMs] shifted by [offsetMin] as `YYYY-MM-DD HH:mm` (a label
-/// projection of the instant; the instant itself is unchanged).
-String formatDisplayTime(int utcMs, int offsetMin) {
-  final shifted = DateTime.fromMillisecondsSinceEpoch(
-    utcMs + offsetMin * Duration.millisecondsPerMinute,
-    isUtc: true,
-  );
-  String two(int value) => value.toString().padLeft(2, '0');
-  return '${shifted.year}-${two(shifted.month)}-${two(shifted.day)} '
-      '${two(shifted.hour)}:${two(shifted.minute)}';
-}
+// The display-tz helpers live in display_tz.dart (shared with the visual
+// plan); re-exported here so existing importers keep resolving them.
+export 'package:jetlag_manager/features/timeline/display_tz.dart';
 
 /// Plan screen for `/trips/:id/plan` (FR-02/FR-15/FR-16): Now view + full
 /// stitched timeline over the trip's current per-segment plans, the
@@ -131,6 +61,14 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
   List<CircadianPlan> _plans = const [];
   List<ActionBlock> _blocks = const [];
   DisplayTzMode _tzMode = DisplayTzMode.auto;
+
+  /// Visual/List body mode (design §3): session-only state, Visual by
+  /// default; the text list (pre-existing ids/behavior) is List mode.
+  bool _visualMode = true;
+
+  /// shared_preferences mirror of the persisted display-tz mode.
+  static const String _tzPrefsKey = 'display_tz_mode_v1';
+  static const String _tzPrefsTsKey = 'display_tz_mode_v1_at';
 
   /// Plan id eligible for the post-trip survey entry (FR-18), or null
   /// when no entry should show (not due, or already submitted), plus how
@@ -248,6 +186,9 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
           _tzInitialised = true;
         }
       });
+      // Apply a newer shared_preferences tz mirror (if any) without
+      // blocking first content on platform storage.
+      unawaited(_applyPrefsTzMode(profile));
       // Top up the rolling notification queue on every timeline load
       // (spec §5.4.1 reconcile triggers; generation completion hooks the
       // same reconcile via PlanController.onPlanGenerated).
@@ -316,6 +257,90 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
     }
   }
 
+  /// Full-profile upsert input copied from [profile] (the repository needs
+  /// every field), with optional overrides for the fields a caller changes.
+  ProfileUpsert _upsertFor(UserProfile profile, {String? displayTzMode, int? melatoninConsentUtc}) {
+    return ProfileUpsert(
+      id: profile.id,
+      sleepStartMin: profile.sleepStartMin,
+      sleepEndMin: profile.sleepEndMin,
+      chronotype: profile.chronotype,
+      ageYears: profile.ageYears,
+      sex: profile.sex,
+      caffeineMetabolism: profile.caffeineMetabolism,
+      defaultUseMelatonin: profile.defaultUseMelatonin == 1,
+      melatoninConsentUtc: melatoninConsentUtc ?? profile.melatoninConsentUtc,
+      defaultUseCaffeine: profile.defaultUseCaffeine == 1,
+      defaultUsePreTravel: profile.defaultUsePreTravel == 1,
+      defaultUseNaps: profile.defaultUseNaps == 1,
+      displayTzMode: displayTzMode ?? profile.displayTzMode,
+    );
+  }
+
+  /// Reads the shared_preferences display-tz mirror (`display_tz_mode_v1`
+  /// + its write timestamp). Best-effort: unavailable storage yields null.
+  Future<({DisplayTzMode mode, int writtenAtMs})?> _readPrefsTzMode() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_tzPrefsKey);
+      if (raw == null) {
+        return null;
+      }
+      return (mode: DisplayTzMode.fromDbValue(raw), writtenAtMs: prefs.getInt(_tzPrefsTsKey) ?? 0);
+    } on Object {
+      return null;
+    }
+  }
+
+  /// Applies the shared_preferences tz mirror over the profile-resolved
+  /// initial mode when the mirror is newer than the profile row — that
+  /// covers a toggle whose profile write lagged/failed right after the
+  /// mirror was written. No profile row at all likewise falls back to
+  /// the mirror. Runs after first content so storage latency (or an
+  /// absent plugin in tests) never blocks the plan rendering.
+  Future<void> _applyPrefsTzMode(UserProfile? profile) async {
+    final prefsTz = await _readPrefsTzMode();
+    if (!mounted || prefsTz == null) {
+      return;
+    }
+    final profileMode = DisplayTzMode.fromDbValue(profile?.displayTzMode ?? 'AUTO');
+    if (_tzMode != profileMode) {
+      return; // The user already toggled since this load; keep their choice.
+    }
+    if (profile == null || prefsTz.writtenAtMs > profile.updatedAtUtcMs) {
+      setState(() => _tzMode = prefsTz.mode);
+    }
+  }
+
+  /// Persists a display-tz toggle: shared_preferences mirror first, then
+  /// the profile row (preserving every other field). Best-effort — the
+  /// mirror carries the mode if the profile write fails.
+  Future<void> _persistTzMode(DisplayTzMode mode) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_tzPrefsKey, mode.dbValue);
+      await prefs.setInt(_tzPrefsTsKey, DateTime.now().millisecondsSinceEpoch);
+    } on Object {
+      // Mirror unavailable (desktop/tests): the profile write below is
+      // the persistence path that matters.
+    }
+    final profile = _profile;
+    if (profile == null) {
+      return;
+    }
+    try {
+      final updated = await ref
+          .read(profileRepositoryProvider)
+          .upsert(_upsertFor(profile, displayTzMode: mode.dbValue));
+      if (mounted) {
+        setState(() => _profile = updated);
+      }
+    } on Object {
+      // The shared_preferences mirror above carries the mode until the
+      // next successful profile write.
+    }
+  }
+
   /// Persists an acknowledged melatonin consent (FR-12) on the profile row,
   /// preserving all other fields (including the melatonin default toggle —
   /// consent is an acknowledgement, not a default).
@@ -326,23 +351,7 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
     }
     await ref
         .read(profileRepositoryProvider)
-        .upsert(
-          ProfileUpsert(
-            id: profile.id,
-            sleepStartMin: profile.sleepStartMin,
-            sleepEndMin: profile.sleepEndMin,
-            chronotype: profile.chronotype,
-            ageYears: profile.ageYears,
-            sex: profile.sex,
-            caffeineMetabolism: profile.caffeineMetabolism,
-            defaultUseMelatonin: profile.defaultUseMelatonin == 1,
-            melatoninConsentUtc: consentMs,
-            defaultUseCaffeine: profile.defaultUseCaffeine == 1,
-            defaultUsePreTravel: profile.defaultUsePreTravel == 1,
-            defaultUseNaps: profile.defaultUseNaps == 1,
-            displayTzMode: profile.displayTzMode,
-          ),
-        );
+        .upsert(_upsertFor(profile, melatoninConsentUtc: consentMs));
   }
 
   /// The locked snapshot settings of the current plan (FR-02): disruption
@@ -478,8 +487,49 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
             ButtonSegment<DisplayTzMode>(value: mode, label: Text(mode.label)),
         ],
         selected: {_tzMode},
-        onSelectionChanged: (selection) => setState(() => _tzMode = selection.first),
+        onSelectionChanged: (selection) {
+          final mode = selection.first;
+          setState(() => _tzMode = mode);
+          unawaited(_persistTzMode(mode));
+        },
       ),
+    );
+  }
+
+  Widget _viewToggle() {
+    Widget toggleButton(String id, String label, bool selected, VoidCallback onPressed) {
+      return Semantics(
+        identifier: id,
+        child: FilledButton.tonal(
+          onPressed: onPressed,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (selected) ...[const Icon(Icons.check, size: 16), const SizedBox(width: 4)],
+              Text(label),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.end,
+      children: [
+        toggleButton(
+          'plan_view_toggle_visual',
+          'Visual',
+          _visualMode,
+          () => setState(() => _visualMode = true),
+        ),
+        const SizedBox(width: 8),
+        toggleButton(
+          'plan_view_toggle_list',
+          'List',
+          !_visualMode,
+          () => setState(() => _visualMode = false),
+        ),
+      ],
     );
   }
 
@@ -543,65 +593,81 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
   }
 
   Widget _content() {
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-          child: NowView(
-            blocks: _blocks,
-            nowMs: ref.read(nowUtcMsProvider)(),
-            labelFor: _labelFor,
-            onTapBlock: (block) => unawaited(showBlockDetail(context, block)),
-          ),
-        ),
-        Align(
-          alignment: Alignment.centerRight,
-          // Wrap (not Row): with the survey entry shown, the three action
-          // buttons exceed a phone-width row by ~28px at 411dp (found by the
-          // Task 14 integration run); wrapping keeps every target reachable.
-          child: Wrap(
-            alignment: WrapAlignment.end,
-            spacing: 8,
-            children: [
-              Semantics(
-                identifier: 'disruption_open',
-                child: TextButton(
-                  onPressed: () => unawaited(_openDisruption()),
-                  child: const Text('Flight disrupted'),
-                ),
-              ),
-              Semantics(
-                identifier: 'regenerate_plan',
-                child: TextButton(
-                  onPressed: () => unawaited(_onRegenerateTap()),
-                  child: const Text('Regenerate plan'),
-                ),
-              ),
-              if (_surveyPlanId != null)
-                Semantics(
-                  identifier: 'timeline_survey_open',
-                  child: TextButton(
-                    onPressed: () => context.push('/survey/$_surveyPlanId'),
-                    child: Text(
-                      _surveyKind == SurveyEntryKind.due
-                          ? 'Complete post-trip survey'
-                          : 'Complete post-trip survey (manual)',
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
-        Expanded(
-          child: Semantics(
-            identifier: 'timeline_list',
-            child: ListView.builder(
-              itemCount: _blocks.length,
-              itemBuilder: (context, index) => _blockTile(index),
+    // One outer scroll view owns scrolling (NowView + visual/list body
+    // together) so short viewports never overflow the column; the body
+    // lists shrink-wrap inside it.
+    return SingleChildScrollView(
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+            child: NowView(
+              blocks: _blocks,
+              nowMs: ref.read(nowUtcMsProvider)(),
+              labelFor: _labelFor,
+              onTapBlock: (block) => unawaited(showBlockDetail(context, block)),
             ),
           ),
-        ),
-      ],
+          Align(
+            alignment: Alignment.centerRight,
+            // Wrap (not Row): with the survey entry shown, the three action
+            // buttons exceed a phone-width row by ~28px at 411dp (found by the
+            // Task 14 integration run); wrapping keeps every target reachable.
+            child: Wrap(
+              alignment: WrapAlignment.end,
+              spacing: 8,
+              children: [
+                Semantics(
+                  identifier: 'disruption_open',
+                  child: TextButton(
+                    onPressed: () => unawaited(_openDisruption()),
+                    child: const Text('Flight disrupted'),
+                  ),
+                ),
+                Semantics(
+                  identifier: 'regenerate_plan',
+                  child: TextButton(
+                    onPressed: () => unawaited(_onRegenerateTap()),
+                    child: const Text('Regenerate plan'),
+                  ),
+                ),
+                if (_surveyPlanId != null)
+                  Semantics(
+                    identifier: 'timeline_survey_open',
+                    child: TextButton(
+                      onPressed: () => context.push('/survey/$_surveyPlanId'),
+                      child: Text(
+                        _surveyKind == SurveyEntryKind.due
+                            ? 'Complete post-trip survey'
+                            : 'Complete post-trip survey (manual)',
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 8), child: _viewToggle()),
+          if (_visualMode)
+            PlanVisual(
+              blocks: _blocks,
+              mode: _tzMode,
+              legs: _spans,
+              nowUtcMs: ref.read(nowUtcMsProvider)(),
+              shrinkWrap: true,
+              onTapBlock: (block) => unawaited(showBlockDetail(context, block)),
+            )
+          else
+            Semantics(
+              identifier: 'timeline_list',
+              child: ListView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                itemCount: _blocks.length,
+                itemBuilder: (context, index) => _blockTile(index),
+              ),
+            ),
+        ],
+      ),
     );
   }
 

@@ -1,4 +1,5 @@
 import 'package:jetlag_manager/data/db/app_database.dart';
+import 'package:jetlag_manager/features/timeline/plan_visual.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// What the Now view shows for one instant: the primary block covering
@@ -41,9 +42,38 @@ NowViewData computeNowView(List<ActionBlock> blocks, int nowMs) {
   return NowViewData(current: current, next: next, finished: finished);
 }
 
-/// The 3-hour Now view (FR-15): one-glance current action with the next
-/// action below. [labelFor] renders a block's time range in the timeline's
-/// active display zone; UTC instants themselves never change.
+/// Elapsed fraction of [block] at [nowMs], clamped to `[0, 1]`;
+/// zero-length blocks report 0.
+double nowProgressFraction(ActionBlock block, int nowMs) {
+  final total = block.endUtcMs - block.startUtcMs;
+  if (total <= 0) {
+    return 0;
+  }
+  return ((nowMs - block.startUtcMs) / total).clamp(0.0, 1.0);
+}
+
+/// `"<prefix> in …"` countdown text for [remaining]: whole hours and
+/// remaining whole minutes (`ends in 1 h 20 min`, `starts in 45 min`).
+/// Negative durations clamp to zero.
+String formatDurationCountdown(Duration remaining, {String prefix = 'ends'}) {
+  final clamped = remaining.isNegative ? Duration.zero : remaining;
+  final hours = clamped.inHours;
+  final minutes = clamped.inMinutes % 60;
+  if (hours > 0 && minutes > 0) {
+    return '$prefix in $hours h $minutes min';
+  }
+  if (hours > 0) {
+    return '$prefix in $hours h';
+  }
+  return '$prefix in $minutes min';
+}
+
+/// The Now view (FR-15, visual upgrade): one big card colored by the
+/// current action with a large icon, progress through the block, and a
+/// countdown, plus the next-action strip below. The legacy Semantics ids
+/// (`now_current_action`, `now_next_action`) root the cards so existing
+/// flows keep working. [labelFor] renders a block's time range in the
+/// timeline's active display zone; UTC instants themselves never change.
 class NowView extends StatelessWidget {
   const new({
     required this.blocks,
@@ -58,19 +88,142 @@ class NowView extends StatelessWidget {
   final String Function(ActionBlock) labelFor;
   final void Function(ActionBlock) onTapBlock;
 
+  Color _cardColor(BuildContext context, ActionBlock? block) {
+    if (block == null) {
+      return Theme.of(context).colorScheme.surfaceContainerHighest;
+    }
+    final colored = planActionColor(block.actionType, Theme.of(context).brightness);
+    // NEUTRAL fills are transparent by design; the card needs a surface.
+    return colored == Colors.transparent
+        ? Theme.of(context).colorScheme.surfaceContainerHighest
+        : colored;
+  }
+
+  Color _foreground(BuildContext context, ActionBlock? block) {
+    if (block == null) {
+      return Theme.of(context).colorScheme.onSurface;
+    }
+    final colored = planActionColor(block.actionType, Theme.of(context).brightness);
+    return colored == Colors.transparent
+        ? Theme.of(context).colorScheme.onSurface
+        : planActionOnColor(block.actionType, Theme.of(context).brightness);
+  }
+
+  String? _countdownFor(ActionBlock? block, {required bool isCurrent}) {
+    if (block == null) {
+      return null;
+    }
+    if (isCurrent) {
+      return formatDurationCountdown(Duration(milliseconds: block.endUtcMs - nowMs));
+    }
+    return formatDurationCountdown(
+      Duration(milliseconds: block.startUtcMs - nowMs),
+      prefix: 'starts',
+    );
+  }
+
   Widget _actionCard({
+    required BuildContext context,
     required String semanticsId,
     required String heading,
     required ActionBlock? block,
     required String emptyText,
+    required bool showProgress,
+    required String? countdown,
   }) {
+    final foreground = _foreground(context, block);
+    final icon = block == null ? Icons.schedule : planActionIcon(block.actionType);
     return Semantics(
       identifier: semanticsId,
       child: Card(
-        child: ListTile(
-          title: Text(heading),
-          subtitle: Text(block == null ? emptyText : '${block.actionType} · ${labelFor(block)}'),
+        color: _cardColor(context, block),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
           onTap: block == null ? null : () => onTapBlock(block),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Icon(icon, size: 48, color: foreground),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            heading,
+                            style: Theme.of(context).textTheme.titleSmall
+                                ?.copyWith(color: foreground.withValues(alpha: 0.8)),
+                          ),
+                          Text(
+                            block == null ? emptyText : planActionLabel(block.actionType),
+                            style: Theme.of(context).textTheme.titleLarge
+                                ?.copyWith(color: foreground),
+                          ),
+                          Text(
+                            block == null ? emptyText : '${block.actionType} · ${labelFor(block)}',
+                            style: Theme.of(context).textTheme.bodyMedium
+                                ?.copyWith(color: foreground),
+                          ),
+                          if (countdown != null)
+                            Text(
+                              countdown,
+                              style: Theme.of(context).textTheme.bodyMedium
+                                  ?.copyWith(color: foreground, fontWeight: FontWeight.w600),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                if (showProgress && block != null) ...[
+                  const SizedBox(height: 12),
+                  Semantics(
+                    identifier: 'now_progress',
+                    label: 'Progress through current block',
+                    child: LinearProgressIndicator(
+                      value: nowProgressFraction(block, nowMs),
+                      color: foreground,
+                      backgroundColor: foreground.withValues(alpha: 0.25),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _finishedCard(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Semantics(
+      identifier: 'now_current_action',
+      child: Card(
+        color: scheme.surfaceContainerHighest,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Row(
+            children: [
+              Icon(Icons.check_circle, size: 48, color: scheme.primary),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Plan complete', style: Theme.of(context).textTheme.titleLarge),
+                    const Text('Your plan has finished. Safe travels!'),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -80,30 +233,30 @@ class NowView extends StatelessWidget {
   Widget build(BuildContext context) {
     final view = computeNowView(blocks, nowMs);
     if (view.finished) {
-      return Semantics(
-        identifier: 'now_current_action',
-        child: const Card(
-          child: ListTile(
-            title: Text('Plan complete'),
-            subtitle: Text('Your plan has finished. Safe travels!'),
-          ),
-        ),
-      );
+      return _finishedCard(context);
     }
+    final currentCountdown =
+        _countdownFor(view.current, isCurrent: true) ?? _countdownFor(view.next, isCurrent: false);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _actionCard(
+          context: context,
           semanticsId: 'now_current_action',
           heading: 'Now',
           block: view.current,
           emptyText: 'Nothing scheduled right now',
+          showProgress: view.current != null,
+          countdown: currentCountdown,
         ),
         _actionCard(
+          context: context,
           semanticsId: 'now_next_action',
           heading: 'Next',
           block: view.next,
           emptyText: 'No further actions',
+          showProgress: false,
+          countdown: _countdownFor(view.next, isCurrent: false),
         ),
       ],
     );

@@ -662,6 +662,7 @@ void main() {
       final firstBlockId = seededBlocks.first.id;
 
       await pumpPlan(tester, trip);
+      await tapId(tester, 'plan_view_toggle_list');
 
       await tapIdFirst(tester, 'adherence_followed');
       var blocks = await PlanRepository(db).getPlanBlocks(plan.id);
@@ -699,6 +700,7 @@ void main() {
       final blockId = (await PlanRepository(db).getPlanBlocks(plan.id)).single.id;
 
       await pumpPlan(tester, trip);
+      await tapId(tester, 'plan_view_toggle_list');
       await tapId(tester, 'timeline_block_0');
       await settle(tester);
       // The detail sheet carries its own controls for this block.
@@ -849,7 +851,7 @@ void main() {
       await tapId(tester, 'disruption_regenerate_fresh');
       currents = await PlanRepository(db).getCurrentPlans(trip.id);
       expect(currents.single.id, isNot(seeded.id));
-      expect(byId('timeline_list'), findsOneWidget);
+      expect(byId('plan_visual_grid'), findsOneWidget);
       expect(bundledTzdataVersion, isNotEmpty);
     });
   });
@@ -983,6 +985,7 @@ void main() {
       );
 
       await pumpPlan(tester, trip);
+      await tapId(tester, 'plan_view_toggle_list');
       expect(find.textContaining('Adherence unlocks'), findsWidgets);
       final button = tester.widget<FilledButton>(
         find.widgetWithText(FilledButton, 'Followed').first,

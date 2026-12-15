@@ -538,7 +538,7 @@ void main() {
 
       await pumpUntilFound(tester, byId('block_detail_sheet'));
 
-      expect(byId('timeline_list'), findsOneWidget);
+      expect(byId('plan_visual_grid'), findsOneWidget);
       expect(byId('block_detail_sheet'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
@@ -549,7 +549,7 @@ void main() {
       await seedTwoBlocks();
       await pumpApp(tester, initialLocation: '/trips/trip-1/plan?block=gone-block');
 
-      await pumpUntilFound(tester, byId('timeline_list'));
+      await pumpUntilFound(tester, byId('plan_visual_grid'));
       await settle(tester);
 
       expect(byId('block_detail_sheet'), findsNothing);

@@ -20,6 +20,7 @@ import 'package:jetlag_manager/features/timeline/block_detail_sheet.dart';
 import 'package:jetlag_manager/features/timeline/now_view.dart';
 import 'package:jetlag_manager/features/timeline/timeline_screen.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite3pkg;
 
 Finder byId(String id) =>
@@ -62,6 +63,11 @@ Future<void> tapId(WidgetTester tester, String id) async {
 /// Taps a block row's title (the row now also carries adherence controls,
 /// so tapping the row Semantics' center can land on those instead).
 Future<void> tapBlockTitle(WidgetTester tester, int index, String actionType) async {
+  // Visual is the default body since Task 3; list-only tests switch first.
+  if (byId('plan_view_toggle_list').evaluate().isNotEmpty) {
+    await tester.tap(byId('plan_view_toggle_list'));
+    await settle(tester);
+  }
   final finder = find.descendant(
     of: byId('timeline_block_$index'),
     matching: find.text(actionType),
@@ -181,6 +187,7 @@ void main() {
   final preTripMs = DateTime.utc(2026, 12).millisecondsSinceEpoch;
 
   setUp(() async {
+    SharedPreferences.setMockInitialValues({});
     db = AppDatabase.memory();
     airportDb = makeAirportDb();
     clockMs = preTripMs;
@@ -807,6 +814,8 @@ void main() {
         find.descendant(of: byId('now_next_action'), matching: find.textContaining('SLEEP')),
         findsWidgets,
       );
+      expect(byId('plan_visual_grid'), findsOneWidget);
+      await tapId(tester, 'plan_view_toggle_list');
       expect(byId('timeline_list'), findsOneWidget);
       expect(byId('tz_toggle'), findsOneWidget);
     });
@@ -902,7 +911,7 @@ void main() {
 
       await tapId(tester, 'generate_confirm');
 
-      expect(byId('timeline_list'), findsOneWidget);
+      expect(byId('plan_visual_grid'), findsOneWidget);
       final currents = await PlanRepository(db).getCurrentPlans(trip.id);
       expect(currents, hasLength(1));
       final snapshot = jsonDecode(currents.single.profileSnapshotJson) as Map<String, dynamic>;
@@ -956,7 +965,7 @@ void main() {
       await settle(tester);
       await tapId(tester, 'generate_confirm');
 
-      expect(byId('timeline_list'), findsOneWidget);
+      expect(byId('plan_visual_grid'), findsOneWidget);
       final currents = await PlanRepository(db).getCurrentPlans(trip.id);
       expect(currents, isNotEmpty);
       expect(currents.every((plan) => plan.strategy == 'QUICK_TURNAROUND_ANCHOR'), isTrue);
