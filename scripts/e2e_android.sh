@@ -55,6 +55,12 @@ adb -s "${DEVICE_ID}" install -r "${APK}"
 # also tolerate the explainer via optional taps. Grant survives -r installs,
 # and the reinstall below re-grants in case the test-variant install resets it.
 adb -s "${DEVICE_ID}" shell pm grant com.jetlagmanager.jetlag_manager android.permission.POST_NOTIFICATIONS || true
+# Exact-alarm grant, mirrored EXACTLY from scripts/verify_notifications.sh
+# and FAIL-LOUD (no || true): the wholesale integration_test run includes
+# notification_delivery_test.dart, whose bounded delivery poll requires
+# deterministic exact alarms (its header documents this). Without the
+# grant the emulator batches inexact alarms and that test flakes/times out.
+adb -s "${DEVICE_ID}" shell appops set --uid com.jetlagmanager.jetlag_manager SCHEDULE_EXACT_ALARM allow
 
 if [[ "${RUN_INTEGRATION}" == "1" ]]; then
   echo "==> integration_test (real app journey)"
@@ -67,6 +73,12 @@ if [[ "${RUN_INTEGRATION}" == "1" ]]; then
 # also tolerate the explainer via optional taps. Grant survives -r installs,
 # and the reinstall below re-grants in case the test-variant install resets it.
 adb -s "${DEVICE_ID}" shell pm grant com.jetlagmanager.jetlag_manager android.permission.POST_NOTIFICATIONS || true
+# Exact-alarm grant, mirrored EXACTLY from scripts/verify_notifications.sh
+# and FAIL-LOUD (no || true): the wholesale integration_test run includes
+# notification_delivery_test.dart, whose bounded delivery poll requires
+# deterministic exact alarms (its header documents this). Without the
+# grant the emulator batches inexact alarms and that test flakes/times out.
+adb -s "${DEVICE_ID}" shell appops set --uid com.jetlagmanager.jetlag_manager SCHEDULE_EXACT_ALARM allow
 fi
 
 run_flow() {

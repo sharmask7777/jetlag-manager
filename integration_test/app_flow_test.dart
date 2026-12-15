@@ -161,6 +161,24 @@ Future<void> dismissExplainerIfPresent(WidgetTester tester) async {
   }
 }
 
+/// Waits for the plan to render, then ensures List mode: the plan opens in
+/// Visual mode by default (v1.0.1) and `timeline_list` only exists in List
+/// mode, so switch via the view toggle when the visual grid is showing.
+Future<void> ensureListView(WidgetTester tester) async {
+  final stopwatch = Stopwatch()..start();
+  while (byId('timeline_list').evaluate().isEmpty && byId('plan_visual_grid').evaluate().isEmpty) {
+    if (stopwatch.elapsed > const Duration(seconds: 120)) {
+      fail('timed out waiting for plan (visual grid or timeline list)');
+    }
+    await tester.pump(const Duration(milliseconds: 100));
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+  }
+  if (byId('timeline_list').evaluate().isEmpty) {
+    await tapId(tester, 'plan_view_toggle_list');
+  }
+  await pumpUntilFound(tester, byId('timeline_list'), timeout: const Duration(seconds: 60));
+}
+
 /// Types into the (keyed) text field carrying [key] = [text].
 Future<void> enterByKey(WidgetTester tester, String key, String text) async {
   final finder = find.descendant(
@@ -313,7 +331,7 @@ void main() {
     // Fresh installs without a pre-grant intercept here with the
     // notification-permission explainer (v1.0.1); no-op when pre-granted.
     await dismissExplainerIfPresent(tester);
-    await pumpUntilFound(tester, byId('timeline_list'), timeout: const Duration(seconds: 120));
+    await ensureListView(tester);
     expect(
       find.descendant(of: byId('now_current_action'), matching: find.textContaining('·')),
       findsOneWidget,
@@ -425,5 +443,5 @@ Future<void> _reopenPlanScreen(WidgetTester tester) async {
   await tester.tap(find.text('BLR to SFO integration'));
   await settle(tester);
   await tapId(tester, 'trip_generate_plan');
-  await pumpUntilFound(tester, byId('timeline_list'), timeout: const Duration(seconds: 60));
+  await ensureListView(tester);
 }

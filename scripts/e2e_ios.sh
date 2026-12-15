@@ -5,6 +5,9 @@
 # Env:
 #   E2E_SUITE       smoke | full | all   (default: smoke)
 #   E2E_INTEGRATION 1 | 0                (default: 1)
+#   NOTIF_DELIVERY_IOS 1                 also run the dedicated
+#                                         notification-delivery leg (requires
+#                                         an authorized sim; see below)
 #   SIM_UDID <udid>                      (default: first booted iPhone sim;
 #                                         boots "iPhone 17" if none booted)
 #
@@ -105,9 +108,32 @@ esac
 # uninstall/reinstall can then capture that variant (blank surface, main()
 # never runs — diagnosed via runner logs in CI). Maestro-first avoids the
 # reinstall dance entirely.
+#
+# notification_delivery_test.dart is EXCLUDED from the wholesale glob
+# (Task 4 fix round 1): it is a real-delivery timing proof whose OS-pending
+# assertions require a pre-authorized sim, and no pre-authorization
+# mechanism exists on a fresh sim — verified 2026-12-15: `simctl privacy`
+# has no notifications service and the sim's TCC.db has no notification
+# service either (authorization lives in SpringBoard/UNUserNotification-
+# Center state behind a GUI prompt). On a notDetermined sim nothing is
+# delivered and the test fails at its OS-pending assert. It runs only via
+# the dedicated NOTIF_DELIVERY_IOS=1 step below, against a sim where the
+# app was authorized once beforehand — the verified local recipe (Task 4
+# fix round 1): install the signed simulator app, drive it once through
+# generate → explainer Allow → system Allow with Maestro (authorization
+# persists for the bundle id into the flutter-test upgrade install), then
+# run the dedicated step. There is no CLI shortcut; the recipe is manual
+# because the wholesale CI leg must stay deterministic on fresh sims.
+# Android needs no such exclusion: pm grant + appops
+# (scripts/e2e_android.sh / verify_notifications.sh) pre-authorize fully.
 if [[ "${RUN_INTEGRATION}" == "1" ]]; then
-  echo "==> integration_test (real app journey)"
-  flutter test integration_test -d "${SIM_UDID}" 2>&1 | tee build/e2e/integration-ios.log
+  echo "==> integration_test (real app journey; notification_delivery excluded, see comment)"
+  mapfile -t INTEGRATION_TESTS < <(ls integration_test/*_test.dart | grep -v 'notification_delivery_test.dart$')
+  flutter test "${INTEGRATION_TESTS[@]}" -d "${SIM_UDID}" 2>&1 | tee build/e2e/integration-ios.log
+  if [[ "${NOTIF_DELIVERY_IOS:-0}" == "1" ]]; then
+    echo "==> notification_delivery_test (dedicated step; requires authorized sim — see comment above)"
+    flutter test integration_test/notification_delivery_test.dart -d "${SIM_UDID}" 2>&1 | tee build/e2e/notification-delivery-ios.log
+  fi
 fi
 
 echo "✓ e2e_ios (${SUITE}) passed; artifacts in build/e2e/"

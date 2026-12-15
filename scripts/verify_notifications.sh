@@ -12,14 +12,17 @@
 # 'Avoid bright light', 'Light avoidance soon') AND the in-process test
 # observed the ids leaving the OS pending list.
 #
-# Evidence contract: API 37 dumpsys redacts title strings
-# (`android.title=String [length=N]`), so posted-state proof correlates the
-# test-logged OS ids (NOTIF_IDS line) with the dumpsys NotificationRecord
-# for that id and its exact title length ('Seek light'=10,
-# 'Avoid bright light'=18, 'Light avoidance soon'=20). On Android versions
-# that print titles literally, the plain grep also matches. The in-process
-# test cleans up by canceling still-pending ids only; already-posted
-# notifications stay in the shade, so the after-run capture still sees them.
+# Evidence contract (the actual gate in check_posted below): API 37 dumpsys
+# redacts title strings (`android.title=String [length=N]`), so posted-state
+# proof correlates the test-logged OS ids (NOTIF_IDS line) with the dumpsys
+# NotificationRecord line that carries ALL of: our package, that id
+# (tag=null), and channel=jetlag_alerts — plus the record's exact title
+# length ('Seek light'=10, 'Avoid bright light'=18,
+# 'Light avoidance soon'=20). The before-baseline must contain NO records
+# for our package (stale shade entries fail the run; the app is force-
+# stopped after install to clear them). The in-process test cleans up by
+# canceling still-pending ids only; already-posted notifications stay in
+# the shade, so the after-run capture still sees them.
 #
 # iOS limits (why this script is Android-only): the iOS simulator has no
 # `dumpsys notification` equivalent and no reliable CLI to assert what
@@ -48,6 +51,9 @@ export PATH="${HOME}/flutter/bin:${HOME}/Library/Android/sdk/platform-tools:${HO
 PKG="com.jetlagmanager.jetlag_manager"
 EVIDENCE="build/notification-evidence"
 mkdir -p "${EVIDENCE}"
+# Rerun hygiene: stale poll captures from a previous run must never satisfy
+# this run's posted-state gate.
+rm -f "${EVIDENCE}"/dumpsys-poll-*.txt
 
 command -v flutter >/dev/null 2>&1 || { echo "flutter is not on PATH" >&2; exit 1; }
 command -v adb >/dev/null 2>&1 || { echo "adb is not on PATH" >&2; exit 1; }
@@ -124,13 +130,24 @@ adb -s "${DEVICE_ID}" install -r "${APK}"
 #    inexact alarms (README exact-alarm fallback note).
 echo "==> pm grant POST_NOTIFICATIONS + appops SCHEDULE_EXACT_ALARM"
 adb -s "${DEVICE_ID}" shell pm grant "${PKG}" android.permission.POST_NOTIFICATIONS || true
-adb -s "${DEVICE_ID}" shell appops set --uid "${PKG}" SCHEDULE_EXACT_ALARM allow || \
-  echo "verify_notifications: WARNING appops SCHEDULE_EXACT_ALARM grant failed (inexact timing may flake)" >&2
+# Fail-loud (no || true): without exact alarms Android batches inexact
+# alarms and the delivery test's bounded poll times out spuriously — a
+# grant failure must abort here, not masquerade as a delivery failure.
+adb -s "${DEVICE_ID}" shell appops set --uid "${PKG}" SCHEDULE_EXACT_ALARM allow
 adb -s "${DEVICE_ID}" shell dumpsys package "${PKG}" | grep -E "POST_NOTIFICATIONS|SCHEDULE_EXACT_ALARM" | head -5 || true
 
 adb -s "${DEVICE_ID}" logcat -c >/dev/null 2>&1 || true
-echo "==> dumpsys before (baseline: our titles must be absent)"
+# Clear any stale posted notifications from a previous run's shade (posted
+# notifications survive reinstalls), so the baseline below proves absence.
+adb -s "${DEVICE_ID}" shell am force-stop "${PKG}" >/dev/null 2>&1 || true
+echo "==> dumpsys before (baseline: NO records for our package allowed)"
 adb -s "${DEVICE_ID}" shell dumpsys notification > "${EVIDENCE}/dumpsys-before.txt" 2>&1 || true
+if grep -q "pkg=${PKG}" "${EVIDENCE}/dumpsys-before.txt"; then
+  echo "FAIL: baseline dumpsys already contains records for ${PKG} (stale shade from a previous run?)" >&2
+  grep -n "pkg=${PKG}" "${EVIDENCE}/dumpsys-before.txt" | head -3 >&2
+  exit 1
+fi
+echo "baseline clean: no ${PKG} records before the run"
 
 echo "==> integration test (real gateway delivery leg)"
 TEST_LOG="${EVIDENCE}/integration.log"
@@ -177,8 +194,11 @@ check_posted() {
   fi
   for f in "${EVIDENCE}/dumpsys-after.txt" "${EVIDENCE}"/dumpsys-poll-*.txt; do
     [[ -f "${f}" ]] || continue
-    if awk -v id="${expect_id}" -v len="${expect_len}" '
-        /NotificationRecord\(/ { rec = (index($0, "id=" id " tag=null") > 0) }
+    if awk -v id="${expect_id}" -v len="${expect_len}" -v pkg="${PKG}" '
+        /NotificationRecord\(/ {
+          rec = (index($0, "pkg=" pkg) > 0) && (index($0, "id=" id " tag=null") > 0) \
+                && (index($0, "channel=jetlag_alerts") > 0)
+        }
         rec && index($0, "android.title=String [length=" len "]") > 0 { found = 1 }
         END { exit(found ? 0 : 1) }' "${f}"; then
       echo "POSTED evidence: '${expect_title}' id=${expect_id} titleLength=${expect_len} in ${f}"
