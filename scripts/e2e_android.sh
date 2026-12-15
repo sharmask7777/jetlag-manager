@@ -41,7 +41,13 @@ fi
 echo "e2e_android: device=${DEVICE_ID} suite=${SUITE} integration=${RUN_INTEGRATION}"
 
 echo "==> build + install debug APK"
-flutter build apk --debug
+# Gradle plugin/artifact downloads flake occasionally on CI networks
+# ("Repository Gradle Central Plugin Repository is disabled due to earlier
+# error"); one retry absorbs the transient without masking real failures.
+if ! flutter build apk --debug; then
+  echo "e2e_android: build attempt 1 failed; retrying once"
+  flutter build apk --debug
+fi
 adb -s "${DEVICE_ID}" install -r "${APK}"
 
 if [[ "${RUN_INTEGRATION}" == "1" ]]; then

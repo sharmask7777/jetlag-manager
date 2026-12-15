@@ -94,19 +94,24 @@ Future<void> main() async {
   // moment, spec §5.4.2), then arm the 12 h workmanager top-up. All
   // best-effort: a failed bootstrap degrades to resume/generation
   // reconciles instead of blocking app start.
+  // Both bootstraps are best-effort (see the catch clauses) — and a HUNG
+  // plugin future must degrade the same way instead of blocking runApp on a
+  // blank surface forever (observed on a CI simulator where a platform
+  // channel never replied). try/catch alone cannot catch a hang, hence the
+  // explicit timeouts; TimeoutException lands in the same handlers.
   try {
     final gateway = PluginNotificationGateway();
-    await gateway.initialize();
-    await gateway.requestNotificationsPermission();
+    await gateway.initialize().timeout(const Duration(seconds: 10));
+    await gateway.requestNotificationsPermission().timeout(const Duration(seconds: 10));
   } on Object {
-    // No notifications plugin on this platform (desktop/tests): in-app
-    // flows still work; alerts simply never schedule.
+    // No notifications plugin on this platform (desktop/tests), or it hung:
+    // in-app flows still work; alerts simply never schedule.
   }
   try {
-    await initializeRollingTopUps();
+    await initializeRollingTopUps().timeout(const Duration(seconds: 10));
   } on Object {
-    // No workmanager on this platform: resume/generation reconciles cover
-    // the rolling queue (with the sentinel as backstop).
+    // No workmanager on this platform (or it hung): resume/generation
+    // reconciles cover the rolling queue (with the sentinel as backstop).
   }
   final directory = await getApplicationDocumentsDirectory();
   runApp(await createAppScope(directory: directory, bundle: rootBundle));
