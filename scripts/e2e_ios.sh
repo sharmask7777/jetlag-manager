@@ -34,12 +34,12 @@ command -v maestro >/dev/null 2>&1 || { echo "maestro is not on PATH" >&2; exit 
 
 SIM_UDID="${SIM_UDID:-}"
 if [[ -z "${SIM_UDID}" ]]; then
-  SIM_UDID="$(xcrun simctl list devices booted 2>/dev/null | grep iPhone | grep -oE '\([0-9A-Fa-f-]{36}\)' | tr -d '()' | head -1)"
+  SIM_UDID="$(xcrun simctl list devices booted 2>/dev/null | grep iPhone | grep -oE '\([0-9A-Fa-f-]{36}\)' | tr -d '()' | head -1 || true)"
 fi
 if [[ -z "${SIM_UDID}" ]]; then
   echo "==> no booted simulator; booting iPhone 17 (or first available iPhone)"
   xcrun simctl boot "iPhone 17" 2>/dev/null || true
-  SIM_UDID="$(xcrun simctl list devices booted 2>/dev/null | grep iPhone | grep -oE '\([0-9A-Fa-f-]{36}\)' | tr -d '()' | head -1)"
+  SIM_UDID="$(xcrun simctl list devices booted 2>/dev/null | grep iPhone | grep -oE '\([0-9A-Fa-f-]{36}\)' | tr -d '()' | head -1 || true)"
 fi
 if [[ -z "${SIM_UDID}" ]]; then
   echo "no iOS simulator available (xcrun simctl list devices)" >&2

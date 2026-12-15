@@ -3,7 +3,8 @@
 # flutter integration journey, then run Maestro flows.
 #
 # Env:
-#   E2E_SUITE       smoke | full | all   (default: smoke)
+#   E2E_SUITE       smoke | full | all | none   (default: smoke; none =
+#                                         build/install/integration only)
 #   E2E_INTEGRATION 1 | 0                (default: 1; set 0 for the fast PR
 #                                         Maestro-smoke gate)
 #   ANDROID_DEVICE_ID <adb serial>       (default: first attached device)
@@ -60,6 +61,9 @@ run_flow() {
 }
 
 case "${SUITE}" in
+  none)
+    echo "==> suite=none: build/install/integration only, no Maestro flows"
+    ;;
   smoke)
     run_flow .maestro/smoke_onboarding_to_plan.yaml \
       build/e2e/maestro-smoke-android.xml build/e2e/maestro-smoke-android

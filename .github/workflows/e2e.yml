@@ -70,7 +70,11 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Integration + Maestro full suite on emulator
+      # Two fresh emulator boots on purpose: after the ~6 min integration leg
+      # the swiftshader GPU degrades (ColorBuffer errors) and the next app
+      # launch can hang on a blank surface. Integration-only boot first, then
+      # a fresh boot for the Maestro flows.
+      - name: Integration journey on emulator
         uses: ReactiveCircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -79,8 +83,21 @@ jobs:
           disable-animations: true
           script: |
             export PATH="${HOME}/.maestro/bin:${PATH}"
+            E2E_SUITE=none E2E_INTEGRATION=1 bash scripts/e2e_android.sh
+
+      - name: Maestro full suite on emulator
+        uses: ReactiveCircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          env:
+            MAESTRO_DRIVER_STARTUP_TIMEOUT: "180000"
+          script: |
+            export PATH="${HOME}/.maestro/bin:${PATH}"
             maestro --version
-            E2E_SUITE=all E2E_INTEGRATION=1 bash scripts/e2e_android.sh
+            E2E_SUITE=all E2E_INTEGRATION=0 bash scripts/e2e_android.sh
 
       - uses: actions/upload-artifact@v4
         if: always()
