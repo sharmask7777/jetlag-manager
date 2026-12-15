@@ -53,13 +53,6 @@ flutter build ios --simulator --debug
 echo "==> install"
 xcrun simctl install "${SIM_UDID}" "${APP}"
 
-if [[ "${RUN_INTEGRATION}" == "1" ]]; then
-  echo "==> integration_test (real app journey)"
-  flutter test integration_test -d "${SIM_UDID}" 2>&1 | tee build/e2e/integration-ios.log
-  echo "==> reinstall real app (integration_test overwrote it)"
-  xcrun simctl install "${SIM_UDID}" "${APP}"
-fi
-
 run_flow() {
   local flow="$1" junit="$2" outdir="$3"
   echo "==> maestro ${flow}"
@@ -96,5 +89,15 @@ case "${SUITE}" in
     exit 1
     ;;
 esac
+
+# Integration runs LAST: `flutter test integration_test` installs its own
+# test-variant app over the real one, and Maestro's clearState
+# uninstall/reinstall can then capture that variant (blank surface, main()
+# never runs — diagnosed via runner logs in CI). Maestro-first avoids the
+# reinstall dance entirely.
+if [[ "${RUN_INTEGRATION}" == "1" ]]; then
+  echo "==> integration_test (real app journey)"
+  flutter test integration_test -d "${SIM_UDID}" 2>&1 | tee build/e2e/integration-ios.log
+fi
 
 echo "✓ e2e_ios (${SUITE}) passed; artifacts in build/e2e/"
