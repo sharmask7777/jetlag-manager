@@ -87,13 +87,13 @@ jobs:
 
       - name: Maestro full suite on emulator
         uses: ReactiveCircus/android-emulator-runner@v2
+        env:
+          MAESTRO_DRIVER_STARTUP_TIMEOUT: "180000"
         with:
           api-level: 34
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          env:
-            MAESTRO_DRIVER_STARTUP_TIMEOUT: "180000"
           script: |
             export PATH="${HOME}/.maestro/bin:${PATH}"
             maestro --version
