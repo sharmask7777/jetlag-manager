@@ -50,3 +50,9 @@ app.*.map.json
 # Maestro run artefacts
 ~/.maestro/
 .maestro/tests/
+
+# Release signing (never commit keys or passwords)
+android/app/upload-keystore.jks
+android/key.properties
+**/*.jks
+**/*.keystore

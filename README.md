@@ -112,6 +112,7 @@ Emergency bypass: `git commit --no-verify` / `git push --no-verify` (CI still en
 | :--- | :--- | :--- |
 | `.github/workflows/ci.yml` | PR, push to `main` | gate self-tests + `scripts/check.sh` (ubuntu, engine goldens split out), engine goldens (macos-15), Android debug APK, iOS simulator build (macos-latest), **Maestro smoke (android emulator)** |
 | `.github/workflows/e2e.yml` | nightly 06:00 UTC, manual | Android emulator: `integration_test` + Maestro smoke/full; iOS simulator on manual dispatch: `integration_test` + Maestro smoke/full |
+| `.github/workflows/release.yml` | push tag `v*.*.*`, manual dispatch | signed Android AAB + APK, signature verification, checksums, GitHub Release (see "Release signing & publishing") |
 
 Branch protection on `main` requires all five CI checks by exact name
 (`format / analyze / tests / coverage / complexity`, `engine goldens (macos)`,
@@ -121,6 +122,87 @@ deletions off. The engine goldens run on a dedicated macos-15 job because they
 are frozen under Apple libm (see Known limitations); the main quality gate
 sets `JETLAG_SKIP_GOLDENS=1` on ubuntu so the latency budget runs on a fast
 runner. Local `scripts/check.sh` runs everything, goldens included.
+
+## Release signing & publishing
+
+Android releases are signed with a dedicated upload keystore (alias
+`jetlagmanager`, RSA-2048, 10,000-day validity). Certificate SHA-256
+fingerprint (public; safe to publish and useful for verifying a download
+against the signer):
+
+```
+F1:35:5C:22:99:AD:95:DD:EE:A7:CF:35:31:36:39:0E:3C:61:C4:28:F3:78:03:4C:C0:3D:02:0A:E6:A8:97:04
+```
+
+Signer DN: `CN=Jetlag Manager, OU=Release, O=Shaleen Sharma, L=Bengaluru, ST=Karnataka, C=IN`.
+Verify any release APK with
+`$ANDROID_HOME/build-tools/*/apksigner verify --print-certs app-release.apk` —
+the V2 signer DN and SHA-256 digest must match the fingerprint above.
+
+How signing is wired:
+
+- `android/app/build.gradle.kts` defines a `release` signing config that reads
+  `android/key.properties` (`storeFile` relative to `android/`, i.e.
+  `storeFile=app/upload-keystore.jks`, plus `storePassword` / `keyAlias` /
+  `keyPassword`) when that file and the keystore are present, per the Flutter
+  docs convention. Without `key.properties` the release build type falls back
+  to the debug signing config, so local debug development is unaffected.
+- `android/key.properties` and `**/*.jks` / `**/*.keystore` are gitignored
+  (root `.gitignore` and `android/.gitignore`). Never commit the keystore or
+  passwords.
+
+How a release is cut:
+
+1. Bump `version:` in `pubspec.yaml` (e.g. `1.0.0+1`). The tag mapping is
+   `vX.Y.Z` == pubspec `X.Y.Z+<build>` — the build number does not appear in
+   the tag.
+2. Push a tag matching `v*.*.*` (e.g. `git tag v1.0.0 && git push origin v1.0.0`).
+   `.github/workflows/release.yml` fails fast if the tag does not match the
+   pubspec version name.
+3. The workflow (ubuntu, JDK 17, Flutter stable) decodes the keystore secret,
+   writes `key.properties`, builds `appbundle --release` + `apk --release`,
+   verifies the APK signature with `apksigner`, computes `SHA256SUMS.txt`,
+   and creates a GitHub Release for the tag attaching the `.aab`, `.apk` and
+   `SHA256SUMS.txt`. A manual `workflow_dispatch` with `dry_run=true` builds
+   and verifies the same signed artifacts but only uploads them as workflow
+   artifacts — no GitHub Release is created.
+
+GitHub Secrets (names only; values live in the backup below, never in the
+repo): `KEYSTORE_BASE64` (base64 of the `.jks`), `KEYSTORE_PASSWORD`,
+`KEY_ALIAS`, `KEY_PASSWORD`.
+
+Backup duties (critical): the upload keystore and its passwords are backed up
+outside the repo in `~/jetlag-manager-release/` on the maintainer's machine
+(`upload-keystore.jks` + `credentials.txt`, both `chmod 600`, directory
+`chmod 700`). `credentials.txt` records the keystore paths, alias and both
+passwords — it is a local file only and must never be printed into logs,
+committed, or pasted into issues. Keep an encrypted/offline copy of that
+directory as well; if the machine is lost without a backup, the upload key
+is gone (see the rotation warning below).
+
+Restore procedure (new machine / CI secret rotation):
+
+1. Restore `~/jetlag-manager-release/` from backup; confirm
+   `credentials.txt` and `upload-keystore.jks` are present and `chmod 600`.
+2. Copy the keystore to `android/app/upload-keystore.jks` and write
+   `android/key.properties` (`storeFile=app/upload-keystore.jks`) from
+   `credentials.txt` for local release builds.
+3. Re-set the GitHub Secrets without echoing values, e.g.
+   `base64 -i ~/jetlag-manager-release/upload-keystore.jks | tr -d '\n' | gh secret set KEYSTORE_BASE64 --repo sharmask7777/jetlag-manager`
+   and pipe each password from `credentials.txt` into
+   `gh secret set KEYSTORE_PASSWORD` / `KEY_PASSWORD` /
+   `KEY_ALIAS`. Verify with `gh secret list` (names/dates only).
+4. Prove the restore with a dry-run release dispatch (or a local
+   `flutter build apk --release` + `apksigner verify --print-certs`)
+   and confirm the fingerprint above.
+
+Keystore rotation warning: an Android upload key cannot be rotated casually.
+Losing the keystore or its passwords means no further updates can be signed
+for installs carrying this certificate (Play would require an app reset /
+new application identity; sideloaded installs cannot update in place).
+Treat `~/jetlag-manager-release/` as irreplaceable: back it up, keep it
+offline/encrypted, and never regenerate a replacement key for the same
+applicationId expecting updates to carry over.
 
 ## Device testing (Task 14)
 
@@ -414,18 +496,17 @@ tool/                cognitive-complexity gate (analyzer-based, no runtime deps)
 assets/              bundled airport seed DB + DRAFT guidance cards (en)
 scripts/             check.sh, coverage_gate.sh, complexity.sh, gate self-tests
 .githooks/           pre-commit, pre-push (installed by make hooks)
-.github/workflows/   ci.yml, e2e.yml
+.github/workflows/   ci.yml, e2e.yml, release.yml (signed Android releases)
 docs/                design + implementation plan
 android/ ios/        platform shells
 ```
 
 ## Known limitations
 
-- **Release signing**: `android/app/build.gradle.kts` signs release builds
-  with the debug key (`signingConfig = signingConfigs.getByName("debug")`).
-  There is deliberately no keystore in the repo. Production releases must add
-  a private upload keystore + signing config before shipping — do not ship a
-  debug-signed APK/AAB.
+- **Release signing**: signed with the upload keystore described in
+  "Release signing & publishing" (fingerprint and backup duties there). The
+  keystore/passwords are never in the repo; without `android/key.properties`
+  local release builds fall back to the debug key and must not be shipped.
 - **Engine goldens are libm-pinned**: the frozen schedules in
   `packages/circadian_engine` were generated under Apple libm (macOS arm64).
   On Linux x86_64 a last-ulp trig difference flips one horizon slot by an
