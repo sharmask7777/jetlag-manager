@@ -183,13 +183,21 @@ List<({String dayKey, _Portion portion})> _portionsForBlock(
   final end = displayDateTime(block.endUtcMs, mode, legs);
   final startMin = displayMinutesOfDay(start);
   if (!end.isAfter(start)) {
+    // Inverted projection (westbound AUTO warp): keep the end as absolute
+    // minutes relative to the START day's projected midnight — negative
+    // when the projected end falls on the previous day — so the renderer
+    // clamp (2dp at max(startX, previousEndX)) fires for date-crossing
+    // inversions too, not only same-day ones (§5a.2).
+    final startDayStart = DateTime.utc(start.year, start.month, start.day);
+    final endMinFromStartDay =
+        end.difference(startDayStart).inMilliseconds / Duration.millisecondsPerMinute;
     return [
       (
         dayKey: formatDisplayDateKey(start),
         portion: _Portion(
           block: block,
           startMin: startMin,
-          endMin: displayMinutesOfDay(end),
+          endMin: endMinFromStartDay,
           containsStart: true,
         ),
       ),

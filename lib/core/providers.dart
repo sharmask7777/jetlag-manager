@@ -20,6 +20,7 @@ import 'package:jetlag_manager/data/sync/api_client.dart';
 import 'package:jetlag_manager/data/sync/flight_lookup_service.dart';
 import 'package:jetlag_manager/data/sync/reference_manifest_service.dart';
 import 'package:jetlag_manager/data/sync/sync_service.dart';
+import 'package:jetlag_manager/features/timeline/display_tz_store.dart';
 
 /// Writable user database. Overridden in `main()` bootstrap with the on-disk
 /// database and in tests with `AppDatabase.memory()`. Reading it without an
@@ -251,6 +252,13 @@ final exactAlarmDeniedProvider = StateProvider<bool>((ref) => false);
 /// with an in-memory store.
 final notificationPermissionAskedStoreProvider = Provider<NotificationPermissionAskedStore>(
   (ref) => const SharedPreferencesNotificationPermissionAskedStore(),
+);
+
+/// Display-tz shared_preferences mirror (key `display_tz_mode_v1`):
+/// carries the timeline tz toggle across a lagged profile-row write.
+/// Tests override with a fake store (incl. delayed reads/writes).
+final displayTzModeStoreProvider = Provider<DisplayTzModeStore>(
+  (ref) => const SharedPreferencesDisplayTzModeStore(),
 );
 
 /// Whether notification permission is currently denied (resolved via the

@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:io' show Platform;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jetlag_manager/core/providers.dart';
@@ -6,6 +9,7 @@ import 'package:jetlag_manager/data/db/app_database.dart';
 import 'package:jetlag_manager/data/repositories/plan_repository.dart';
 import 'package:jetlag_manager/data/repositories/profile_repository.dart';
 import 'package:jetlag_manager/data/repositories/trip_repository.dart';
+import 'package:jetlag_manager/features/timeline/display_tz_store.dart';
 import 'package:jetlag_manager/features/timeline/plan_visual.dart';
 import 'package:jetlag_manager/features/timeline/timeline_screen.dart';
 import 'package:material_ui/material_ui.dart';
@@ -87,6 +91,40 @@ Future<void> pumpVisual(
   );
   await tester.pump();
   await tester.pump();
+}
+
+/// Controllable display-tz mirror store: reads can be gated on a completer
+/// and writes can be delayed one gate at a time (race tests, fix round 1).
+final class _FakeDisplayTzStore implements DisplayTzModeStore {
+  new({this.delayWrites = false});
+
+  ({DisplayTzMode mode, int writtenAtMs})? value;
+  Completer<({DisplayTzMode mode, int writtenAtMs})?>? readGate;
+  final bool delayWrites;
+  final List<DisplayTzMode> writesStarted = [];
+  final List<({DisplayTzMode mode, int writtenAtMs})> writes = [];
+  final List<Completer<void>> writeGates = [];
+
+  @override
+  Future<({DisplayTzMode mode, int writtenAtMs})?> read() {
+    final gate = readGate;
+    if (gate != null) {
+      return gate.future;
+    }
+    return Future.syncValue(value);
+  }
+
+  @override
+  Future<void> write(DisplayTzMode mode, int writtenAtMs) async {
+    writesStarted.add(mode);
+    if (delayWrites) {
+      final gate = Completer<void>();
+      writeGates.add(gate);
+      await gate.future;
+    }
+    writes.add((mode: mode, writtenAtMs: writtenAtMs));
+    value = (mode: mode, writtenAtMs: writtenAtMs);
+  }
 }
 
 /// X fraction of [finder]'s center within [trackFinder]'s rect.
@@ -302,6 +340,34 @@ void main() {
       );
     });
 
+    testWidgets('(c2) date-crossing inverted AUTO segment clamps to 2dp (review §5a.2)', (
+      tester,
+    ) async {
+      // Reviewer probe shape: dep offset +780 -> arr -600 over 5 h.
+      // Projected start 01:00 Dec 21, projected end 07:00 Dec 20 (previous
+      // day): inverted across a date boundary — must still clamp to 2dp.
+      final dep = DateTime.utc(2026, 12, 20, 12).millisecondsSinceEpoch;
+      final legs = <LegSpan>[
+        (depUtcMs: dep, arrUtcMs: dep + 5 * hourMs, depTzOffsetMin: 780, arrTzOffsetMin: -600),
+      ];
+      final tapped = <ActionBlock>[];
+      await pumpVisual(
+        tester,
+        blocks: [blk('warpX', dep, dep + 5 * hourMs, 'SEEK_LIGHT', context: 'IN_FLIGHT')],
+        mode: DisplayTzMode.auto,
+        legs: legs,
+        nowMs: dep + 2 * hourMs,
+        tapped: tapped,
+      );
+
+      expect(tester.takeException(), isNull);
+      expect(byId('plan_visual_day_2026-12-21'), findsOneWidget);
+      final segment = byId('plan_segment_warpX');
+      expect(segment, findsOneWidget);
+      expect(tester.getSize(segment).width, lessThanOrEqualTo(2.01));
+      expect(tester.getSize(segment).width, closeTo(2, 0.01));
+    });
+
     testWidgets('(d) AVOID segments carry the hatch painter (light and dark)', (tester) async {
       Finder hatch() => find.byWidgetPredicate(
         (widget) => widget is CustomPaint && widget.painter is AvoidHatchPainter,
@@ -415,7 +481,10 @@ void main() {
         tapped: <ActionBlock>[],
       );
       await expectLater(find.byType(PlanVisual), matchesGoldenFile('goldens/plan_visual_day.png'));
-    });
+      // JETLAG_SKIP_GOLDENS=1 (CI ubuntu quality job): the golden was
+      // rasterized on macOS, so it runs on the macos CI job instead —
+      // same convention as the engine package gate.
+    }, skip: Platform.environment['JETLAG_SKIP_GOLDENS'] == '1');
   });
 
   group('display_tz helpers (extracted)', () {
@@ -426,6 +495,17 @@ void main() {
       expect(formatDisplayTimeOfDay(dt), '22:15');
       expect(displayMinutesOfDay(dt), closeTo(22 * 60 + 15, 0.001));
       expect(formatDisplayTime(at(0, 22, 15), 0), '2026-12-20 22:15');
+    });
+
+    test('real SharedPreferences display-tz store round-trips the mirror keys', () async {
+      SharedPreferences.setMockInitialValues({});
+      const store = SharedPreferencesDisplayTzModeStore();
+      expect(await store.read(), isNull);
+      await store.write(DisplayTzMode.destination, 12345);
+      expect(await store.read(), (mode: DisplayTzMode.destination, writtenAtMs: 12345));
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('display_tz_mode_v1'), 'DESTINATION');
+      expect(prefs.getInt('display_tz_mode_v1_at'), 12345);
     });
   });
 
@@ -496,7 +576,7 @@ void main() {
       );
     });
 
-    Future<void> pumpScreen(WidgetTester tester) async {
+    Future<void> pumpScreen(WidgetTester tester, {List<Override> extraOverrides = const []}) async {
       tester.view.physicalSize = const Size(1080, 2400);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
@@ -506,6 +586,7 @@ void main() {
           overrides: [
             appDatabaseProvider.overrideWithValue(db),
             nowUtcMsProvider.overrideWithValue(() => clockMs),
+            ...extraOverrides,
           ],
           child: MaterialApp(home: TimelineScreen(tripId: trip.id)),
         ),
@@ -595,6 +676,115 @@ void main() {
       await pumpScreen(tester);
       expect(find.textContaining('2026-12-20 08:45'), findsWidgets);
       expect(find.textContaining('2026-12-20 22:15'), findsNothing);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('(i) stale mirror cannot override toggle-away-and-back before read resolves', (
+      tester,
+    ) async {
+      final store = _FakeDisplayTzStore()
+        ..readGate = Completer<({DisplayTzMode mode, int writtenAtMs})?>();
+      await pumpScreen(
+        tester,
+        extraOverrides: [displayTzModeStoreProvider.overrideWithValue(store)],
+      );
+      // Profile mode AUTO renders origin times.
+      expect(find.textContaining('2026-12-20 22:15'), findsWidgets);
+
+      // Toggle away to Destination and back to Auto while the initial
+      // mirror read is still unresolved.
+      await tester.tap(find.text('Destination time').first);
+      await tester.pump();
+      await tester.tap(find.text('Auto').first);
+      await tester.pump();
+
+      // The delayed read now resolves with a stale DESTINATION mirror.
+      store.readGate!.complete((mode: DisplayTzMode.destination, writtenAtMs: 9999999999999));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // Latest user choice (AUTO) wins; the stale mirror must not flip it.
+      expect(find.textContaining('2026-12-20 22:15'), findsWidgets);
+      expect(find.textContaining('2026-12-20 08:45'), findsNothing);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('(ii) rapid double-toggle persists are serialized; final state is last choice', (
+      tester,
+    ) async {
+      final store = _FakeDisplayTzStore(delayWrites: true);
+      await pumpScreen(
+        tester,
+        extraOverrides: [displayTzModeStoreProvider.overrideWithValue(store)],
+      );
+
+      await tester.tap(find.text('Destination time').first);
+      await tester.pump();
+      await tester.pump();
+      expect(store.writesStarted, [DisplayTzMode.destination]);
+
+      // Second toggle while the first persist is still gated: its persist
+      // must queue behind the first, not start immediately.
+      await tester.tap(find.text('Auto').first);
+      await tester.pump();
+      await tester.pump();
+      expect(store.writesStarted, [DisplayTzMode.destination]);
+
+      // Release writes one at a time; each is stamped by the injected
+      // provider clock, not the wall clock.
+      store.writeGates[0].complete();
+      await drain(tester);
+      await drain(tester);
+      expect(store.writesStarted, [DisplayTzMode.destination, DisplayTzMode.auto]);
+      store.writeGates[1].complete();
+      await drain(tester);
+      await drain(tester);
+
+      expect(store.writes.map((w) => w.mode), [DisplayTzMode.destination, DisplayTzMode.auto]);
+      expect(store.writes.every((w) => w.writtenAtMs == clockMs), isTrue);
+      final stored = await ProfileRepository(db).getSingle();
+      expect(stored!.displayTzMode, 'AUTO');
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('(iii) tz persist preserves a concurrent external profile edit', (tester) async {
+      await pumpScreen(tester);
+
+      // External edit (e.g. a sync pull / another screen) while the
+      // timeline holds its cached profile copy.
+      final current = await ProfileRepository(db).getSingle();
+      await ProfileRepository(db).upsert(
+        ProfileUpsert(
+          id: current!.id,
+          sleepStartMin: current.sleepStartMin,
+          sleepEndMin: current.sleepEndMin,
+          chronotype: current.chronotype,
+          ageYears: 41,
+          sex: current.sex,
+          caffeineMetabolism: current.caffeineMetabolism,
+          defaultUseMelatonin: current.defaultUseMelatonin == 1,
+          melatoninConsentUtc: current.melatoninConsentUtc,
+          defaultUseCaffeine: current.defaultUseCaffeine == 1,
+          defaultUsePreTravel: current.defaultUsePreTravel == 1,
+          defaultUseNaps: current.defaultUseNaps == 1,
+          displayTzMode: current.displayTzMode,
+        ),
+      );
+
+      await tester.tap(find.text('Destination time').first);
+      await tester.pumpAndSettle();
+      await drain(tester);
+      await drain(tester);
+
+      final stored = await ProfileRepository(db).getSingle();
+      expect(stored!.displayTzMode, 'DESTINATION');
+      expect(stored.ageYears, 41);
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(seconds: 1));

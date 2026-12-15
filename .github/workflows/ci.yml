@@ -21,10 +21,11 @@ jobs:
   quality:
     name: format / analyze / tests / coverage / complexity
     # ubuntu-latest for speed/reliability (including the NFR-02 latency
-    # budget, which the shared macos-15 runner misses by ~2x). The engine
-    # goldens are the one exception: frozen under Apple libm, they flip a
-    # horizon slot on Linux — so this job sets JETLAG_SKIP_GOLDENS=1 and the
-    # dedicated macos job below runs golden_trips_test.dart alone. Local
+    # budget, which the shared macos-15 runner misses by ~2x). The goldens
+    # are the one exception: frozen under Apple libm, they flip a horizon
+    # slot on Linux — so this job sets JETLAG_SKIP_GOLDENS=1 and the
+    # dedicated macos job below runs golden_trips_test.dart plus the root
+    # UI visual-plan golden (both honor/skip via the same env knob). Local
     # check.sh (macOS arm64) runs everything, goldens included.
     runs-on: ubuntu-latest
     env:
@@ -85,6 +86,14 @@ jobs:
         run: |
           dart pub get
           dart test test/golden_trips_test.dart
+
+      # The root UI golden (test/timeline/goldens/plan_visual_day.png) was
+      # rasterized on macOS; run it here where the raster class matches
+      # generation. The ubuntu quality job skips it via JETLAG_SKIP_GOLDENS=1.
+      - name: UI golden tests
+        run: |
+          flutter pub get
+          flutter test test/timeline/plan_visual_test.dart --name golden
 
   android-build:
     name: android debug build

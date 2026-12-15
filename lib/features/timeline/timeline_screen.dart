@@ -14,12 +14,12 @@ import 'package:jetlag_manager/features/timeline/adherence_controls.dart';
 import 'package:jetlag_manager/features/timeline/block_detail_sheet.dart';
 import 'package:jetlag_manager/features/timeline/clock_skew_banner.dart';
 import 'package:jetlag_manager/features/timeline/display_tz.dart';
+import 'package:jetlag_manager/features/timeline/display_tz_store.dart';
 import 'package:jetlag_manager/features/timeline/generate_plan_sheet.dart';
 import 'package:jetlag_manager/features/timeline/notification_permission_banner.dart';
 import 'package:jetlag_manager/features/timeline/now_view.dart';
 import 'package:jetlag_manager/features/timeline/plan_visual.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 // The display-tz helpers live in display_tz.dart (shared with the visual
 // plan); re-exported here so existing importers keep resolving them.
@@ -66,9 +66,16 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
   /// default; the text list (pre-existing ids/behavior) is List mode.
   bool _visualMode = true;
 
-  /// shared_preferences mirror of the persisted display-tz mode.
-  static const String _tzPrefsKey = 'display_tz_mode_v1';
-  static const String _tzPrefsTsKey = 'display_tz_mode_v1_at';
+  /// Set synchronously on the first tz toggle of this screen instance:
+  /// a delayed mirror read must never override an explicit user choice
+  /// (fix round 1 I3i — a value comparison misses toggle-away-and-back).
+  bool _userToggledTz = false;
+
+  /// Monotonic tz-persist sequence + serialization chain (I3ii): each
+  /// toggle queues its persist after the previous one, and only the
+  /// latest sequence applies its resulting profile to state.
+  int _tzPersistSeq = 0;
+  Future<void> _tzPersistChain = Future<void>.value();
 
   /// Plan id eligible for the post-trip survey entry (FR-18), or null
   /// when no entry should show (not due, or already submitted), plus how
@@ -277,18 +284,25 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
     );
   }
 
-  /// Reads the shared_preferences display-tz mirror (`display_tz_mode_v1`
-  /// + its write timestamp). Best-effort: unavailable storage yields null.
+  /// Reads the shared_preferences display-tz mirror via the injected
+  /// [DisplayTzModeStore]. Best-effort: a throwing store yields null.
   Future<({DisplayTzMode mode, int writtenAtMs})?> _readPrefsTzMode() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_tzPrefsKey);
-      if (raw == null) {
-        return null;
-      }
-      return (mode: DisplayTzMode.fromDbValue(raw), writtenAtMs: prefs.getInt(_tzPrefsTsKey) ?? 0);
+      return await ref.read(displayTzModeStoreProvider).read();
     } on Object {
       return null;
+    }
+  }
+
+  /// The freshest stored profile row for [cached]'s id (I3iii: a tz or
+  /// consent persist must not clobber a concurrent external edit with the
+  /// screen's cached copy). Falls back to [cached] when the read fails or
+  /// the row is gone.
+  Future<UserProfile> _freshProfile(UserProfile cached) async {
+    try {
+      return await ref.read(profileRepositoryProvider).get(cached.id) ?? cached;
+    } on Object {
+      return cached;
     }
   }
 
@@ -303,8 +317,7 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
     if (!mounted || prefsTz == null) {
       return;
     }
-    final profileMode = DisplayTzMode.fromDbValue(profile?.displayTzMode ?? 'AUTO');
-    if (_tzMode != profileMode) {
+    if (_userToggledTz) {
       return; // The user already toggled since this load; keep their choice.
     }
     if (profile == null || prefsTz.writtenAtMs > profile.updatedAtUtcMs) {
@@ -312,32 +325,41 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
     }
   }
 
-  /// Persists a display-tz toggle: shared_preferences mirror first, then
-  /// the profile row (preserving every other field). Best-effort — the
-  /// mirror carries the mode if the profile write fails.
-  Future<void> _persistTzMode(DisplayTzMode mode) async {
+  /// Queues a display-tz persist behind any in-flight one (I3ii): rapid
+  /// toggles apply in toggle order, so the final persisted state is the
+  /// last choice. The sequence token is assigned synchronously here.
+  void _queueTzPersist(DisplayTzMode mode) {
+    final sequence = ++_tzPersistSeq;
+    _tzPersistChain = _tzPersistChain.then((_) => _persistTzMode(mode, sequence));
+  }
+
+  /// One serialized display-tz persist: mirror first (stamped by the
+  /// injected app clock, I3iv), then the profile row re-read fresh by id
+  /// so concurrent external edits survive (I3iii). Only the latest
+  /// sequence applies its profile to state. Best-effort throughout —
+  /// the mirror carries the mode if the profile write fails; this
+  /// method never throws, so the persist chain stays alive.
+  Future<void> _persistTzMode(DisplayTzMode mode, int sequence) async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_tzPrefsKey, mode.dbValue);
-      await prefs.setInt(_tzPrefsTsKey, DateTime.now().millisecondsSinceEpoch);
+      await ref.read(displayTzModeStoreProvider).write(mode, ref.read(nowUtcMsProvider)());
     } on Object {
-      // Mirror unavailable (desktop/tests): the profile write below is
-      // the persistence path that matters.
+      // Mirror unavailable: the profile write below still persists.
     }
-    final profile = _profile;
-    if (profile == null) {
+    final cached = _profile;
+    if (cached == null) {
       return;
     }
     try {
+      final profile = await _freshProfile(cached);
       final updated = await ref
           .read(profileRepositoryProvider)
           .upsert(_upsertFor(profile, displayTzMode: mode.dbValue));
-      if (mounted) {
+      if (mounted && sequence == _tzPersistSeq) {
         setState(() => _profile = updated);
       }
     } on Object {
-      // The shared_preferences mirror above carries the mode until the
-      // next successful profile write.
+      // The mirror above carries the mode until the next successful
+      // profile write.
     }
   }
 
@@ -345,10 +367,11 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
   /// preserving all other fields (including the melatonin default toggle —
   /// consent is an acknowledgement, not a default).
   Future<void> _stampConsent(int consentMs) async {
-    final profile = _profile;
-    if (profile == null) {
+    final cached = _profile;
+    if (cached == null) {
       return;
     }
+    final profile = await _freshProfile(cached);
     await ref
         .read(profileRepositoryProvider)
         .upsert(_upsertFor(profile, melatoninConsentUtc: consentMs));
@@ -489,8 +512,9 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
         selected: {_tzMode},
         onSelectionChanged: (selection) {
           final mode = selection.first;
+          _userToggledTz = true;
           setState(() => _tzMode = mode);
-          unawaited(_persistTzMode(mode));
+          _queueTzPersist(mode);
         },
       ),
     );
