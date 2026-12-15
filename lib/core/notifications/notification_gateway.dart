@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:jetlag_manager/core/notifications/notification_tap_router.dart';
 import 'package:jetlag_manager/core/time/tz_resolver.dart';
 import 'package:timezone/timezone.dart' as tz;
 
@@ -54,6 +55,15 @@ abstract interface class NotificationGateway {
   Future<NotificationPermissionStatus> notificationPermissionStatus();
 }
 
+/// Cold-start tap seam, implemented only by the production plugin gateway
+/// (kept off [NotificationGateway] so existing gateway fakes stay valid).
+/// The app layer checks it once after init when present.
+abstract interface class NotificationLaunchPayloadGateway {
+  /// Payload of the notification that launched the app, when the app was
+  /// cold-started by a notification tap; otherwise null.
+  Future<String?> getNotificationAppLaunchPayload();
+}
+
 // coverage:ignore-start
 // Platform glue only: every line below forwards to the
 // flutter_local_notifications MethodChannel, which has no implementation in
@@ -67,7 +77,13 @@ abstract interface class NotificationGateway {
 void notificationTapBackground(NotificationResponse response) {}
 
 /// Production [NotificationGateway] over `flutter_local_notifications` 18.
-final class PluginNotificationGateway implements NotificationGateway {
+///
+/// Tap routing: the plugin's foreground-response callback forwards to
+/// [notificationTapHandlerRegistry] (installed by the app layer at init),
+/// so taps reach the app handler regardless of which gateway instance
+/// called [initialize] — see the registry docs.
+final class PluginNotificationGateway
+    implements NotificationGateway, NotificationLaunchPayloadGateway {
   new([FlutterLocalNotificationsPlugin? plugin])
     : _plugin = plugin ?? FlutterLocalNotificationsPlugin();
 
@@ -91,9 +107,33 @@ final class PluginNotificationGateway implements NotificationGateway {
         android: AndroidInitializationSettings('@mipmap/ic_launcher'),
         iOS: darwin,
       ),
-      onDidReceiveNotificationResponse: (_) {},
+      onDidReceiveNotificationResponse: handleNotificationResponse,
       onDidReceiveBackgroundNotificationResponse: notificationTapBackground,
     );
+  }
+
+  /// The app-level notification tap handler currently installed in the
+  /// shared registry the plugin callback forwards through.
+  NotificationTapHandler? get tapHandler => notificationTapHandlerRegistry.handler;
+
+  /// Installs the app-level notification tap handler (see [tapHandler]).
+  set tapHandler(NotificationTapHandler? handler) {
+    notificationTapHandlerRegistry.handler = handler;
+  }
+
+  /// Plugin foreground-response entry point: forwards the tap payload to
+  /// the installed app handler, if any.
+  void handleNotificationResponse(NotificationResponse response) {
+    notificationTapHandlerRegistry.dispatch(response.payload);
+  }
+
+  @override
+  Future<String?> getNotificationAppLaunchPayload() async {
+    final details = await _plugin.getNotificationAppLaunchDetails();
+    if (details == null || !details.didNotificationLaunchApp) {
+      return null;
+    }
+    return details.notificationResponse?.payload;
   }
 
   @override

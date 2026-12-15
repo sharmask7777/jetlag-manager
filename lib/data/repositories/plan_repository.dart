@@ -220,6 +220,28 @@ class PlanRepository {
     return (_db.select(_db.circadianPlans)..where((plan) => plan.id.equals(id))).getSingleOrNull();
   }
 
+  /// Trip owning [planId] (notification tap deep-link resolution), or
+  /// null when the plan is absent or its trip is soft-deleted.
+  Future<String?> getTripIdForPlan(String planId) async {
+    final plan = await getPlan(planId);
+    if (plan == null || !await _isTripActive(plan.tripId)) {
+      return null;
+    }
+    return plan.tripId;
+  }
+
+  /// Trip owning block [blockId] (legacy bare-blockId tap payloads), or
+  /// null when the block is absent or its trip is soft-deleted.
+  Future<String?> getTripIdForBlock(String blockId) async {
+    final block = await (_db.select(
+      _db.actionBlocks,
+    )..where((row) => row.id.equals(blockId))).getSingleOrNull();
+    if (block == null) {
+      return null;
+    }
+    return await getTripIdForPlan(block.planId);
+  }
+
   /// All current plans of [tripId] — one per segment (§9a.3) — ordered
   /// OUTBOUND, STOPOVER, HOMEBOUND. Empty when the trip is unknown or
   /// soft-deleted (tombstoned trips must not surface live plans).

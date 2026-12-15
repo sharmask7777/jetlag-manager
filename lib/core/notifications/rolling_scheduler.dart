@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:drift/drift.dart' show OrderingTerm, Value;
 import 'package:jetlag_manager/core/notifications/notification_gateway.dart';
+import 'package:jetlag_manager/core/notifications/notification_tap_router.dart';
 import 'package:jetlag_manager/data/db/app_database.dart';
 import 'package:jetlag_manager/data/repositories/plan_repository.dart';
 import 'package:jetlag_manager/data/repositories/repository_support.dart';
@@ -369,7 +370,11 @@ final class RollingScheduler {
       body: entry.body,
       triggerUtcMs: entry.triggerUtcMs,
       exact: exact,
-      payload: entry.blockId ?? 'sentinel',
+      // Tap deep-link payload (design §2): JSON {planId, blockId}; the
+      // sentinel migrates from the legacy plain 'sentinel' string to
+      // blockId null while keeping its owning planId (see
+      // NotificationPayload tolerance table for v1.0.0 payloads).
+      payload: NotificationPayload(planId: entry.planId, blockId: entry.blockId).encode(),
     );
     _exactByNotifId[id] = exact;
   }

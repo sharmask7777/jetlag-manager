@@ -101,10 +101,18 @@ String formatDisplayTime(int utcMs, int offsetMin) {
 /// plan (re)generation through the FR-02-confirming generate sheet — which
 /// is presented automatically when the trip has no current plan yet (the
 /// `trip_generate_plan` button in the trip builder lands here).
+///
+/// A notification tap deep-link arrives as `?block=<blockId>` (see
+/// `core/router.dart`): [deepLinkBlockId] opens that block's detail sheet
+/// post-frame once loaded when the block is still in the stitched plan;
+/// a missing/deleted block simply shows the plan (no sheet, no crash).
 class TimelineScreen extends ConsumerStatefulWidget {
-  const new({required this.tripId, super.key});
+  const new({required this.tripId, this.deepLinkBlockId, super.key});
 
   final String tripId;
+
+  /// Block to open on arrival (notification deep-link), or null.
+  final String? deepLinkBlockId;
 
   @override
   ConsumerState<TimelineScreen> createState() => _TimelineScreenState();
@@ -116,6 +124,7 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
   bool _tripMissing = false;
   bool _tzInitialised = false;
   bool _generateSheetShown = false;
+  bool _deepLinkHandled = false;
   Trip? _trip;
   UserProfile? _profile;
   List<FlightLeg> _legs = const [];
@@ -133,6 +142,46 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
   void initState() {
     super.initState();
     unawaited(_load());
+  }
+
+  @override
+  void didUpdateWidget(covariant TimelineScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.deepLinkBlockId != widget.deepLinkBlockId) {
+      // A live foreground tap re-routed to this same screen with a new
+      // block: open it against the already-loaded blocks (when still
+      // loading, the in-flight _load handles the new param on arrival).
+      _deepLinkHandled = false;
+      if (!_loading) {
+        _maybeOpenDeepLinkBlock(_blocks);
+      }
+    }
+  }
+
+  /// Consumes the notification deep-link once: opens the detail sheet
+  /// post-frame for `widget.deepLinkBlockId` when that block is present
+  /// in `blocks`; a missing/deleted block shows the plan silently.
+  void _maybeOpenDeepLinkBlock(List<ActionBlock> blocks) {
+    final blockId = widget.deepLinkBlockId;
+    if (blockId == null || _deepLinkHandled) {
+      return;
+    }
+    _deepLinkHandled = true;
+    ActionBlock? target;
+    for (final block in blocks) {
+      if (block.id == blockId) {
+        target = block;
+      }
+    }
+    if (target == null) {
+      return;
+    }
+    final found = target;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        unawaited(showBlockDetail(context, found));
+      }
+    });
   }
 
   List<LegSpan> get _spans => [
@@ -203,6 +252,7 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
       // (spec §5.4.1 reconcile triggers; generation completion hooks the
       // same reconcile via PlanController.onPlanGenerated).
       unawaited(_reconcileNotifications());
+      _maybeOpenDeepLinkBlock(blocks);
       if (plans.isEmpty && !_generateSheetShown) {
         _generateSheetShown = true;
         WidgetsBinding.instance.addPostFrameCallback((_) {

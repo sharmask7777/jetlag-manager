@@ -4,6 +4,7 @@ import 'package:drift/drift.dart' show OrderingTerm;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jetlag_manager/core/notifications/background_tasks.dart';
 import 'package:jetlag_manager/core/notifications/notification_gateway.dart';
+import 'package:jetlag_manager/core/notifications/notification_tap_router.dart';
 import 'package:jetlag_manager/core/notifications/rolling_scheduler.dart';
 import 'package:jetlag_manager/data/db/app_database.dart';
 import 'package:jetlag_manager/data/repositories/plan_repository.dart';
@@ -228,6 +229,14 @@ void main() {
     final sentinelCall = gateway.scheduled.singleWhere((entry) => entry.id == sentinel.osNotifId);
     expect(sentinelCall.body, 'Open app to load your next jet lag alerts');
     expect(sentinelCall.triggerUtcMs, sentinel.triggerUtcMs);
+    // Payloads are tap deep-link JSON (design §2): sentinel migrates from
+    // the legacy plain 'sentinel' string to {planId, blockId: null}.
+    final startCall = gateway.scheduled.singleWhere((entry) => entry.id == rows.first.osNotifId);
+    expect(NotificationPayload.decode(startCall.payload).planId, 'plan-1');
+    expect(NotificationPayload.decode(startCall.payload).blockId, rows.first.blockId);
+    expect(sentinelCall.payload, isNot('sentinel'));
+    expect(NotificationPayload.decode(sentinelCall.payload).planId, 'plan-1');
+    expect(NotificationPayload.decode(sentinelCall.payload).blockId, isNull);
   });
 
   test('pre-alerts only for AVOID_LIGHT/SLEEP at start-15m; unnotified types skipped', () async {

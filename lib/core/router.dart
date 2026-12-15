@@ -48,7 +48,12 @@ GoRouter createAppRouter({required HasProfile hasProfile, String initialLocation
       ),
       GoRoute(
         path: '/trips/:id/plan',
-        builder: (context, state) => TimelineScreen(tripId: state.pathParameters['id']!),
+        builder: (context, state) => TimelineScreen(
+          tripId: state.pathParameters['id']!,
+          // Notification tap deep-link (design §2): ?block=<blockId>
+          // opens that block's detail sheet on arrival when present.
+          deepLinkBlockId: state.uri.queryParameters['block'],
+        ),
       ),
       GoRoute(
         path: '/survey/:planId',

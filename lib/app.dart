@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:jetlag_manager/core/notifications/notification_gateway.dart';
+import 'package:jetlag_manager/core/notifications/notification_tap_router.dart';
 import 'package:jetlag_manager/core/providers.dart';
 import 'package:jetlag_manager/core/router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -17,6 +19,15 @@ import 'package:material_ui/material_ui.dart';
 /// up and the exact-alarm banner flag stays current. Failures are
 /// swallowed — resume must never crash the UI; the 12 h workmanager
 /// top-up and the next resume converge the queue.
+///
+/// Notification tap deep-linking (design §2): `initState` installs the
+/// tap handler into the shared registry the plugin callback forwards
+/// through (the plugin was already initialized in `main` before `runApp`,
+/// and its callback reaches this handler via the registry regardless of
+/// gateway instance) and checks the cold-start launch payload once,
+/// post-frame, when the router is mounted and providers are ready.
+/// Taps resolve plan/block → trip via the repositories and `go` to the
+/// plan route; the dispatcher suppresses duplicate delivery.
 class JetlagManagerApp extends ConsumerStatefulWidget {
   const new({super.key});
 
@@ -27,16 +38,53 @@ class JetlagManagerApp extends ConsumerStatefulWidget {
 }
 
 class _JetlagManagerAppState extends ConsumerState<JetlagManagerApp> with WidgetsBindingObserver {
+  /// Dispatcher + registry handler installed by this widget instance
+  /// (created in [initState], where Riverpod `ref` reads are safe).
+  late final NotificationTapDispatcher _tapDispatcher;
+  late final NotificationTapHandler _tapHandler;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _tapDispatcher = NotificationTapDispatcher(
+      resolveRoute: (payload) =>
+          NotificationTapRouter.resolveWithRepository(payload, ref.read(planRepositoryProvider)),
+      onRoute: (route) => ref.read(routerProvider).go(route),
+    );
+    _tapHandler = (payload) => unawaited(_tapDispatcher.handlePayload(payload));
+    notificationTapHandlerRegistry.handler = _tapHandler;
+    // Cold start: after the first frame (router mounted, DB providers
+    // ready), route a launch-by-tap payload exactly once.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_routeLaunchNotification());
+    });
   }
 
   @override
   void dispose() {
+    notificationTapHandlerRegistry.clearHandler(_tapHandler);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  /// Routes the notification that cold-started the app, when any.
+  /// Best-effort: no plugin gateway (tests/desktop) or a failed lookup
+  /// must never break startup.
+  Future<void> _routeLaunchNotification() async {
+    try {
+      final gateway = ref.read(notificationGatewayProvider);
+      if (gateway is NotificationLaunchPayloadGateway) {
+        // Explicit cast: `is` cannot promote across the unrelated
+        // interface-class gateway type.
+        final payload = await (gateway as NotificationLaunchPayloadGateway)
+            .getNotificationAppLaunchPayload();
+        await _tapDispatcher.handleLaunchPayload(payload);
+      }
+    } on Object {
+      // Startup continues on the initial route; a foreground tap or the
+      // next reconcile still converges notification state.
+    }
   }
 
   @override
