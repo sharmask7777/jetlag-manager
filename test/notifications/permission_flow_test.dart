@@ -245,36 +245,105 @@ void main() {
     expect(deniedValues, [isFalse]);
   });
 
-  testWidgets('(e) v1 upgrader denied + no flag: banner state, explainer once, flag set', (
+  testWidgets(
+    '(e) raw denied + no flag (service-isolation fake): banner state, explainer once, flag set',
+    (tester) async {
+      // SERVICE-ISOLATION fake, NOT the production mapping: production
+      // gateways never return raw denied (Android/iOS collapse denied and
+      // never-asked into notDetermined — see (e2)/(e3) below for the
+      // production-faithful upgrader scenario). This case pins the
+      // service's raw-denied arm alone: banner-denied immediately (§5a.1
+      // for a platform that can report denied), explainer still shown
+      // exactly once at the next generation, flag persisted on decision.
+      final gateway = _FakeGateway(NotificationPermissionStatus.denied);
+      final store = _FakeAskedStore();
+      final deniedValues = <bool>[];
+      final service = makeService(gateway, store, deniedValues);
+      final context = await pumpContext(tester);
+
+      expect(await service.refreshStatus(), NotificationPermissionStatus.denied);
+      expect(deniedValues.last, isTrue);
+
+      final future = service.ensurePermissionForGeneration(context);
+      await tester.pumpAndSettle();
+      expect(byId('notification_explainer'), findsOneWidget);
+
+      await tapId(tester, 'notification_explainer_not_now');
+      expect(await future, isFalse);
+      expect(store.value, isTrue);
+      expect(deniedValues.last, isTrue);
+
+      // Second generation: flag is set, so no explainer ever again.
+      final second = service.ensurePermissionForGeneration(context);
+      await tester.pumpAndSettle();
+      expect(byId('notification_explainer'), findsNothing);
+      expect(await second, isFalse);
+    },
+  );
+
+  testWidgets(
+    '(e2) v1 upgrader (production-collapsed status): no banner until generate, banner after decline',
+    (tester) async {
+      // Production fidelity: PluginNotificationGateway maps a denied v1
+      // upgrader to raw notDetermined (areNotificationsEnabled=false on
+      // Android; checkPermissions all-false on iOS) — never raw denied.
+      // With no asked-flag yet they are indistinguishable from a fresh
+      // install: refresh reports notDetermined with NO banner; the banner
+      // appears only after the next generation's explainer decision
+      // persists the asked-flag (§5a.1 "banner at next generate").
+      final gateway = _FakeGateway(NotificationPermissionStatus.notDetermined);
+      final store = _FakeAskedStore();
+      final deniedValues = <bool>[];
+      final service = makeService(gateway, store, deniedValues);
+      final context = await pumpContext(tester);
+
+      expect(await service.refreshStatus(), NotificationPermissionStatus.notDetermined);
+      expect(deniedValues, [isFalse]);
+
+      final future = service.ensurePermissionForGeneration(context);
+      await tester.pumpAndSettle();
+      expect(byId('notification_explainer'), findsOneWidget);
+
+      await tapId(tester, 'notification_explainer_not_now');
+      expect(await future, isFalse);
+      expect(gateway.requestCount, 0);
+      expect(store.value, isTrue);
+      expect(deniedValues.last, isTrue);
+
+      // Second generation: flag set => no explainer, still banner-denied.
+      final second = service.ensurePermissionForGeneration(context);
+      await tester.pumpAndSettle();
+      expect(byId('notification_explainer'), findsNothing);
+      expect(await second, isFalse);
+    },
+  );
+
+  testWidgets('(e3) v1 upgrader (production-collapsed status): banner after Allow then OS denial', (
     tester,
   ) async {
-    // A v1.0.0 install asked at cold launch and was denied; the new
-    // asked-flag key does not exist yet. The definitive denied status puts
-    // the banner up immediately (§5a.1), and the explainer is still shown
-    // exactly once at the next generation before the flag is persisted.
-    final gateway = _FakeGateway(NotificationPermissionStatus.denied);
+    // Same collapsed production mapping as (e2): the OS prompt is
+    // denied, so the platform still reports not-authorized (raw
+    // notDetermined) after the request — the persisted asked-flag is
+    // what resolves the post-request re-query to denied/banner.
+    final gateway = _FakeGateway(NotificationPermissionStatus.notDetermined)
+      ..statusAfterRequest = NotificationPermissionStatus.notDetermined;
     final store = _FakeAskedStore();
     final deniedValues = <bool>[];
     final service = makeService(gateway, store, deniedValues);
     final context = await pumpContext(tester);
 
-    expect(await service.refreshStatus(), NotificationPermissionStatus.denied);
-    expect(deniedValues.last, isTrue);
+    expect(await service.refreshStatus(), NotificationPermissionStatus.notDetermined);
+    expect(deniedValues, [isFalse]);
 
     final future = service.ensurePermissionForGeneration(context);
     await tester.pumpAndSettle();
     expect(byId('notification_explainer'), findsOneWidget);
 
-    await tapId(tester, 'notification_explainer_not_now');
+    await tapId(tester, 'notification_explainer_allow');
     expect(await future, isFalse);
+    expect(gateway.requestCount, 1);
     expect(store.value, isTrue);
     expect(deniedValues.last, isTrue);
-
-    // Second generation: flag is set, so no explainer ever again.
-    final second = service.ensurePermissionForGeneration(context);
-    await tester.pumpAndSettle();
-    expect(byId('notification_explainer'), findsNothing);
-    expect(await second, isFalse);
   });
 
   testWidgets('(f) Android not-authorized + asked resolves to denied without explainer', (

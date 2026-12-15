@@ -60,10 +60,15 @@ typedef NotificationPermissionDeniedChanged = void Function(bool denied);
 /// denied through the plugin). The asked-flag resolves the ambiguity:
 /// not authorized + asked => denied (banner); not authorized + not asked
 /// => explainer-eligible. A raw [NotificationPermissionStatus.denied]
-/// (platforms that can report it, incl. fake gateways in tests) is
-/// treated as denied for the banner immediately, and — for v1.0.0
-/// upgraders who denied the old cold-launch prompt before this flag
-/// existed — the explainer is still shown once at the next generation.
+/// (platforms that can report it, incl. fake gateways in tests) is treated
+/// as denied for the banner immediately; production gateways never return
+/// it today (both platforms collapse denied + never-asked into a raw
+/// notDetermined). Consequently a v1.0.0 upgrader who denied the old
+/// cold-launch prompt arrives indistinguishable from a fresh install
+/// (notDetermined + no asked-flag): NO banner until the explainer runs at
+/// the next generation, after whose decision (decline or OS denial) the
+/// persisted flag resolves them to denied/banner (§5a.1, "banner at next
+/// generate").
 class NotificationPermissionService {
   new({required this.gateway, required this.askedStore, this.onDeniedChanged});
 
@@ -122,9 +127,12 @@ class NotificationPermissionService {
       return false;
     }
     if (raw == NotificationPermissionStatus.denied) {
-      // v1 upgrader denied at the old cold-launch prompt: treated as
-      // denied for the banner right away (§5a.1); the one-time explainer
-      // below still runs at this generation.
+      // Raw-denied arm (unreachable with today's production gateways,
+      // which collapse denied to notDetermined): a platform that CAN
+      // report denied is banner-denied right away. The production
+      // upgrader path is the collapsed notDetermined + !asked case
+      // reaching the explainer below — no banner until this generation's
+      // decision persists the asked-flag.
       onDeniedChanged?.call(true);
     }
     if (!context.mounted) {
