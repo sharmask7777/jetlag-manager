@@ -134,6 +134,9 @@ jobs:
     name: maestro smoke (android)
     needs: quality
     runs-on: ubuntu-latest
+    env:
+      # Cold CI emulators can exceed the default 15s driver-startup wait.
+      MAESTRO_DRIVER_STARTUP_TIMEOUT: "180000"
     steps:
       - uses: actions/checkout@v4
 
@@ -152,7 +155,21 @@ jobs:
 
       - name: Install Maestro (pinned)
         run: |
-          curl -Ls "https://get.maestro.dev" | bash
+          # The installer does not propagate download failures (a CDN error
+          # once left this step green with no binary), so verify + retry.
+          for attempt in 1 2 3; do
+            if curl -Ls "https://get.maestro.mobile.dev" | MAESTRO_VERSION="${MAESTRO_VERSION}" bash \
+              && "${HOME}/.maestro/bin/maestro" --version; then
+              break
+            fi
+            if [ "${attempt}" = "3" ]; then
+              echo "Maestro install failed after 3 attempts"
+              exit 1
+            fi
+            echo "Maestro install failed (attempt ${attempt} of 3); retrying..."
+            rm -rf "${HOME}/.maestro"
+            sleep 10
+          done
           echo "${HOME}/.maestro/bin" >> "${GITHUB_PATH}"
           export PATH="${HOME}/.maestro/bin:${PATH}"
           maestro --version
