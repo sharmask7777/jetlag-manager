@@ -1,6 +1,7 @@
 import Flutter
 import Foundation
 import Security
+import UIKit
 
 /// Registers the `jetlag_manager/*` channels on every Flutter engine —
 /// main and workmanager background engines alike — via
@@ -12,6 +13,7 @@ import Security
     registerClockChannel(messenger: messenger)
     registerDbKeyChannel(messenger: messenger)
     registerFileProtectionChannel(messenger: messenger)
+    registerNotificationSettingsChannel(messenger: messenger)
   }
 
   // MARK: - Clock (NFR-05)
@@ -170,6 +172,32 @@ import Security
           message: error.localizedDescription,
           details: nil))
       }
+    }
+  }
+
+  // MARK: - Notification settings (permission-denied banner remediation)
+
+  private static func registerNotificationSettingsChannel(messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(
+      name: "jetlag_manager/notification_settings",
+      binaryMessenger: messenger)
+    channel.setMethodCallHandler { call, result in
+      guard call.method == "openNotificationSettings" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      // Best-effort: iOS exposes only the app's general Settings page via
+      // openSettingsURLString (no per-permission deep link); the user
+      // navigates to Notifications from there.
+      guard let url = URL(string: UIApplication.openSettingsURLString) else {
+        result(FlutterError(
+          code: "OPEN_NOTIFICATION_SETTINGS_ERROR",
+          message: "openSettingsURLString unavailable",
+          details: nil))
+        return
+      }
+      UIApplication.shared.open(url, options: [:], completionHandler: nil)
+      result(nil)
     }
   }
 }

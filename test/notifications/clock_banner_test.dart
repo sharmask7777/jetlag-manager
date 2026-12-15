@@ -65,6 +65,10 @@ final class _FakeGateway implements NotificationGateway {
 
   @override
   Future<void> requestNotificationsPermission() async {}
+
+  @override
+  Future<NotificationPermissionStatus> notificationPermissionStatus() async =>
+      NotificationPermissionStatus.authorized;
 }
 
 void main() {

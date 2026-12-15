@@ -452,7 +452,7 @@ row's match identity (flips reschedule matched rows), and diffs the ledger again
 `pendingNotificationRequests()` each pass: OS orphans are canceled, PENDING rows missing
 OS-side are rescheduled in place (ledger is the source of truth).
 
-Platform setup: the clock/db_key/file_protection channels live in the local plugin package
+Platform setup: the clock/db_key/file_protection/notification_settings channels live in the local plugin package
 `packages/jetlag_platform_plugin`, so GeneratedPluginRegistrant registers them on **every**
 engine — the main engine and workmanager background isolates (the background top-up probes
 the db_key channel first and refuses to open the DB writable if the key is unavailable, so
@@ -461,9 +461,13 @@ it can never create a plaintext file beside the encrypted one). iOS `AppDelegate
 engine) and calls `registerLaunchHandlers()` for the UIScene lifecycle. `AndroidManifest.xml`
 declares `POST_NOTIFICATIONS` + `SCHEDULE_EXACT_ALARM` (chosen over `USE_EXACT_ALARM` so
 users can grant exact timing in Settings; denied → inexact + banner) +
-`RECEIVE_BOOT_COMPLETED` and the plugin's two scheduled-notification receivers; permission
-is requested once at first launch (`PluginNotificationGateway.requestNotificationsPermission`
-from `main()`). iOS `Info.plist` carries `BGTaskSchedulerPermittedIdentifiers`
+`RECEIVE_BOOT_COMPLETED` and the plugin's two scheduled-notification receivers; notification permission is
+requested at first plan generation — a one-time explainer sheet at generate-confirm
+(`NotificationPermissionService.ensurePermissionForGeneration`, asked-flag persisted in
+shared_preferences key `notif_permission_asked_v1`), never at cold launch — and denial
+surfaces as the timeline `notification_permission_banner` with an Open-settings action
+(Android app-notification-settings intent / iOS settings URL via the plugin's
+`notification_settings` channel), re-checked on resume. iOS `Info.plist` carries `BGTaskSchedulerPermittedIdentifiers`
 (`jetlag.rolling_top_up`) + `UIBackgroundModes` (fetch/processing) for the top-up; the
 `UNUserNotificationCenter` delegate is set in `AppDelegate`. Local notifications need no
 plist usage-description key (runtime authorization). Minimum iOS target is 15.0

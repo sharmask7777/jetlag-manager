@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:jetlag_manager/core/notifications/notification_gateway.dart';
+import 'package:jetlag_manager/core/notifications/notification_permission_service.dart';
 import 'package:jetlag_manager/core/notifications/rolling_scheduler.dart';
 import 'package:jetlag_manager/core/plan_controller.dart';
 import 'package:jetlag_manager/core/time/clock_skew_guard.dart';
@@ -59,9 +60,9 @@ final planRepositoryProvider = Provider<PlanRepository>(
 /// repositories above and the injectable [nowUtcMsProvider] clock.
 ///
 /// On successful generation the rolling notification queue is reconciled
-/// (FR-17) and the exact-alarm banner flag refreshed; reconcile failures
-/// are swallowed by [PlanController] (the plan is already persisted, and
-/// resume/12 h top-ups converge the queue).
+/// (FR-17) and the exact-alarm + notification-permission banner flags
+/// refreshed; reconcile failures are swallowed by [PlanController] (the
+/// plan is already persisted, and resume/12 h top-ups converge the queue).
 final planControllerProvider = Provider<PlanController>(
   (ref) => PlanController(
     tripRepository: ref.watch(tripRepositoryProvider),
@@ -72,6 +73,10 @@ final planControllerProvider = Provider<PlanController>(
     onPlanGenerated: () async {
       final result = await ref.read(rollingSchedulerProvider).reconcileQueue();
       ref.read(exactAlarmDeniedProvider.notifier).state = result.exactAlarmsDenied;
+      // Post-generation permission refresh (design §2): the explainer ran
+      // before solving, so this picks up its final status for the banner.
+      // Status-only — never re-asks (disruption replans included).
+      await ref.read(notificationPermissionServiceProvider).refreshStatus();
       // Best-effort sync after generation (Task 13 fix I4): the trigger
       // never throws (typed unavailable is offline-normal).
       await ref.read(syncTriggerProvider)();
@@ -240,3 +245,30 @@ final rollingSchedulerProvider = Provider<RollingScheduler>(
 /// fell back to inexact scheduling); drives the timeline
 /// `exact_alarm_banner` (spec §5.4.2).
 final exactAlarmDeniedProvider = StateProvider<bool>((ref) => false);
+
+/// Asked-flag persistence for the notification-permission explainer
+/// (shared_preferences key `notif_permission_asked_v1`). Tests override
+/// with an in-memory store.
+final notificationPermissionAskedStoreProvider = Provider<NotificationPermissionAskedStore>(
+  (ref) => const SharedPreferencesNotificationPermissionAskedStore(),
+);
+
+/// Whether notification permission is currently denied (resolved via the
+/// asked-flag); drives the timeline `notification_permission_banner`.
+/// Refreshed on resume, after generation, and on timeline load via
+/// [NotificationPermissionService.refreshStatus].
+final notificationPermissionDeniedProvider = StateProvider<bool>((ref) => false);
+
+/// Notification-permission flow (design §2/§5a.1): explainer at
+/// generate-confirm + OS prompt on Allow, status refreshes on
+/// resume/generation. Wired to [notificationGatewayProvider] and the
+/// asked-flag store; reports denied state into
+/// [notificationPermissionDeniedProvider].
+final notificationPermissionServiceProvider = Provider<NotificationPermissionService>(
+  (ref) => NotificationPermissionService(
+    gateway: ref.watch(notificationGatewayProvider),
+    askedStore: ref.watch(notificationPermissionAskedStoreProvider),
+    onDeniedChanged: (denied) =>
+        ref.read(notificationPermissionDeniedProvider.notifier).state = denied,
+  ),
+);

@@ -3,6 +3,15 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:jetlag_manager/core/time/tz_resolver.dart';
 import 'package:timezone/timezone.dart' as tz;
 
+/// OS notification-permission state as the permission flow needs it.
+///
+/// The plugin APIs cannot always distinguish "never asked" from "denied"
+/// (Android `areNotificationsEnabled()` is a bare bool; iOS
+/// `checkPermissions()` collapses both to all-false), so the production
+/// adapter reports only [authorized] vs [notDetermined] and the Dart
+/// service layer resolves [denied] via the persisted asked-flag.
+enum NotificationPermissionStatus { authorized, denied, notDetermined }
+
 /// The slice of `flutter_local_notifications` the rolling scheduler needs,
 /// behind an interface so scheduler logic is unit-testable with a fake
 /// (Task 12): scheduling is UTC-anchored epoch milliseconds in, exactness
@@ -37,6 +46,12 @@ abstract interface class NotificationGateway {
   /// Asks the OS for notification permission (Android 13+ prompt, iOS
   /// authorization alert+badge+sound).
   Future<void> requestNotificationsPermission();
+
+  /// Current OS permission status: Android via `areNotificationsEnabled()`,
+  /// iOS via `checkPermissions()` (provisional counts as authorized — those
+  /// alerts still deliver, quietly). Throws [StateError] where no platform
+  /// implementation is available (desktop/tests); callers fail open.
+  Future<NotificationPermissionStatus> notificationPermissionStatus();
 }
 
 // coverage:ignore-start
@@ -146,6 +161,44 @@ final class PluginNotificationGateway implements NotificationGateway {
           .resolvePlatformSpecificImplementation<IOSFlutterLocalNotificationsPlugin>()
           ?.requestPermissions(alert: true, badge: true, sound: true);
     }
+  }
+
+  @override
+  Future<NotificationPermissionStatus> notificationPermissionStatus() async {
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      final android = _plugin
+          .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+      if (android == null) {
+        throw StateError('Android notifications implementation unavailable');
+      }
+      final enabled = await android.areNotificationsEnabled();
+      if (enabled == null) {
+        throw StateError('areNotificationsEnabled returned no value');
+      }
+      // Android cannot distinguish never-asked from denied here; the
+      // service layer resolves that ambiguity with the asked-flag.
+      return enabled
+          ? NotificationPermissionStatus.authorized
+          : NotificationPermissionStatus.notDetermined;
+    }
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      final ios = _plugin
+          .resolvePlatformSpecificImplementation<IOSFlutterLocalNotificationsPlugin>();
+      if (ios == null) {
+        throw StateError('iOS notifications implementation unavailable');
+      }
+      final options = await ios.checkPermissions();
+      if (options == null) {
+        throw StateError('checkPermissions returned no value');
+      }
+      // The plugin collapses notDetermined and denied to all-false, so a
+      // non-authorized read is reported as notDetermined and resolved by
+      // the service layer's asked-flag (same ambiguity as Android).
+      return options.isEnabled || options.isProvisionalEnabled
+          ? NotificationPermissionStatus.authorized
+          : NotificationPermissionStatus.notDetermined;
+    }
+    throw StateError('notification permission status unavailable on this platform');
   }
 }
 

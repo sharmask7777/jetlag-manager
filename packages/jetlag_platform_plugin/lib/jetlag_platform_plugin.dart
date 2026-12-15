@@ -17,6 +17,12 @@ const String jetlagDbKeyChannel = 'jetlag_manager/db_key';
 /// `protectFile {path}` → applies NSFileProtectionCompleteUntilFirstUserAuthentication.
 const String jetlagFileProtectionChannel = 'jetlag_manager/file_protection';
 
+/// Notification-settings channel (permission-denied banner remediation):
+/// `openNotificationSettings` → opens this app's system notification
+/// settings (Android app-notification-settings intent; iOS
+/// `UIApplication.openSettingsURLString`, best-effort).
+const String jetlagNotificationSettingsChannel = 'jetlag_manager/notification_settings';
+
 /// Method name of the monotonic-clock read.
 const String jetlagClockMethod = 'getMonotonic';
 
@@ -26,9 +32,13 @@ const String jetlagDbKeyMethod = 'getDatabaseKey';
 /// Method name of the file-protection request.
 const String jetlagFileProtectionMethod = 'protectFile';
 
+/// Method name of the notification-settings open request.
+const String jetlagNotificationSettingsMethod = 'openNotificationSettings';
+
 /// Every channel this plugin registers, for diagnostics and tests.
 List<String> jetlagChannelNames() => [
   jetlagClockChannel,
   jetlagDbKeyChannel,
   jetlagFileProtectionChannel,
+  jetlagNotificationSettingsChannel,
 ];

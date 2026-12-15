@@ -4,6 +4,7 @@ import 'package:circadian_engine/circadian_engine.dart' as eng;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:jetlag_manager/core/plan_controller.dart';
+import 'package:jetlag_manager/core/providers.dart';
 import 'package:jetlag_manager/data/db/app_database.dart';
 import 'package:jetlag_manager/data/repositories/repository_support.dart';
 import 'package:jetlag_manager/features/onboarding/melatonin_consent.dart';
@@ -150,10 +151,26 @@ class _GeneratePlanSheetState extends ConsumerState<GeneratePlanSheet> {
         return;
       }
     }
+    if (!mounted) {
+      return;
+    }
     setState(() {
       _busy = true;
       _error = null;
     });
+    // Notification permission (design §5a.1): one-time explainer + OS
+    // prompt on Allow, BEFORE solving so the post-generation reconcile
+    // sees the final status. The result is ignored for generation —
+    // declining/dismissing/failure never blocks the plan (§2).
+    try {
+      await ref.read(notificationPermissionServiceProvider).ensurePermissionForGeneration(context);
+    } on Object {
+      // Defence in depth (the service already fails open): permission
+      // trouble must never block generation.
+    }
+    if (!mounted) {
+      return;
+    }
     final error = await widget.onGenerate(_settings);
     if (!mounted) {
       return;

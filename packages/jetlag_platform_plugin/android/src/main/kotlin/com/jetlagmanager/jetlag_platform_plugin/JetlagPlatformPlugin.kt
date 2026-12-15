@@ -1,6 +1,7 @@
 package com.jetlagmanager.jetlag_platform_plugin
 
 import android.content.Context
+import android.content.Intent
 import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
@@ -26,11 +27,14 @@ import javax.crypto.spec.GCMParameterSpec
  *
  * - clock: monotonic uptime + boot-session token for the NFR-05 guard.
  * - db_key: AndroidKeyStore-wrapped SQLCipher passphrase custody (NFR-06).
+ * - notification_settings: opens this app's system notification settings
+ *   (permission-denied banner remediation).
  */
 class JetlagPlatformPlugin : FlutterPlugin {
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         ClockHandler(binding.applicationContext, binding.binaryMessenger)
         DbKeyHandler(binding.applicationContext, binding.binaryMessenger)
+        NotificationSettingsHandler(binding.applicationContext, binding.binaryMessenger)
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
@@ -176,5 +180,43 @@ private class DbKeyHandler(context: Context, binaryMessenger: BinaryMessenger) :
         private const val KEY_BYTES = 32
         private const val IV_BYTES = 12
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
+    }
+}
+
+/**
+ * `jetlag_manager/notification_settings`: `openNotificationSettings` →
+ * starts `Settings.ACTION_APP_NOTIFICATION_SETTINGS` for this app's
+ * package. Started from the application context (the plugin is not
+ * activity-aware), hence FLAG_ACTIVITY_NEW_TASK; on Android 13+ the
+ * system sheet already offers the same destination, but the intent
+ * keeps older releases on the same remediation path.
+ */
+private class NotificationSettingsHandler(context: Context, binaryMessenger: BinaryMessenger) :
+    MethodChannel.MethodCallHandler {
+    private val appContext = context.applicationContext
+
+    init {
+        MethodChannel(binaryMessenger, CHANNEL_NAME).setMethodCallHandler(this)
+    }
+
+    override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "openNotificationSettings" -> {
+                try {
+                    val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, appContext.packageName)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    appContext.startActivity(intent)
+                    result.success(null)
+                } catch (e: Exception) {
+                    result.error("OPEN_NOTIFICATION_SETTINGS_ERROR", e.message, null)
+                }
+            }
+            else -> result.notImplemented()
+        }
+    }
+
+    companion object {
+        const val CHANNEL_NAME = "jetlag_manager/notification_settings"
     }
 }

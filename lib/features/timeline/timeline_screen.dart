@@ -14,6 +14,7 @@ import 'package:jetlag_manager/features/timeline/adherence_controls.dart';
 import 'package:jetlag_manager/features/timeline/block_detail_sheet.dart';
 import 'package:jetlag_manager/features/timeline/clock_skew_banner.dart';
 import 'package:jetlag_manager/features/timeline/generate_plan_sheet.dart';
+import 'package:jetlag_manager/features/timeline/notification_permission_banner.dart';
 import 'package:jetlag_manager/features/timeline/now_view.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -250,14 +251,15 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
   }
 
   /// Reconciles the rolling notification queue after a load and refreshes
-  /// the exact-alarm banner flag. Best-effort: failures defer to the next
-  /// reconcile trigger (generation, resume, 12 h top-up) and never fail
-  /// the timeline load.
+  /// the exact-alarm + notification-permission banner flags. Best-effort:
+  /// failures defer to the next reconcile trigger (generation, resume,
+  /// 12 h top-up) and never fail the timeline load.
   Future<void> _reconcileNotifications() async {
     try {
       final result = await ref.read(rollingSchedulerProvider).reconcileQueue();
       if (mounted) {
         ref.read(exactAlarmDeniedProvider.notifier).state = result.exactAlarmsDenied;
+        await ref.read(notificationPermissionServiceProvider).refreshStatus();
       }
     } on Object {
       // See above: notification top-up failure must not break the screen.
@@ -604,6 +606,13 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
             const Padding(
               padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
               child: ExactAlarmBanner(denied: true),
+            ),
+          // Permission-denied banner (design §2): non-blocking, with an
+          // Open-settings remediation; clears on resume once granted.
+          if (ref.watch(notificationPermissionDeniedProvider))
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: NotificationPermissionBanner(denied: true),
             ),
           // Sync-conflict surfacing (Task 13 fix I4): the sync trigger
           // records trip ids whose push conflicted on another device.

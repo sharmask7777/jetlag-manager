@@ -84,6 +84,10 @@ final class FakeNotificationGateway implements NotificationGateway {
 
   @override
   Future<void> requestNotificationsPermission() async => permissionRequested = true;
+
+  @override
+  Future<NotificationPermissionStatus> notificationPermissionStatus() async =>
+      NotificationPermissionStatus.authorized;
 }
 
 final class _ThrowingGateway implements NotificationGateway {
@@ -112,6 +116,10 @@ final class _ThrowingGateway implements NotificationGateway {
 
   @override
   Future<void> requestNotificationsPermission() async => throw StateError('plugin unavailable');
+
+  @override
+  Future<NotificationPermissionStatus> notificationPermissionStatus() async =>
+      throw StateError('plugin unavailable');
 }
 
 const int _hourMs = Duration.millisecondsPerHour;

@@ -23,6 +23,7 @@ dependencies:
     path: packages/jetlag_platform_plugin
   material_ui: ^1.13.0
   path_provider: ^2.1.5
+  shared_preferences: ^2.5.6
   # Direct use in lib/ (read-only seed opening in airport_database.dart)
   # and in tool/build_airports_db.dart.
   sqlite3: ^3.9.3

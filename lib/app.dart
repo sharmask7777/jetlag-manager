@@ -11,9 +11,11 @@ import 'package:material_ui/material_ui.dart';
 /// in tests) via the `ProviderScope` there.
 ///
 /// App-resume reconcile (Task 12, spec §5.4.1): every return to the
-/// foreground re-runs the rolling notification scheduler so fired slots
-/// are topped up and the exact-alarm banner flag stays current. Failures
-/// are swallowed — resume must never crash the UI; the 12 h workmanager
+/// foreground re-checks notification permission (the denied banner must
+/// clear once the user grants it in system settings, design §2) and
+/// re-runs the rolling notification scheduler so fired slots are topped
+/// up and the exact-alarm banner flag stays current. Failures are
+/// swallowed — resume must never crash the UI; the 12 h workmanager
 /// top-up and the next resume converge the queue.
 class JetlagManagerApp extends ConsumerStatefulWidget {
   const new({super.key});
@@ -55,6 +57,10 @@ class _JetlagManagerAppState extends ConsumerState<JetlagManagerApp> with Widget
     // swallows typed-unavailable (offline-normal) itself.
     unawaited(ref.read(syncTriggerProvider)());
     try {
+      // Permission re-check BEFORE reconciling (design §2): a grant made
+      // in system settings while backgrounded clears the denied banner
+      // now, and the reconcile below schedules against granted alerts.
+      await ref.read(notificationPermissionServiceProvider).refreshStatus();
       // Trusted semantics: reconcile still schedules against the plan's UTC
       // trigger instants (correct even under a skewed wall clock); only the
       // future/past classification uses `now`. The banner warns the user;

@@ -118,10 +118,11 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   initializeTzResolver();
   // Rolling-notification plumbing (FR-17): initialize the notifications
-  // plugin and ask for permission once at first launch (the onboarding
-  // moment, spec §5.4.2), then arm the 12 h workmanager top-up. All
-  // best-effort: a failed bootstrap degrades to resume/generation
-  // reconciles instead of blocking app start.
+  // plugin, then arm the 12 h workmanager top-up. Permission is NOT
+  // requested at cold launch (design §5a.1): the one-time explainer + OS
+  // prompt run at first plan generation instead (see
+  // NotificationPermissionService). All best-effort: a failed bootstrap
+  // degrades to resume/generation reconciles instead of blocking start.
   // Both bootstraps are best-effort (see the catch clauses) — and a HUNG
   // plugin future must degrade the same way instead of blocking runApp on a
   // blank surface forever (observed on a CI simulator where a platform
@@ -130,7 +131,6 @@ Future<void> main() async {
   try {
     final gateway = PluginNotificationGateway();
     await gateway.initialize().timeout(const Duration(seconds: 10));
-    await gateway.requestNotificationsPermission().timeout(const Duration(seconds: 10));
   } on Object {
     // No notifications plugin on this platform (desktop/tests), or it hung:
     // in-app flows still work; alerts simply never schedule.
