@@ -111,6 +111,10 @@ jobs:
 
   ios-e2e:
     name: ios simulator + integration + Maestro (manual)
+    # OPTIONAL since 2026-12-15 (user directive, macOS runner capacity):
+    # manual-dispatch only and never a required context; continue-on-error
+    # so capacity flakes do not read as signal. Re-enable per issue #2.
+    continue-on-error: true
     if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     steps:

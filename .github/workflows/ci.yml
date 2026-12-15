@@ -71,6 +71,12 @@ jobs:
   # macos-15 arm64, the platform family that generated the frozen schedules.
   engine-goldens:
     name: engine goldens (macos)
+    # OPTIONAL since 2026-12-15 (user directive, macOS runner capacity): the
+    # macos-15 pool repeatedly failed to acquire runners in the v1.0.1 CI
+    # runs (4 attempts, ~15 min each), blocking main on infra rather than
+    # code. Removed from branch-protection required contexts; re-enable per
+    # issue #2 once the pool reliably acquires (<~15 min queue).
+    continue-on-error: true
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4

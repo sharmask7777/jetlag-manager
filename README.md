@@ -545,6 +545,14 @@ android/ ios/        platform shells
   runs the full suite unchanged. The NFR-07 determinism claim is downgraded
   accordingly: Apple-libm-pinned goldens plus on-device verification —
   cross-libm bit-identity is **not** claimed until quantization.
+- **iOS/macOS CI legs are optional while runner capacity is unreliable**
+  (user directive 2026-12-15): the macos-15 `engine goldens` job repeatedly
+  failed to acquire a runner in the v1.0.1 CI runs, so it is
+  `continue-on-error` and removed from branch-protection required contexts;
+  the manual `ios-e2e` workflow job is likewise optional. The `ios simulator
+  build` compile check passes promptly when acquired and **stays required**.
+  Android proof remains required. Re-enable per
+  [issue #2](https://github.com/sharmask7777/jetlag-manager/issues/2).
 - **NFR-02 latency is host-measured only**: device latency is unmeasured; the
   cited figure is the host median (~157 ms), not an on-device guarantee.
 - **Sync cursor is in-memory**: `InMemorySyncCursorStore` loses the sync
