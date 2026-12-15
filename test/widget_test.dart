@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:jetlag_manager/app.dart';
 import 'package:jetlag_manager/core/providers.dart';
 import 'package:jetlag_manager/data/db/app_database.dart';
+import 'package:jetlag_manager/data/db/db_key_provider.dart';
 import 'package:jetlag_manager/data/repositories/airport_repository.dart';
 import 'package:jetlag_manager/data/repositories/profile_repository.dart';
 import 'package:jetlag_manager/main.dart' as app_main;
@@ -46,6 +47,47 @@ void main() {
     expect(File('${dir.path}/airports_ref.sqlite').existsSync(), isTrue);
     final airport = await AirportRepository(databases.airportDb).byIata('BLR');
     expect(airport?.ianaTimezone, 'Asia/Kolkata');
+  });
+
+  test('openDatabases on mobile refuses plaintext when the key is missing (I1)', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final dir = Directory.systemTemp.createTempSync('jetlag_open_mobile_test');
+    addTearDown(() {
+      dir.deleteSync(recursive: true);
+    });
+
+    await expectLater(
+      app_main.openDatabases(
+        directory: dir,
+        bundle: rootBundle,
+        keyProvider: const NoDbKeyProvider(),
+        isMobilePlatform: true,
+      ),
+      throwsStateError,
+    );
+    // The probe fires before anything writable is opened.
+    expect(File('${dir.path}/user_app.sqlite').existsSync(), isFalse);
+    expect(File('${dir.path}/airports_ref.sqlite').existsSync(), isFalse);
+  });
+
+  test('openDatabases keeps the desktop plaintext seam when not mobile (I1)', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final dir = Directory.systemTemp.createTempSync('jetlag_open_desktop_test');
+    addTearDown(() {
+      dir.deleteSync(recursive: true);
+    });
+
+    final databases = await app_main.openDatabases(
+      directory: dir,
+      bundle: rootBundle,
+      keyProvider: const NoDbKeyProvider(),
+      isMobilePlatform: false,
+    );
+    addTearDown(databases.appDb.close);
+    addTearDown(databases.airportDb.close);
+
+    expect(await ProfileRepository(databases.appDb).getSingle(), isNull);
+    expect(File('${dir.path}/user_app.sqlite').existsSync(), isTrue);
   });
 
   test('createAppScope wires both database overrides', () async {

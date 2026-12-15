@@ -27,17 +27,45 @@ import 'package:path_provider/path_provider.dart';
 /// wiring (dev builds only; the app has not shipped) hold a plaintext file
 /// that a keyed open cannot read — there is deliberately no plaintext →
 /// encrypted migration path yet.
+///
+/// Foreground key probe (I1, mirrors the background top-up probe): on a
+/// mobile platform ([isMobilePlatform], default
+/// [defaultIsMobilePlatform]) with [sqlCipher] asserted, a null/empty key
+/// (missing db_key channel → provider falls back to null) fails loud with
+/// a [StateError] BEFORE anything writable is opened, instead of silently
+/// creating a plaintext file beside the encrypted one. Non-mobile
+/// (desktop/test) hosts keep the plaintext seam.
 Future<({AppDatabase appDb, AirportDatabase airportDb, File userDbFile})> openDatabases({
   required Directory directory,
   required AssetBundle bundle,
   DbKeyProvider? keyProvider,
   bool sqlCipher = true,
+  bool? isMobilePlatform,
 }) async {
+  final provider = keyProvider ?? const PlatformDbKeyProvider();
+  final mobile = isMobilePlatform ?? defaultIsMobilePlatform();
+  var effectiveProvider = provider;
+  if (sqlCipher && mobile) {
+    final key = await provider.databaseKey();
+    if (key == null || key.isEmpty) {
+      throw StateError(
+        'Refusing to open the user database in plaintext on a mobile '
+        'platform: sqlCipher is asserted but no database key was supplied '
+        '(the jetlag_manager/db_key channel is missing or unavailable). '
+        'Register the native key handler instead of downgrading to '
+        'plaintext.',
+      );
+    }
+    // Reuse the probed key for the actual open (no second channel call,
+    // no probe/open race).
+    effectiveProvider = StaticDbKeyProvider(key);
+  }
   final userDbFile = File('${directory.path}/user_app.sqlite');
   final appDb = await AppDatabase.open(
     userDbFile,
-    keyProvider: keyProvider ?? const PlatformDbKeyProvider(),
+    keyProvider: effectiveProvider,
     sqlCipher: sqlCipher,
+    isMobilePlatform: mobile,
   );
   final seed = await bundle.load('assets/db/airports_ref_v1.sqlite');
   final airportDb = await AirportDatabase.openFromBytes(

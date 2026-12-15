@@ -999,13 +999,22 @@ final class DioSyncService implements SyncService {
   /// PROFILE apply (direct write — repositories would echo an outbox row
   /// for a pulled change). [force] bypasses the revision guard (conflict
   /// resolution); otherwise a strictly newer revision is required.
+  ///
+  /// Singleton adoption (C1): the local profile is a singleton, so when
+  /// the server change names a foreign id (`entityId` / payload `id`)
+  /// but a local profile already exists, the change is applied ONTO the
+  /// local row — its id is retained, fields + revision update in place,
+  /// and no second row is ever inserted. The revision guard compares
+  /// against the LOCAL row's revision. Only with no local profile at
+  /// all does the server id become the (first) local row's id.
   Future<bool> _applyProfileChange(
     String entityId,
     int? revision,
     Map<String, dynamic> payload, {
     bool force = false,
   }) async {
-    final existing = await _profileById(entityId);
+    final existing = await _profileById(entityId) ?? await _singleProfile();
+    final adoptedId = existing?.id ?? entityId;
     final effectiveRevision = revision ?? existing?.revision;
     if (!force && (effectiveRevision == null || effectiveRevision <= (existing?.revision ?? 0))) {
       return false;
@@ -1023,7 +1032,7 @@ final class DioSyncService implements SyncService {
       return false;
     }
     final companion = UserProfilesCompanion.insert(
-      id: entityId,
+      id: adoptedId,
       sleepStartMin: sleepStart,
       sleepEndMin: sleepEnd,
       chronotype: chronotype,
@@ -1069,7 +1078,7 @@ final class DioSyncService implements SyncService {
     if (existing == null) {
       await db.into(db.userProfiles).insert(companion);
     } else {
-      await (db.update(db.userProfiles)..where((row) => row.id.equals(entityId))).write(companion);
+      await (db.update(db.userProfiles)..where((row) => row.id.equals(adoptedId))).write(companion);
     }
     return true;
   }
@@ -1323,6 +1332,13 @@ final class DioSyncService implements SyncService {
 
   Future<UserProfile?> _profileById(String id) {
     return (db.select(db.userProfiles)..where((row) => row.id.equals(id))).getSingleOrNull();
+  }
+
+  /// The local singleton profile row regardless of id (`limit(1)` so a
+  /// database somehow holding two rows adopts the first instead of
+  /// throwing — the same adoption the profile repository applies).
+  Future<UserProfile?> _singleProfile() {
+    return (db.select(db.userProfiles)..limit(1)).getSingleOrNull();
   }
 
   Future<Trip?> _tripById(String id) {

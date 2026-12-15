@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:circadian_engine/circadian_engine.dart' as eng;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:jetlag_manager/core/plan_controller.dart';
@@ -38,8 +39,10 @@ Future<bool?> showGeneratePlanSheet(
   );
 }
 
-/// Generate-confirm sheet: the four intervention toggles (FR-02),
-/// initialised from the profile defaults and editable for this plan only.
+/// Generate-confirm sheet: the four intervention toggles (FR-02) plus the
+/// quick-turnaround override (FR-14), initialised from the profile defaults
+/// and editable for this plan only. The override is always visible; the
+/// engine ignores it on trips that are not quick-turnaround eligible.
 /// Turning melatonin on without a stored consent routes to the Task 8
 /// contraindication sheet; declining keeps it off, and confirming with
 /// melatonin still unconsented is blocked with a pointer to the profile
@@ -67,6 +70,7 @@ class _GeneratePlanSheetState extends ConsumerState<GeneratePlanSheet> {
   late bool _useCaffeine;
   late bool _usePreTravel;
   late bool _useNaps;
+  late eng.QuickTurnaroundOverride _quickTurnaroundOverride;
   int? _consentUtcMs;
   bool _busy = false;
   bool _consentBlocked = false;
@@ -80,6 +84,7 @@ class _GeneratePlanSheetState extends ConsumerState<GeneratePlanSheet> {
     _useCaffeine = defaults.useCaffeine;
     _usePreTravel = defaults.usePreTravel;
     _useNaps = defaults.useNaps;
+    _quickTurnaroundOverride = defaults.quickTurnaroundOverride;
     _consentUtcMs = widget.profile.melatoninConsentUtc;
   }
 
@@ -88,6 +93,7 @@ class _GeneratePlanSheetState extends ConsumerState<GeneratePlanSheet> {
     useCaffeine: _useCaffeine,
     usePreTravel: _usePreTravel,
     useNaps: _useNaps,
+    quickTurnaroundOverride: _quickTurnaroundOverride,
   );
 
   /// Shows the FR-12 contraindication sheet; on acknowledgement stamps the
@@ -174,6 +180,50 @@ class _GeneratePlanSheetState extends ConsumerState<GeneratePlanSheet> {
     );
   }
 
+  /// Quick-turnaround override (FR-14/I3): always visible. The engine
+  /// only honours it on eligible quick-turnaround trips (short stay
+  /// returning near the origin offset); on every other trip it is
+  /// ignored and the normal strategy ships — hence the note text.
+  Widget _quickTurnaroundOverrideSelector() {
+    return Padding(
+      padding: const EdgeInsets.only(top: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Quick turnaround strategy', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 8),
+          Semantics(
+            identifier: 'settings_quick_turnaround_override',
+            child: SegmentedButton<eng.QuickTurnaroundOverride>(
+              segments: const [
+                ButtonSegment<eng.QuickTurnaroundOverride>(
+                  value: eng.QuickTurnaroundOverride.auto,
+                  label: Text('Auto'),
+                ),
+                ButtonSegment<eng.QuickTurnaroundOverride>(
+                  value: eng.QuickTurnaroundOverride.forceShift,
+                  label: Text('Force shift'),
+                ),
+                ButtonSegment<eng.QuickTurnaroundOverride>(
+                  value: eng.QuickTurnaroundOverride.forceAnchor,
+                  label: Text('Force anchor'),
+                ),
+              ],
+              selected: {_quickTurnaroundOverride},
+              onSelectionChanged: (selection) =>
+                  setState(() => _quickTurnaroundOverride = selection.first),
+            ),
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'Only applies to eligible quick-turnaround trips (short stay '
+            'returning near your origin time zone); ignored otherwise.',
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final errorStyle = TextStyle(color: Theme.of(context).colorScheme.error);
@@ -205,6 +255,7 @@ class _GeneratePlanSheetState extends ConsumerState<GeneratePlanSheet> {
             onChanged: _setPreTravel,
           ),
           _toggle(id: 'settings_naps_toggle', label: 'Naps', value: _useNaps, onChanged: _setNaps),
+          _quickTurnaroundOverrideSelector(),
           if (_consentBlocked)
             Semantics(
               identifier: 'generate_consent_blocked',

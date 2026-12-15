@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -383,6 +384,88 @@ void main() {
       final storedPlan = await PlanRepository(db).getPlan(plan.id);
       expect(storedPlan!.profileSnapshotJson, '{"age_years":45}');
       expect(storedPlan.settingsLocked, 1);
+    });
+
+    testWidgets('save stays inert until the profile preload settles (C1)', (tester) async {
+      final seeded = await seedProfile(db);
+      final completer = Completer<UserProfile?>();
+      tester.view.physicalSize = const Size(1080, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDatabaseProvider.overrideWithValue(db),
+            nowUtcMsProvider.overrideWithValue(() => _fixedNowMs),
+          ],
+          child: MaterialApp(home: OnboardingScreen(profileLoader: () => completer.future)),
+        ),
+      );
+      await tester.pump();
+
+      expect(byId('onboarding_profile_loading'), findsOneWidget);
+      FilledButton saveButton() => tester.widget<FilledButton>(
+        find.descendant(of: byId('onboarding_save'), matching: find.byType(FilledButton)),
+      );
+      expect(saveButton().onPressed, isNull);
+
+      completer.complete(seeded);
+      await tester.pumpAndSettle();
+
+      expect(byId('onboarding_profile_loading'), findsNothing);
+      expect(saveButton().onPressed, isNotNull);
+      final ageField = tester.widget<TextField>(
+        find.descendant(
+          of: find.byKey(const ValueKey('onboarding_age')),
+          matching: find.byType(TextField),
+        ),
+      );
+      expect(ageField.controller!.text, '30');
+    });
+
+    testWidgets('preload failure disables save and offers a working retry (C1)', (tester) async {
+      final seeded = await seedProfile(db);
+      var attempts = 0;
+      Future<UserProfile?> flakyLoader() async {
+        attempts++;
+        if (attempts == 1) {
+          throw StateError('db locked');
+        }
+        return seeded;
+      }
+
+      tester.view.physicalSize = const Size(1080, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDatabaseProvider.overrideWithValue(db),
+            nowUtcMsProvider.overrideWithValue(() => _fixedNowMs),
+          ],
+          child: MaterialApp(home: OnboardingScreen(profileLoader: flakyLoader)),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(byId('onboarding_profile_load_failed'), findsOneWidget);
+      expect(byId('onboarding_profile_load_retry'), findsOneWidget);
+      var saveButton = tester.widget<FilledButton>(
+        find.descendant(of: byId('onboarding_save'), matching: find.byType(FilledButton)),
+      );
+      expect(saveButton.onPressed, isNull);
+
+      await tapId(tester, 'onboarding_profile_load_retry');
+
+      expect(attempts, 2);
+      expect(byId('onboarding_profile_load_failed'), findsNothing);
+      saveButton = tester.widget<FilledButton>(
+        find.descendant(of: byId('onboarding_save'), matching: find.byType(FilledButton)),
+      );
+      expect(saveButton.onPressed, isNotNull);
+      expect(await profileCount(db), 1);
     });
 
     testWidgets('save with melatonin ON and null consent requires consent sheet', (tester) async {

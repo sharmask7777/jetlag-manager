@@ -164,6 +164,38 @@ void main() {
       );
     });
 
+    test(
+      'profile upsert with null id twice adopts the singleton instead of a 2nd row (C1)',
+      () async {
+        final first = await profiles.upsert(profileDraft());
+        nowMs += 60000;
+        final second = await profiles.upsert(profileDraft(chronotype: 'MODERATE_MORNING'));
+
+        expect(second.id, first.id);
+        expect(second.revision, first.revision + 1);
+        expect(second.chronotype, 'MODERATE_MORNING');
+        expect(await db.select(db.userProfiles).get(), hasLength(1));
+        expect((await profiles.getSingle())?.id, first.id);
+
+        final outbox = await db.select(db.syncOutbox).get();
+        expect(outbox, hasLength(2));
+        expect(outbox.every((row) => row.entityId == first.id), isTrue);
+      },
+    );
+
+    test(
+      'profile upsert with null id adopts an explicitly-id-ed existing singleton (C1)',
+      () async {
+        final seeded = await profiles.upsert(profileDraft(id: 'profile-1'));
+        final adopted = await profiles.upsert(profileDraft(chronotype: 'EXTREME_EVENING'));
+
+        expect(adopted.id, seeded.id);
+        expect(adopted.revision, seeded.revision + 1);
+        expect(adopted.chronotype, 'EXTREME_EVENING');
+        expect(await db.select(db.userProfiles).get(), hasLength(1));
+      },
+    );
+
     test('repositories work with default clock and id providers', () async {
       final defaultProfiles = ProfileRepository(db);
       final created = await defaultProfiles.upsert(profileDraft());
@@ -790,6 +822,32 @@ void main() {
       final rows = await db.select(db.userProfiles).get();
       expect(rows, isEmpty);
       await db.close();
+    });
+
+    test('AppDatabase.open on mobile with sqlCipher and null key fails loud (I1)', () async {
+      final dir = await Directory.systemTemp.createTemp('jetlag_mobile_key_test');
+      addTearDown(() async {
+        await dir.delete(recursive: true);
+      });
+      final file = File('${dir.path}/user_app.sqlite');
+
+      await expectLater(
+        AppDatabase.open(
+          file,
+          keyProvider: const NoDbKeyProvider(),
+          sqlCipher: true,
+          isMobilePlatform: true,
+        ),
+        throwsStateError,
+      );
+      expect(file.existsSync(), isFalse);
+    });
+
+    test('cipher_version guard rejects empty/missing versions, accepts a real one (I1)', () {
+      expect(() => assertSqlCipherVersion('4.6.1 community'), returnsNormally);
+      expect(() => assertSqlCipherVersion(''), throwsStateError);
+      expect(() => assertSqlCipherVersion(null), throwsStateError);
+      expect(() => assertSqlCipherVersion(42), throwsStateError);
     });
 
     test('iOS file-protection hook fails loudly where native side is absent', () async {

@@ -556,6 +556,79 @@ void main() {
       expect((await profiles.get(profile.id))!.chronotype, 'INTERMEDIATE');
     });
 
+    test(
+      'pull PROFILE with a foreign id adopts the local singleton, never a 2nd row (C1)',
+      () async {
+        final profile = await seedProfile();
+        await db.delete(db.syncOutbox).go();
+        adapter.handler = (_) async => (
+          200,
+          <String, dynamic>{
+            'new_sync_cursor': 'cursor-foreign-profile',
+            'mutation_results': <dynamic>[],
+            'server_changes': [
+              {
+                'entity_type': 'PROFILE',
+                'entity_id': 'profile-from-server',
+                'revision': 7,
+                'payload': {
+                  'id': 'profile-from-server',
+                  'sleep_start_min': 1320,
+                  'sleep_end_min': 400,
+                  'chronotype': 'MODERATE_MORNING',
+                  'age_years': 35,
+                  'sex': 'FEMALE',
+                  'caffeine_metabolism': 'FAST',
+                },
+              },
+            ],
+          },
+        );
+
+        final result = await makeSync().pullChanges(null);
+
+        expect(result.appliedCount, 1);
+        final stored = (await profiles.getSingle())!;
+        expect(stored.id, profile.id);
+        expect(stored.chronotype, 'MODERATE_MORNING');
+        expect(stored.sleepStartMin, 1320);
+        expect(stored.revision, 7);
+        expect(await profiles.get('profile-from-server'), isNull);
+        expect(await db.select(db.userProfiles).get(), hasLength(1));
+      },
+    );
+
+    test(
+      'pull PROFILE with a foreign id and stale revision leaves singleton untouched (C1)',
+      () async {
+        final profile = await seedProfile();
+        await db.delete(db.syncOutbox).go();
+        adapter.handler = (_) async => (
+          200,
+          <String, dynamic>{
+            'new_sync_cursor': 'cursor-foreign-stale',
+            'mutation_results': <dynamic>[],
+            'server_changes': [
+              {
+                'entity_type': 'PROFILE',
+                'entity_id': 'profile-from-server',
+                'revision': 1,
+                'payload': {'chronotype': 'EXTREME_EVENING'},
+              },
+            ],
+          },
+        );
+
+        final result = await makeSync().pullChanges(null);
+
+        expect(result.appliedCount, 0);
+        expect(result.skippedCount, 1);
+        expect((await profiles.getSingle())!.id, profile.id);
+        expect((await profiles.getSingle())!.chronotype, 'INTERMEDIATE');
+        expect(await db.select(db.userProfiles).get(), hasLength(1));
+      },
+    );
+
     test('pull applies a TRIP change with dual-store legs, replacing the leg set', () async {
       await seedProfile();
       await trips.createTrip(

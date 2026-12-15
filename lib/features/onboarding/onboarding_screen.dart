@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:jetlag_manager/core/providers.dart';
+import 'package:jetlag_manager/data/db/app_database.dart';
 import 'package:jetlag_manager/data/repositories/profile_repository.dart';
 import 'package:jetlag_manager/features/onboarding/melatonin_consent.dart';
 import 'package:material_ui/material_ui.dart';
@@ -114,6 +115,12 @@ bool _isUnder18Text(String text) {
   return age != null && age < 18;
 }
 
+/// Loads the existing profile for preload, or null before onboarding.
+/// Injectable seam ([OnboardingScreen.profileLoader]) so widget tests can
+/// hold/fail the preload deterministically; production reads
+/// `ProfileRepository.getSingle`.
+typedef ProfileLoader = Future<UserProfile?> Function();
+
 /// Onboarding / profile-edit screen (FR-01, FR-02 defaults, FR-12 consent).
 ///
 /// Creating and editing share this screen: an existing profile is preloaded
@@ -123,6 +130,12 @@ bool _isUnder18Text(String text) {
 /// (FR-02) is unaffected by profile edits; regenerating plans from edited
 /// settings is Task 10's save path, not this screen's.
 ///
+/// Loaded-gate (C1): save stays inert until the preload settles — saving
+/// with a null `_profileId` while an existing profile is still loading
+/// would insert a second singleton row. While loading, a loading notice
+/// shows; if the preload fails, save stays inert and a retry is offered
+/// (`onboarding_profile_load_failed` / `onboarding_profile_load_retry`).
+///
 /// Maestro identifiers (the Task 14 contract) on this screen:
 /// `onboarding_age`, `onboarding_save`, `onboarding_sleep_start`,
 /// `onboarding_sleep_start_picker`, `onboarding_sleep_end`,
@@ -131,7 +144,10 @@ bool _isUnder18Text(String text) {
 /// `chronotype_<db_value_lowercase>`, `sex_<db_value_lowercase>`,
 /// `caffeine_metabolism_<value>`, `display_tz_<value>`.
 class OnboardingScreen extends ConsumerStatefulWidget {
-  const new({super.key});
+  const new({this.profileLoader, super.key});
+
+  /// Preload seam; null reads `ProfileRepository.getSingle` (production).
+  final ProfileLoader? profileLoader;
 
   @override
   ConsumerState<OnboardingScreen> createState() => _OnboardingScreenState();
@@ -155,6 +171,8 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   bool _useNaps = true;
   bool _chronotypeError = false;
   bool _sexError = false;
+  bool _profileLoaded = false;
+  bool _profileLoadFailed = false;
 
   @override
   void initState() {
@@ -171,31 +189,60 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   }
 
   /// Preloads the saved profile when editing. Before onboarding completes
-  /// there is none (`getSingle` returns null) and the defaults stand.
+  /// there is none (the loader returns null) and the defaults stand.
+  ///
+  /// Loaded-gate (C1): settling — success or null — flips `_profileLoaded`
+  /// so save can enable; a loader failure flips `_profileLoadFailed`
+  /// instead (save stays inert, retry offered) and never escapes as an
+  /// uncaught async error.
   Future<void> _loadExistingProfile() async {
-    final profile = await ref.read(profileRepositoryProvider).getSingle();
-    if (!mounted || profile == null) {
-      return;
+    final loader = widget.profileLoader ?? () => ref.read(profileRepositoryProvider).getSingle();
+    try {
+      final profile = await loader();
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _profileLoaded = true;
+        _profileLoadFailed = false;
+        if (profile == null) {
+          return;
+        }
+        _profileId = profile.id;
+        _sleepStartController.text = _formatMinutes(profile.sleepStartMin);
+        _sleepEndController.text = _formatMinutes(profile.sleepEndMin);
+        _chronotype = ChronotypeChoice.values.firstWhere((c) => c.dbValue == profile.chronotype);
+        _sex = SexChoice.values.firstWhere((s) => s.dbValue == profile.sex);
+        _ageController.text = '${profile.ageYears}';
+        _caffeineMetabolism = CaffeineMetabolismChoice.values.firstWhere(
+          (c) => c.dbValue == profile.caffeineMetabolism,
+        );
+        _useMelatonin = profile.defaultUseMelatonin == 1;
+        _melatoninConsentUtc = profile.melatoninConsentUtc;
+        _useCaffeine = profile.defaultUseCaffeine == 1;
+        _usePreTravel = profile.defaultUsePreTravel == 1;
+        _useNaps = profile.defaultUseNaps == 1;
+        _displayTzMode = DisplayTzModeChoice.values.firstWhere(
+          (d) => d.dbValue == profile.displayTzMode,
+        );
+      });
+    } on Object {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _profileLoaded = false;
+        _profileLoadFailed = true;
+      });
     }
+  }
+
+  Future<void> _retryLoadProfile() async {
     setState(() {
-      _profileId = profile.id;
-      _sleepStartController.text = _formatMinutes(profile.sleepStartMin);
-      _sleepEndController.text = _formatMinutes(profile.sleepEndMin);
-      _chronotype = ChronotypeChoice.values.firstWhere((c) => c.dbValue == profile.chronotype);
-      _sex = SexChoice.values.firstWhere((s) => s.dbValue == profile.sex);
-      _ageController.text = '${profile.ageYears}';
-      _caffeineMetabolism = CaffeineMetabolismChoice.values.firstWhere(
-        (c) => c.dbValue == profile.caffeineMetabolism,
-      );
-      _useMelatonin = profile.defaultUseMelatonin == 1;
-      _melatoninConsentUtc = profile.melatoninConsentUtc;
-      _useCaffeine = profile.defaultUseCaffeine == 1;
-      _usePreTravel = profile.defaultUsePreTravel == 1;
-      _useNaps = profile.defaultUseNaps == 1;
-      _displayTzMode = DisplayTzModeChoice.values.firstWhere(
-        (d) => d.dbValue == profile.displayTzMode,
-      );
+      _profileLoaded = false;
+      _profileLoadFailed = false;
     });
+    await _loadExistingProfile();
   }
 
   Future<void> _pickTime(TextEditingController controller) async {
@@ -245,6 +292,11 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   }
 
   Future<void> _save() async {
+    // Loaded-gate (C1): never save before the preload settles — a null
+    // `_profileId` here could insert a second singleton row.
+    if (!_profileLoaded) {
+      return;
+    }
     if (!_formKey.currentState!.validate()) {
       return;
     }
@@ -384,6 +436,38 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
               'generated with.',
             ),
             const SizedBox(height: 16),
+            if (!_profileLoaded && !_profileLoadFailed)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: Semantics(
+                  identifier: 'onboarding_profile_loading',
+                  child: const Text('Loading your saved profile…'),
+                ),
+              ),
+            if (_profileLoadFailed)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: Semantics(
+                  identifier: 'onboarding_profile_load_failed',
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Could not load your saved profile. Saving is '
+                        'unavailable until it loads.',
+                        style: errorStyle,
+                      ),
+                      Semantics(
+                        identifier: 'onboarding_profile_load_retry',
+                        child: TextButton(
+                          onPressed: () => unawaited(_retryLoadProfile()),
+                          child: const Text('Retry loading profile'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             _sleepField(
               label: 'Sleep start',
               controller: _sleepStartController,
@@ -493,7 +577,10 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
             const SizedBox(height: 24),
             Semantics(
               identifier: 'onboarding_save',
-              child: FilledButton(onPressed: _save, child: const Text('Save and continue')),
+              child: FilledButton(
+                onPressed: _profileLoaded ? _save : null,
+                child: const Text('Save and continue'),
+              ),
             ),
           ],
         ),

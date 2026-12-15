@@ -19,9 +19,11 @@ const String dbKeyChannelName = jetlagDbKeyChannel;
 ///
 /// A missing channel (desktop, tests) returns null — the documented
 /// plaintext seam ([NoDbKeyProvider] behavior) — so widget/unit tests keep
-/// working without native handlers. Real channel failures
-/// ([PlatformException]) propagate loudly instead of silently downgrading
-/// an encrypted install to plaintext.
+/// working without native handlers. On mobile the bootstrap probe
+/// (`openDatabases` / `AppDatabase.open`, I1) refuses to open plaintext
+/// when this returns null with SQLCipher asserted, so a missing channel
+/// on a real device fails loud instead of downgrading. Real channel
+/// failures ([PlatformException]) propagate loudly here too.
 final class PlatformDbKeyProvider implements DbKeyProvider {
   const new({this.channel = const MethodChannel(dbKeyChannelName)});
 

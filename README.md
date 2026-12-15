@@ -235,7 +235,12 @@ A full-world import is a documented follow-up. Guidance copy lives in
   passphrase in the Keychain (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`,
   `JetlagPlatformChannels.swift`). The passphrase crosses into Dart only at DB-open time. Tests
   assert the keyed DB is unreadable with a wrong/missing key and that `PRAGMA cipher_version`
-  is non-empty (no silent plain-SQLite fallback).
+  is non-empty (no silent plain-SQLite fallback). Foreground bootstrap now mirrors the
+  background key probe (I1): on Android/iOS with `sqlCipher: true` asserted, `openDatabases`
+  probes the key BEFORE opening anything writable and a missing channel (null key) fails
+  loud with a `StateError` instead of silently creating a plaintext file; desktop/test
+  hosts keep the plaintext seam. Keyed opens also assert `PRAGMA cipher_version` is
+  non-empty in the open setup callback.
 - iOS files: bootstrap applies `NSFileProtectionCompleteUntilFirstUserAuthentication` to the DB
   and its `-wal`/`-shm` sidecars after first open (`applyIosFileProtection` +
   `jetlag_manager/file_protection` channel); where no handler exists (desktop/tests) the hook
@@ -275,7 +280,10 @@ Maestro `Semantics(identifier:)` contract from Task 8 (Task 14 consumes these):
 `chronotype_moderate_evening`, `chronotype_extreme_evening`, `sex_female`, `sex_male`,
 `sex_other_unspecified`, `caffeine_metabolism_fast`, `caffeine_metabolism_normal`,
 `caffeine_metabolism_slow`, `display_tz_home`, `display_tz_destination`, `display_tz_auto`,
-`consent_acknowledge`, `consent_decline`.
+`consent_acknowledge`, `consent_decline`, `onboarding_profile_loading`,
+`onboarding_profile_load_failed`, `onboarding_profile_load_retry` (the C1
+preload loaded-gate: save stays inert until the profile preload settles or a
+retry succeeds).
 
 Maestro `Semantics(identifier:)` contract from Task 9 (Task 14 consumes these):
 `trips_create`, `trip_title`, `trip_home_tz`, `trip_add_leg`, `leg_origin`, `leg_dest`,
@@ -322,7 +330,10 @@ through the Task 8 consent sheet and is blocked by the controller without consen
 Maestro `Semantics(identifier:)` contract from Task 10:
 `generate_confirm`, `generate_cancel`, `generate_error`, `generate_consent_blocked`,
 `settings_melatonin_toggle`, `settings_caffeine_toggle`, `settings_pre_travel_toggle`,
-`settings_naps_toggle`, `now_current_action`, `now_next_action`, `timeline_list`,
+`settings_naps_toggle`, `settings_quick_turnaround_override` (FR-14 Auto /
+Force shift / Force anchor segmented control; always visible, engine ignores
+it when the trip is not quick-turnaround eligible),
+`now_current_action`, `now_next_action`, `timeline_list`,
 `timeline_block_<i>`, `timeline_generate_plan`, `regenerate_plan`, `regenerate_confirm`,
 `regenerate_cancel`, `tz_toggle`, `block_detail_sheet`.
 
@@ -420,10 +431,25 @@ android/ ios/        platform shells
   On Linux x86_64 a last-ulp trig difference flips one horizon slot by an
   hour. CI therefore runs goldens on macos-15 while the rest of the gate runs
   on ubuntu (`JETLAG_SKIP_GOLDENS=1`). Local macOS-arm64 `scripts/check.sh`
-  runs the full suite unchanged.
+  runs the full suite unchanged. The NFR-07 determinism claim is downgraded
+  accordingly: Apple-libm-pinned goldens plus on-device verification —
+  cross-libm bit-identity is **not** claimed until quantization.
+- **NFR-02 latency is host-measured only**: device latency is unmeasured; the
+  cited figure is the host median (~157 ms), not an on-device guarantee.
 - **Sync cursor is in-memory**: `InMemorySyncCursorStore` loses the sync
   position on restart (replay is idempotent by design, but a persistent
   cursor store is a follow-up).
+- **FR-13 caffeine cutoff is product-pending**: the normative ≤15% residual
+  rule implies a ~15.6 h NORMAL caffeine cutoff (~07:24 for a 23:00 bedtime),
+  so `CAFFEINE_OK` windows are small. No code change in v1; user sign-off on
+  this trade-off is pending (decision point, not a bug).
+- **Pre-travel days are fixed**: the generate sheet (and onboarding) expose
+  pre-travel adjustment on/off only; `PlanSettings.preTravelDays` is fixed
+  at 3 with no UI control in v1.
+- **Reference-data delta download is not implemented (§4.3)**: the manifest
+  client parses/checks the manifest only; delta download plus atomic swap of
+  the airport/tzdata reference DB are NOT implemented (there is no server in
+  v1). The bundled seed is always used meanwhile.
 - **Airport seed scope**: 328 curated major airports (`tool/airports_seed.json`
   → generated DB). Full-world import is a documented follow-up; unknown IATA
   codes surface typed errors, never fabricated locations.

@@ -24,7 +24,8 @@ class ProfileUpsert {
     this.displayTzMode = 'AUTO',
   });
 
-  /// Null generates a fresh UUIDv7 on insert; set to update an existing row.
+  /// Null adopts the existing singleton row's id when one exists (else a
+  /// fresh UUIDv7 is generated on insert); set to update that exact row.
   final String? id;
   final int sleepStartMin;
   final int sleepEndMin;
@@ -57,11 +58,28 @@ class ProfileRepository {
   /// Inserts a new profile (revision 1) or replaces the row with
   /// [ProfileUpsert.id] (revision +1), atomically with its PROFILE/UPSERT
   /// sync-outbox row. Returns the stored row.
+  ///
+  /// Singleton defence-in-depth (C1): the profile is a local singleton
+  /// (`getSingle` throws on a second row and bricks every caller), so a
+  /// null [ProfileUpsert.id] saving while an existing row is present
+  /// ADOPTS that row's id inside this transaction and updates it — it
+  /// never mints a fresh UUID beside it. The onboarding loaded-gate is
+  /// the primary guard; this keeps a missed preload harmless even if a
+  /// caller races it.
   Future<UserProfile> upsert(ProfileUpsert value) {
     return _db.transaction(() async {
       final now = _outbox.now();
-      final id = value.id ?? _newId();
-      final existing = await get(id);
+      final UserProfile? existing;
+      final String id;
+      if (value.id == null) {
+        // `limit(1)` (not getSingle): adoption must also work on a
+        // database that somehow already holds >1 rows.
+        existing = await (_db.select(_db.userProfiles)..limit(1)).getSingleOrNull();
+        id = existing?.id ?? _newId();
+      } else {
+        id = value.id!;
+        existing = await get(id);
+      }
       final revision = (existing?.revision ?? 0) + 1;
       final companion = UserProfilesCompanion.insert(
         id: id,

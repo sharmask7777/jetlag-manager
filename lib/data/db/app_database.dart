@@ -367,6 +367,31 @@ class SyncOutbox extends Table {
   ],
 )
 // coverage:ignore-end
+/// Production mobile-platform detection for the NFR-06 foreground key
+/// probe: true on Android/iOS, false on desktop/test hosts (where the
+/// plaintext [NoDbKeyProvider] seam is documented and intentional).
+/// Injectable via `AppDatabase.open(isMobilePlatform:)` and
+/// `openDatabases(isMobilePlatform:)` so tests can simulate a mobile
+/// platform on a desktop host.
+bool defaultIsMobilePlatform() => Platform.isAndroid || Platform.isIOS;
+
+/// Runtime SQLCipher guard (I1): [cipherVersion] is the raw
+/// `PRAGMA cipher_version` result at open setup. A non-empty string
+/// proves the linked library really is SQLCipher; anything else (no
+/// row, empty, non-string) means `PRAGMA key` would be a silent no-op
+/// on plain SQLite while claiming NFR-06 encryption — fail loud.
+void assertSqlCipherVersion(Object? cipherVersion) {
+  if (cipherVersion is String && cipherVersion.isNotEmpty) {
+    return;
+  }
+  throw StateError(
+    'SQLCipher cipher_version is empty at database open: the linked SQLite '
+    'library is not the SQLCipher build (or PRAGMA key was ignored), so '
+    'opening would silently store plaintext. Check the '
+    'hooks.user_defines.sqlite3.source: sqlcipher wiring.',
+  );
+}
+
 class AppDatabase extends _$AppDatabase {
   new(super.e);
 
@@ -395,7 +420,10 @@ class AppDatabase extends _$AppDatabase {
   /// `PRAGMA key` only when [sqlCipher] asserts the linked native library is
   /// the SQLCipher build. A key without that assertion is an [ArgumentError]
   /// — on plain SQLite `PRAGMA key` is a silent no-op, and silently storing
-  /// plaintext while claiming encryption would defeat NFR-06.
+  /// plaintext while claiming encryption would defeat NFR-06. When a key
+  /// IS applied, the setup callback asserts `PRAGMA cipher_version` is
+  /// non-empty ([assertSqlCipherVersion]) so a plain-library fallback
+  /// fails loud at open instead of storing plaintext.
   factory forFile(File file, {String? encryptionKey, bool sqlCipher = false}) {
     if (encryptionKey != null && !sqlCipher) {
       throw ArgumentError(
@@ -410,6 +438,12 @@ class AppDatabase extends _$AppDatabase {
         setup: (db) {
           if (encryptionKey != null) {
             db.execute("PRAGMA key = '${encryptionKey.replaceAll("'", "''")}'");
+            // I1 runtime guard: prove the linked library is SQLCipher
+            // (cipher_version non-empty) the moment a key is applied, so
+            // a plain-SQLite fallback can never silently store plaintext.
+            final rows = db.select('PRAGMA cipher_version');
+            final Object? cipherVersion = rows.isEmpty ? null : rows.first.columnAt(0);
+            assertSqlCipherVersion(cipherVersion);
           }
           db
             ..execute('PRAGMA journal_mode = WAL')
@@ -421,12 +455,31 @@ class AppDatabase extends _$AppDatabase {
 
   /// Resolves the key through [keyProvider] (default: no key) and opens the
   /// database at [file]; see [AppDatabase.forFile].
+  ///
+  /// Mobile key probe (I1): when [sqlCipher] is asserted and this is a
+  /// mobile platform ([isMobilePlatform], default
+  /// [defaultIsMobilePlatform]), a null/empty key — e.g. the native
+  /// db_key channel is missing and the platform provider fell back to
+  /// null — throws [StateError] BEFORE anything writable is opened,
+  /// instead of silently creating a plaintext file beside the encrypted
+  /// one. Desktop/test hosts keep the documented plaintext seam.
   static Future<AppDatabase> open(
     File file, {
     DbKeyProvider? keyProvider,
     bool sqlCipher = false,
+    bool? isMobilePlatform,
   }) async {
     final key = await keyProvider?.databaseKey();
+    final mobile = isMobilePlatform ?? defaultIsMobilePlatform();
+    if (sqlCipher && mobile && (key == null || key.isEmpty)) {
+      throw StateError(
+        'Refusing to open the user database in plaintext on a mobile '
+        'platform: sqlCipher is asserted but no database key was supplied '
+        '(the jetlag_manager/db_key channel is missing or unavailable). '
+        'Register the native key handler instead of downgrading to '
+        'plaintext.',
+      );
+    }
     return AppDatabase.forFile(file, encryptionKey: key, sqlCipher: sqlCipher);
   }
 

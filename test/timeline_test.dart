@@ -911,6 +911,103 @@ void main() {
       expect(toggles['use_caffeine'], isTrue);
     });
 
+    testWidgets('generate sheet Force anchor ships anchor on the LHR-SFO QT (FR-14/I3)', (
+      tester,
+    ) async {
+      // Eligible QT fixture mirroring eng._sfoTotal48: LHR->SFO out 08:00Z->
+      // 19:00Z (11 h), 26 h stay, SFO->LHR back 21:00Z->08:00Z (11 h) — a
+      // 48 h round trip returning to the origin offset, stay <= 72 h. The
+      // sync engine solver (eng.solveTrip behind the PlanController seam)
+      // keeps the real comparator/strategy in the widget test without
+      // paying isolate latency in the fake-async zone.
+      final trip = await makeTrip(
+        legs: [
+          // mustLeg defaults already give dest SFO / arrTz America/Los_Angeles.
+          mustLeg(
+            origin: 'LHR',
+            depTz: 'Europe/London',
+            depWall: '2026-12-20T08:00',
+            arrWall: '2026-12-20T11:00',
+          ),
+          mustLeg(
+            origin: 'SFO',
+            dest: 'LHR',
+            depTz: 'America/Los_Angeles',
+            depWall: '2026-12-21T13:00',
+            arrTz: 'Europe/London',
+            arrWall: '2026-12-22T08:00',
+          ),
+        ],
+      );
+      final controller = PlanController(
+        tripRepository: TripRepository(db),
+        profileRepository: ProfileRepository(db),
+        planRepository: PlanRepository(db),
+        airportRepository: AirportRepository(airportDb),
+        nowUtcMs: () => clockMs,
+        solve: (input) async => eng.solveTrip(input),
+      );
+
+      await pumpPlan(tester, trip, controller: controller);
+
+      expect(byId('settings_quick_turnaround_override'), findsOneWidget);
+      await ensureVisibleSlow(tester, find.text('Force anchor'));
+      await tester.tap(find.text('Force anchor'));
+      await settle(tester);
+      await tapId(tester, 'generate_confirm');
+
+      expect(byId('timeline_list'), findsOneWidget);
+      final currents = await PlanRepository(db).getCurrentPlans(trip.id);
+      expect(currents, isNotEmpty);
+      expect(currents.every((plan) => plan.strategy == 'QUICK_TURNAROUND_ANCHOR'), isTrue);
+      final snapshot = jsonDecode(currents.first.profileSnapshotJson) as Map<String, dynamic>;
+      expect(snapshot['quick_turnaround_override'], 'FORCE_ANCHOR');
+    });
+
+    testWidgets('generate sheet Auto on the same LHR-SFO QT snapshots AUTO (FR-14/I3)', (
+      tester,
+    ) async {
+      // Contrast case for the Force-anchor test above: same fixture, the
+      // default Auto selection. (On this fixture Auto also ships Anchor —
+      // measured ratio ~0.70 in the engine tests — but the persisted
+      // override differs, which is what the sheet wiring must prove.)
+      final trip = await makeTrip(
+        legs: [
+          // mustLeg defaults already give dest SFO / arrTz America/Los_Angeles.
+          mustLeg(
+            origin: 'LHR',
+            depTz: 'Europe/London',
+            depWall: '2026-12-20T08:00',
+            arrWall: '2026-12-20T11:00',
+          ),
+          mustLeg(
+            origin: 'SFO',
+            dest: 'LHR',
+            depTz: 'America/Los_Angeles',
+            depWall: '2026-12-21T13:00',
+            arrTz: 'Europe/London',
+            arrWall: '2026-12-22T08:00',
+          ),
+        ],
+      );
+      final controller = PlanController(
+        tripRepository: TripRepository(db),
+        profileRepository: ProfileRepository(db),
+        planRepository: PlanRepository(db),
+        airportRepository: AirportRepository(airportDb),
+        nowUtcMs: () => clockMs,
+        solve: (input) async => eng.solveTrip(input),
+      );
+
+      await pumpPlan(tester, trip, controller: controller);
+      await tapId(tester, 'generate_confirm');
+
+      final currents = await PlanRepository(db).getCurrentPlans(trip.id);
+      expect(currents, isNotEmpty);
+      final snapshot = jsonDecode(currents.first.profileSnapshotJson) as Map<String, dynamic>;
+      expect(snapshot['quick_turnaround_override'], 'AUTO');
+    });
+
     testWidgets('melatonin toggle without consent routes to consent sheet', (tester) async {
       final trip = await makeTrip();
 
