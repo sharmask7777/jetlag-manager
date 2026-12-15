@@ -63,6 +63,7 @@ Future<ProviderScope> createAppScope({
   // (Task 14); failures are loud — an unprotected DB must not boot silently.
   if (Platform.isIOS) {
     await databases.appDb.select(databases.appDb.userProfiles).get();
+    debugPrint('TRACE-BOOT file-protection');
     for (final suffix in const ['', '-wal', '-shm']) {
       final file = File('${databases.userDbFile.path}$suffix');
       if (file.existsSync()) {
@@ -87,6 +88,7 @@ Future<ProviderScope> createAppScope({
 // device (Task 14) instead; everything they wire together
 // (openDatabases/createAppScope above) is tested.
 Future<void> main() async {
+  debugPrint('TRACE-BOOT main');
   WidgetsFlutterBinding.ensureInitialized();
   initializeTzResolver();
   // Rolling-notification plumbing (FR-17): initialize the notifications
@@ -94,6 +96,7 @@ Future<void> main() async {
   // moment, spec §5.4.2), then arm the 12 h workmanager top-up. All
   // best-effort: a failed bootstrap degrades to resume/generation
   // reconciles instead of blocking app start.
+  debugPrint('TRACE-BOOT tz');
   // Both bootstraps are best-effort (see the catch clauses) — and a HUNG
   // plugin future must degrade the same way instead of blocking runApp on a
   // blank surface forever (observed on a CI simulator where a platform
@@ -113,8 +116,13 @@ Future<void> main() async {
     // No workmanager on this platform (or it hung): resume/generation
     // reconciles cover the rolling queue (with the sentinel as backstop).
   }
+  debugPrint('TRACE-BOOT plugins-done');
   final directory = await getApplicationDocumentsDirectory();
-  runApp(await createAppScope(directory: directory, bundle: rootBundle));
+  debugPrint('TRACE-BOOT docs-ok');
+  debugPrint('TRACE-BOOT scope-start');
+  final scope = await createAppScope(directory: directory, bundle: rootBundle);
+  debugPrint('TRACE-BOOT scope-done runApp');
+  runApp(scope);
 }
 
 // coverage:ignore-end

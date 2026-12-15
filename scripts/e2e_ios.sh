@@ -63,10 +63,17 @@ fi
 run_flow() {
   local flow="$1" junit="$2" outdir="$3"
   echo "==> maestro ${flow}"
-  maestro test "${flow}" \
+  if ! maestro test "${flow}" \
     --udid "${SIM_UDID}" \
     --format JUNIT --output "${junit}" \
-    --test-output-dir "${outdir}"
+    --test-output-dir "${outdir}"; then
+    # Runner-process log is the only place a pre-runApp bootstrap hang (blank
+    # surface, no Dart exception) leaves evidence; capture it for CI triage.
+    xcrun simctl spawn "${SIM_UDID}" log show --last 10m \
+      --predicate 'process == "Runner"' > build/e2e/ios-runner.log 2>&1 || true
+    echo "e2e_ios: wrote build/e2e/ios-runner.log"
+    return 1
+  fi
 }
 
 case "${SUITE}" in
