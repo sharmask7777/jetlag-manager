@@ -5,8 +5,8 @@ and a local-notification plan timeline for Android and iOS. Specification:
 [`jetlag-manager-specs.md`](jetlag-manager-specs.md); plan:
 [`docs/superpowers/plans/2026-12-14-jetlag-manager.md`](docs/superpowers/plans/2026-12-14-jetlag-manager.md).
 
-The repository is scaffolded: guardrails, hooks and CI are live, application features land
-task by task (see the plan).
+Guardrails, hooks and CI are live and the full feature set (Tasks 1–14) is implemented;
+device E2E status is tracked under "Device testing (Task 14)" below.
 
 ## Toolchain
 
@@ -99,9 +99,10 @@ Notes:
 
 - **pre-commit** — formats staged Dart files at 100 columns, re-stages them, then runs
   `flutter analyze --fatal-infos`.
-- **pre-push** — runs the full `scripts/check.sh`, then Maestro smoke flows when a device or
-  emulator is attached and `.maestro/` exists. Skip the device leg deliberately with
-  `JETLAG_SKIP_MAESTRO=1 git push`.
+- **pre-push** — runs the full `scripts/check.sh`, then the top-level Maestro smoke flow
+  when a device or emulator is attached (`.maestro/ios/` variants are excluded: scripts run
+  the Android appId). Skip the device leg deliberately with
+  `JETLAG_SKIP_MAESTRO=1 git push` (CI still runs it).
 
 Emergency bypass: `git commit --no-verify` / `git push --no-verify` (CI still enforces).
 
@@ -109,11 +110,79 @@ Emergency bypass: `git commit --no-verify` / `git push --no-verify` (CI still en
 
 | Workflow | Trigger | Jobs |
 | :--- | :--- | :--- |
-| `.github/workflows/ci.yml` | PR, push to `main` | gate self-test, `scripts/check.sh`, Android debug APK, iOS simulator build |
-| `.github/workflows/e2e.yml` | nightly 06:00 UTC, manual | Android emulator + `integration_test` + Maestro smoke; iOS simulator on manual dispatch |
+| `.github/workflows/ci.yml` | PR, push to `main` | gate self-tests + `scripts/check.sh` (ubuntu, engine goldens split out), engine goldens (macos-15), Android debug APK, iOS simulator build (macos-latest), **Maestro smoke (android emulator)** |
+| `.github/workflows/e2e.yml` | nightly 06:00 UTC, manual | Android emulator: `integration_test` + Maestro smoke/full; iOS simulator on manual dispatch: `integration_test` + Maestro smoke/full |
 
-The nightly device legs stay dormant and say so until Task 14 adds `integration_test/` and
-`.maestro/` — a green nightly does not claim E2E coverage yet.
+Branch protection on `main` requires all five CI checks by exact name
+(`format / analyze / tests / coverage / complexity`, `engine goldens (macos)`,
+`android debug build`, `ios simulator build`, `maestro smoke (android)`),
+strict/up-to-date, zero required approvals (solo repo), force-pushes and
+deletions off. The engine goldens run on a dedicated macos-15 job because they
+are frozen under Apple libm (see Known limitations); the main quality gate
+sets `JETLAG_SKIP_GOLDENS=1` on ubuntu so the latency budget runs on a fast
+runner. Local `scripts/check.sh` runs everything, goldens included.
+
+## Device testing (Task 14)
+
+Two device layers sit on top of the host unit/widget suites:
+
+- **`integration_test/app_flow_test.dart`** — one full journey on a real app:
+  onboarding (age/sleep/chronotype/sex + melatonin consent) → 2-leg
+  BLR↔SFO trip via UI → plan generation (real engine isolate) → timeline +
+  Now view → adherence log → +3 h disruption replan → survey-due flow.
+  Dates are computed relative to the run date; the injectable clock is
+  pinned/advanced by the harness only. Run with
+  `flutter test integration_test -d <device>`.
+- **Maestro flows** (`.maestro/`, iOS variants in `.maestro/ios/`) driving the
+  installed app by `Semantics(identifier:)` ids (exposed as accessibility
+  resource-ids): `smoke_onboarding_to_plan.yaml` (tagged `smoke`, PR-blocking
+  in CI) and `full_timeline_tz.yaml` (nightly; HOME↔DESTINATION label toggle).
+
+Scripts wrap both: `scripts/e2e_android.sh` / `scripts/e2e_ios.sh` with
+`E2E_SUITE=smoke|full|all` and `E2E_INTEGRATION=0|1`; artifacts (JUnit +
+Maestro output) land in `build/e2e/`.
+
+Finder note (verified on device): in `integration_test`,
+`find.bySemanticsLabel(id)` does **not** match `Semantics(identifier:)` ids
+(probe prints 0 matches); widgets are matched with a `byWidgetPredicate` on
+the Semantics widget's `identifier` property — the same helper the widget
+tests use. Maestro sees the same ids natively in the accessibility tree.
+
+Device matrix at Task 14 (all rows executed, not aspirational):
+
+| Leg | Environment | Result |
+| :--- | :--- | :--- |
+| integration journey | Android emulator `Medium_Phone_API_37.0` (API 37, emulator-5554) | PASS (~43 s) |
+| Maestro smoke + full | same emulator | PASS (2m08s / 2m12s) |
+| integration journey | iPhone 17 sim (iOS 26.5, UDID `9F4BEC50-…`) | PASS (~2m08s) |
+| Maestro smoke + full (iOS flows) | same sim | PASS (1m34s / 1m43s) |
+| Forced 12 h workmanager top-up (T12 checklist 1–2) | emulator, real APK | PASS: `cmd jobscheduler run -f -n androidx.work.systemjobscheduler` + WM schedule override → `BackgroundWorker` executed, `Worker result SUCCESS`; no MissingPlugin/SQLCipher errors in logcat; `user_app.sqlite` header is ciphertext (not `SQLite format 3`), no plaintext sibling; data intact on relaunch |
+| iOS BGTask delivery (T12 checklist 3) | iPhone 17 sim | Registration verified (see below); forced delivery NOT exercised — no simulator API can trigger BGAppRefreshTask on demand |
+| Exact-alarm fallback (T12 checklist 5) | emulator | Banner observed on timeline (emulator lacks the grant → inexact path) |
+| Clock guard (T12 checklist 4) | — | Not device-exercised in T14 (needs manual device-clock changes); covered by host tests |
+
+Two real iOS bugs were found and fixed by this device pass:
+
+1. **BGTask first-launch SIGABRT**: `workmanager_apple` submits the
+   `BGAppRefreshTaskRequest` before registering its launch handler, and iOS
+   aborts submissions with no in-process handler
+   (`_handleSubmissionWithoutRegistrationForTaskRequest`). `AppDelegate` now
+   pre-registers `jetlag.rolling_top_up` via
+   `WorkmanagerPlugin.registerPeriodicTask(withIdentifier:earliestBeginInSeconds:)`.
+2. **Unsigned simulator builds cannot use the Keychain**: a `--no-codesign`
+   build has no application-identifier entitlement, so `SecItemAdd` fails
+   with `errSecMissingEntitlement` (-34018) and the encrypted-DB open blocks
+   launch (blank screen — `main()` surfaces the platform exception). Device
+   E2E therefore builds **signed** (ad-hoc) simulator apps:
+   `scripts/e2e_ios.sh` never passes `--no-codesign`. CI's `ios-build` job
+   keeps `--no-codesign` because it only proves compilation. On signed
+   builds (simulator `flutter run`, TestFlight, App Store) the keychain
+   path works — verified above. The Swift error now includes the OSStatus
+   so this class of failure is diagnosable from logs alone.
+
+Also found by the integration run: the timeline header action row overflowed
+by 28 px at 411 dp once the survey button appeared — now a `Wrap` (see
+`timeline_screen.dart`).
 
 ## Dependency notes
 
@@ -174,9 +243,11 @@ A full-world import is a documented follow-up. Guidance copy lives in
 - Loud gaps that remain: (1) no plaintext→encrypted migration — pre-Task-12 dev installs hold a
   plaintext file a keyed open cannot read (the app has not shipped, so this is a reinstall, not
   a migration); (2) desktop/test builds intentionally use the plaintext `NoDbKeyProvider` seam
-  when the native channel is absent; (3) on-device verification of key custody lands with the
-  Task 14 smoke. Passing a key without the SQLCipher assertion still throws instead of silently
-  storing plaintext.
+  when the native channel is absent; (3) iOS `--no-codesign` simulator builds cannot write
+  the Keychain (`errSecMissingEntitlement`) — see "Device testing (Task 14)".
+  Passing a key without the SQLCipher assertion still throws instead of silently
+  storing plaintext. On-device custody was verified in Task 14 (forced
+  workmanager run against the same encrypted DB; header inspected).
 
 ## App shell + onboarding (Task 8)
 
@@ -305,7 +376,7 @@ from `main()`). iOS `Info.plist` carries `BGTaskSchedulerPermittedIdentifiers`
 plist usage-description key (runtime authorization). Minimum iOS target is 15.0
 (`Podfile` platform + `IPHONEOS_DEPLOYMENT_TARGET`, NFR-08).
 
-Verify the native builds (Task 14 re-runs them on device):
+Native builds verified on device in Task 14 (below); re-verify with:
 
 ```sh
 flutter build apk --debug
@@ -336,6 +407,39 @@ scripts/             check.sh, coverage_gate.sh, complexity.sh, gate self-tests
 docs/                design + implementation plan
 android/ ios/        platform shells
 ```
+
+## Known limitations
+
+- **Release signing**: `android/app/build.gradle.kts` signs release builds
+  with the debug key (`signingConfig = signingConfigs.getByName("debug")`).
+  There is deliberately no keystore in the repo. Production releases must add
+  a private upload keystore + signing config before shipping — do not ship a
+  debug-signed APK/AAB.
+- **Engine goldens are libm-pinned**: the frozen schedules in
+  `packages/circadian_engine` were generated under Apple libm (macOS arm64).
+  On Linux x86_64 a last-ulp trig difference flips one horizon slot by an
+  hour. CI therefore runs goldens on macos-15 while the rest of the gate runs
+  on ubuntu (`JETLAG_SKIP_GOLDENS=1`). Local macOS-arm64 `scripts/check.sh`
+  runs the full suite unchanged.
+- **Sync cursor is in-memory**: `InMemorySyncCursorStore` loses the sync
+  position on restart (replay is idempotent by design, but a persistent
+  cursor store is a follow-up).
+- **Airport seed scope**: 328 curated major airports (`tool/airports_seed.json`
+  → generated DB). Full-world import is a documented follow-up; unknown IATA
+  codes surface typed errors, never fabricated locations.
+- **SQLCipher migration gap**: installs created before the Task 12 key wiring
+  hold a plaintext DB a keyed open cannot read. The app has not shipped, so
+  the remedy is reinstall; a plaintext→encrypted migration is deferred.
+- **NFR-06 device status**: Android Keystore custody and iOS Keychain +
+  file-protection are wired and device-verified (forced workmanager run
+  opened the same encrypted DB from the background engine; header inspected
+  on-device). Desktop/test builds intentionally use the plaintext
+  `NoDbKeyProvider` seam where no native channel exists.
+- **Guidance copy is DRAFT** (`assets/copy/guidance_cards_en.json`):
+  authored in-repo, pending user clinical review before release.
+- **Cosmetic**: the timeline `Destination time` segment label wraps to two
+  lines at 411 dp width. Readable and tap-correct; a shorter label is a
+  copy change deferred to clinical review.
 
 ## Troubleshooting
 
