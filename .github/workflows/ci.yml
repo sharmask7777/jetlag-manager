@@ -20,12 +20,15 @@ env:
 jobs:
   quality:
     name: format / analyze / tests / coverage / complexity
-    # macos-15 (arm64) on purpose: the circadian engine's frozen goldens were
-    # generated under Apple libm, and libm last-ulp differences flip a
-    # horizon-slot classification on Linux x86_64 (first CI run: golden
-    # lhr_sfo block 5 ended +1 h). The gate must run on the same platform
-    # family that generated the goldens; local macOS-arm64 runs match.
-    runs-on: macos-15
+    # ubuntu-latest for speed/reliability (including the NFR-02 latency
+    # budget, which the shared macos-15 runner misses by ~2x). The engine
+    # goldens are the one exception: frozen under Apple libm, they flip a
+    # horizon slot on Linux — so this job sets JETLAG_SKIP_GOLDENS=1 and the
+    # dedicated macos job below runs golden_trips_test.dart alone. Local
+    # check.sh (macOS arm64) runs everything, goldens included.
+    runs-on: ubuntu-latest
+    env:
+      JETLAG_SKIP_GOLDENS: "1"
     steps:
       - uses: actions/checkout@v4
 
@@ -62,6 +65,26 @@ jobs:
           name: coverage-lcov
           path: coverage/lcov.info
           if-no-files-found: warn
+
+  # Engine goldens are libm-pinned (see the quality job note): run them on
+  # macos-15 arm64, the platform family that generated the frozen schedules.
+  engine-goldens:
+    name: engine goldens (macos)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Engine golden tests
+        working-directory: packages/circadian_engine
+        run: |
+          dart pub get
+          dart test test/golden_trips_test.dart
 
   android-build:
     name: android debug build
