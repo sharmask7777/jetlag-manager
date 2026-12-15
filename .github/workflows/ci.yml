@@ -110,7 +110,10 @@ jobs:
   ios-build:
     name: ios simulator build
     needs: quality
-    runs-on: macos-15
+    # macos-latest (not macos-15): workmanager_apple 0.9.11 references the
+    # iOS 26 BGContinuedProcessingTask type, which the macos-15 image's older
+    # Xcode SDK lacks (compile error). The goldens job stays on macos-15.
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -151,6 +154,7 @@ jobs:
         run: |
           curl -Ls "https://get.maestro.dev" | bash
           echo "${HOME}/.maestro/bin" >> "${GITHUB_PATH}"
+          export PATH="${HOME}/.maestro/bin:${PATH}"
           maestro --version
 
       - name: Enable KVM

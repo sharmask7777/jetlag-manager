@@ -46,6 +46,7 @@ jobs:
         run: |
           curl -Ls "https://get.maestro.dev" | bash
           echo "${HOME}/.maestro/bin" >> "${GITHUB_PATH}"
+          export PATH="${HOME}/.maestro/bin:${PATH}"
           maestro --version
 
       - name: Enable KVM
@@ -80,7 +81,7 @@ jobs:
   ios-e2e:
     name: ios simulator + integration + Maestro (manual)
     if: github.event_name == 'workflow_dispatch'
-    runs-on: macos-15
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -96,6 +97,7 @@ jobs:
         run: |
           curl -Ls "https://get.maestro.dev" | bash
           echo "${HOME}/.maestro/bin" >> "${GITHUB_PATH}"
+          export PATH="${HOME}/.maestro/bin:${PATH}"
           maestro --version
 
       - name: Integration + Maestro full suite on simulator
