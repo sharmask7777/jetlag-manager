@@ -218,7 +218,17 @@ Two device layers sit on top of the host unit/widget suites:
 - **Maestro flows** (`.maestro/`, iOS variants in `.maestro/ios/`) driving the
   installed app by `Semantics(identifier:)` ids (exposed as accessibility
   resource-ids): `smoke_onboarding_to_plan.yaml` (tagged `smoke`, PR-blocking
-  in CI) and `full_timeline_tz.yaml` (nightly; HOME↔DESTINATION label toggle).
+  in CI), `full_timeline_tz.yaml` (nightly; HOME↔DESTINATION label toggle),
+  and `visual_plan.yaml` (nightly; visual grid → segment tap → detail sheet
+  → tz toggle). The plan opens in Visual mode by default (v1.0.1), so the
+  smoke/full flows switch to List view before asserting `timeline_list` ids.
+- **`integration_test/notification_delivery_test.dart`** — device-only proof
+  that scheduled notifications actually fire: seeds near-future blocks,
+  reconciles against the real gateway/clock, polls the OS pending list until
+  each id fires, then drives the production tap path in-process. Skips
+  cleanly on host VMs. `scripts/verify_notifications.sh` (Android) wraps it
+  with `dumpsys notification` posted-state evidence in
+  `build/notification-evidence/`.
 
 Scripts wrap both: `scripts/e2e_android.sh` / `scripts/e2e_ios.sh` with
 `E2E_SUITE=smoke|full|all` and `E2E_INTEGRATION=0|1`; artifacts (JUnit +
@@ -242,6 +252,22 @@ Device matrix at Task 14 (all rows executed, not aspirational):
 | iOS BGTask delivery (T12 checklist 3) | iPhone 17 sim | Registration verified (see below); forced delivery NOT exercised — no simulator API can trigger BGAppRefreshTask on demand |
 | Exact-alarm fallback (T12 checklist 5) | emulator | Banner observed on timeline (emulator lacks the grant → inexact path) |
 | Clock guard (T12 checklist 4) | — | Not device-exercised in T14 (needs manual device-clock changes); covered by host tests |
+
+Device matrix at v1.0.1 (Task 4 — notification delivery + visual plan; all
+rows executed locally, evidence in `build/notification-evidence/`):
+
+| Leg | Environment | Result |
+| :--- | :--- | :--- |
+| Notification delivery (seek-light START, avoid-light START, 15-min pre-alert) | Android emulator `Medium_Phone_API_37.0` (API 37, emulator-5554), `scripts/verify_notifications.sh` | PASS: all three ids left the OS pending list at their triggers (observed lags −82 ms / +1118 ms / +232 ms across runs, i.e. within ~1 s) **and** posted `NotificationRecord`s for those ids (exact title lengths 10/18/20 — API 37 dumpsys redacts title text to `android.title=String [length=N]`) were captured in dumpsys polls. Tap path: in-process gateway dispatch opened `block_detail_sheet` on the plan; back-to-back duplicate dispatch measured 0–1 ms apart (inside the 2 s dedup window) opened exactly one sheet, and a re-tap after the window routed again |
+| Notification delivery | iPhone 17 sim (iOS 26.5) | PASS at presentation level: with the app authorized, all three ids left `pendingNotificationRequests()` at their triggers (lags +837 ms / +100 ms / +1305 ms) and a `simctl` screenshot captured the presented banner ("Light avoidance soon — In 15 minutes: dim the lights or put on sunglasses.") over the app. In-process tap opened the block sheet. A second run with a never-authorized app (`notDetermined`, system prompt unresolved — simctl has no notification grant and GUI automation was unavailable) proves scheduling/pending only and is **not** counted as delivery evidence |
+| Maestro visual plan | same emulator, `E2E_SUITE=visual` | PASS (2m21s): `plan_visual_grid` visible, segment tap → `block_detail_sheet`, back, `tz_toggle` → destination label; screenshots in `build/e2e/maestro-visual-android/` |
+| Maestro smoke + full (regression) | same emulator | PASS (2m16s / 2m57s) after the List-view switch above; e2e scripts pre-grant `POST_NOTIFICATIONS` so the v1.0.1 explainer does not intercept generate on fresh installs (flows also tolerate it via optional taps) |
+
+Known flake watch: during development the live test binding's `pump()`
+hung twice after a heads-up notification fired (frame idle starved). The
+delivery test now polls without pumping and the verify script wakes the
+device each poll; the final Android + iOS runs were clean. If it recurs,
+check screen/vsync state first.
 
 Two real iOS bugs were found and fixed by this device pass:
 
