@@ -290,7 +290,7 @@ CREATE TABLE scheduled_notifications (
     os_notif_id         INTEGER PRIMARY KEY, -- 32-bit int required by Android/iOS
     plan_id             TEXT NOT NULL REFERENCES circadian_plans(id) ON DELETE CASCADE,
     block_id            TEXT REFERENCES action_blocks(id) ON DELETE CASCADE, -- NULL for sentinel
-    notif_kind          TEXT NOT NULL CHECK (notif_kind IN ('PRE_ALERT', 'START', 'SENTINEL')),
+    notif_kind          TEXT NOT NULL CHECK (notif_kind IN ('PRE_ALERT', 'START', 'SENTINEL', 'WAKE')),
     trigger_utc_ms      INTEGER NOT NULL,
     status              TEXT NOT NULL CHECK (status IN ('PENDING', 'FIRED', 'CANCELED'))
 );

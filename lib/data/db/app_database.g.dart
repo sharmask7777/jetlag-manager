@@ -4687,7 +4687,7 @@ class $ScheduledNotificationsTable extends ScheduledNotifications
     'notif_kind',
     aliasedName,
     false,
-    check: () => notifKind.isIn(const ['PRE_ALERT', 'START', 'SENTINEL']),
+    check: () => notifKind.isIn(const ['PRE_ALERT', 'START', 'SENTINEL', 'WAKE']),
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
