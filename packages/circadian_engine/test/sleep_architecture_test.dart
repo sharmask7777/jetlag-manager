@@ -176,6 +176,79 @@ List<_SlotInfo> _primarySlots(PlanResult plan) {
   return slots;
 }
 
+/// Asserts every primary block is single-context over its own 30-min slots
+/// and its `contextEnv` matches the `ContextMask` value at every slot.
+void _expectContextUniformPrimaries(PlanResult plan, SolverInput input) {
+  for (final block in plan.blocks.where((b) => b.priority == 1)) {
+    expect(
+      (block.endUtcMs - block.startUtcMs) % _slotMs,
+      0,
+      reason: '${block.type.dbValue} block at ${block.startUtcMs} off slot grid',
+    );
+    for (var t = block.startUtcMs; t < block.endUtcMs; t += _slotMs) {
+      final expected = _slotEnv(input, t);
+      expect(
+        block.contextEnv,
+        expected,
+        reason:
+            '${block.type.dbValue} block at ${block.startUtcMs} slot $t is '
+            '${expected.dbValue}, block context is ${block.contextEnv.dbValue}',
+      );
+    }
+  }
+}
+
+int _sameActionContextSplits(PlanResult plan) {
+  final prim = _primary(plan);
+  var splits = 0;
+  for (var i = 1; i < prim.length; i++) {
+    final prev = prim[i - 1];
+    final cur = prim[i];
+    if (prev.type == cur.type &&
+        prev.endUtcMs == cur.startUtcMs &&
+        prev.contextEnv != cur.contextEnv) {
+      splits++;
+    }
+  }
+  return splits;
+}
+
+/// Fragment invariant (I2): no priority-1 action run shorter than 60 min
+/// except NAP (30 or 90 min), coalescing adjacent same-action blocks split
+/// only by a context change.
+void _expectNoShortPrimaryFragments(PlanResult plan) {
+  final prim = _primary(plan);
+  if (prim.isEmpty) return;
+  void checkRun(ActionType type, int startMs, int endMs) {
+    final durMs = endMs - startMs;
+    if (type == ActionType.nap) {
+      expect(durMs, anyOf(30 * 60000, 90 * 60000), reason: 'NAP duration $durMs');
+    } else {
+      expect(
+        durMs,
+        greaterThanOrEqualTo(60 * 60000),
+        reason: '$type fragment ${durMs ~/ 60000}min at $startMs',
+      );
+    }
+  }
+
+  var runType = prim.first.type;
+  var runStart = prim.first.startUtcMs;
+  var runEnd = prim.first.endUtcMs;
+  for (var i = 1; i < prim.length; i++) {
+    final block = prim[i];
+    if (block.type == runType && block.startUtcMs == runEnd) {
+      runEnd = block.endUtcMs;
+      continue;
+    }
+    checkRun(runType, runStart, runEnd);
+    runType = block.type;
+    runStart = block.startUtcMs;
+    runEnd = block.endUtcMs;
+  }
+  checkRun(runType, runStart, runEnd);
+}
+
 bool _isSleeping(ActionType type) => type == ActionType.sleep || type == ActionType.nap;
 
 int _maxContinuousSleepSlots(List<_SlotInfo> slots) {
@@ -740,6 +813,30 @@ void main() {
         );
       }
       expect(checked, greaterThan(0));
+    });
+  });
+
+  group('context-uniform primary block emission', () {
+    test('every golden fixture has uniform blocks matching ContextMask', () {
+      for (final fixture in goldenFixtures) {
+        final input = fixture.buildInput();
+        final plan = solveTrip(input).stitchedPlan;
+        _expectContextUniformPrimaries(plan, input);
+        _expectNoShortPrimaryFragments(plan);
+      }
+    });
+
+    test('same-action runs crossing a context boundary emit separate uniform blocks', () {
+      final fixture = goldenFixtures.firstWhere((f) => f.name == 'lhr_sfo_quick_turnaround_anchor');
+      final input = fixture.buildInput();
+      final plan = solveTrip(input).stitchedPlan;
+      _expectContextUniformPrimaries(plan, input);
+      expect(
+        _sameActionContextSplits(plan),
+        greaterThan(0),
+        reason: 'expected same-action primary blocks split at context boundaries',
+      );
+      _expectNoShortPrimaryFragments(plan);
     });
   });
 
