@@ -407,6 +407,8 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
       return 'Airport data is missing for ${error.iata}. That leg cannot be planned yet.';
     } on MelatoninConsentRequiredError {
       return 'Melatonin needs the safety acknowledgement first. Edit your profile to continue.';
+    } on InvalidProfileSleepWindowError {
+      return await _promptEditInvalidProfile();
     } on LockedPlanRegenerationRequiredError {
       return 'This plan is locked. Confirm regeneration from now to replace it.';
     } on Object catch (error) {
@@ -427,6 +429,51 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
         freshSolveOnMismatch: true,
       );
     }
+  }
+
+  /// Minimal invalid-profile prompt (design §5.1/§9.3): explains the saved
+  /// sleep window is outside 4-12 h and offers the profile-edit path. Task 8
+  /// owns the final notice/error UI and may refine this surface.
+  Future<String> _promptEditInvalidProfile() async {
+    const message =
+        'Your saved sleep window must be between 4 and 12 hours. '
+        'Edit your profile to continue.';
+    if (!mounted) {
+      return message;
+    }
+    final editProfile = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Update your sleep window'),
+        content: const Text(
+          'Your saved sleep window must be between 4 and 12 hours. '
+          'Edit your profile, then generate the plan again.',
+        ),
+        actions: [
+          Semantics(
+            identifier: 'invalid_profile_edit_cancel',
+            child: TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('Not now'),
+            ),
+          ),
+          Semantics(
+            identifier: 'invalid_profile_edit_profile',
+            child: FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: const Text('Edit profile'),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (editProfile == true && mounted) {
+      Navigator.of(context, rootNavigator: true).popUntil((route) => route.isFirst);
+      if (mounted) {
+        context.go('/onboarding');
+      }
+    }
+    return message;
   }
 
   Future<void> _openDisruption() async {

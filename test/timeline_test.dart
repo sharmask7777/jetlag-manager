@@ -235,6 +235,7 @@ void main() {
     required List<BlockUpsert> blocks,
     bool locked = false,
     String segmentType = 'OUTBOUND',
+    String engineVersion = planEngineVersion,
   }) {
     final start = blocks.first.startUtcMs;
     final end = blocks.map((b) => b.endUtcMs).reduce((a, b) => a > b ? a : b);
@@ -243,7 +244,7 @@ void main() {
         tripId: tripId,
         segmentType: segmentType,
         strategy: 'SHIFT_ADVANCE',
-        engineVersion: 'test-engine',
+        engineVersion: engineVersion,
         settingsLocked: locked,
         profileSnapshotJson: '{}',
         horizonStartUtcMs: start,
@@ -302,10 +303,11 @@ void main() {
       expect(plan.segmentType, 'OUTBOUND');
       // UPCOMING trip: snapshot is stored immutable, settings not locked.
       expect(plan.settingsLocked, 0);
-      expect(plan.engineVersion, planEngineVersion);
+      expect(planEngineVersion, 'circadian_engine-0.2.0');
+      expect(plan.engineVersion, 'circadian_engine-0.2.0');
 
       final snapshot = jsonDecode(plan.profileSnapshotJson) as Map<String, dynamic>;
-      expect(snapshot['engine_version'], planEngineVersion);
+      expect(snapshot['engine_version'], 'circadian_engine-0.2.0');
       expect(snapshot['tzdata_version'], bundledTzdataVersion);
       expect(snapshot['generated_at_utc_ms'], preTripMs);
       final toggles = snapshot['toggles'] as Map<String, dynamic>;
@@ -405,6 +407,118 @@ void main() {
       await expectLater(makeController().generate('ghost-trip'), throwsA(isA<TripNotFoundError>()));
     });
 
+    test('invalid persisted profile sleep window is blocked before solving', () async {
+      final trip = await makeTrip();
+      var solverCalls = 0;
+      Future<eng.SegmentedPlanResult> forbiddenSolver(eng.SolverInput input) async {
+        solverCalls++;
+        throw StateError('solver must not run for an invalid profile window');
+      }
+
+      for (final window in [(0, 1410), (0, 180)]) {
+        // 23.5 h and 3 h windows are both outside the accepted 4-12 h range.
+        await ProfileRepository(db).upsert(
+          ProfileUpsert(
+            id: profile.id,
+            sleepStartMin: window.$1,
+            sleepEndMin: window.$2,
+            chronotype: 'INTERMEDIATE',
+            ageYears: 30,
+            sex: 'FEMALE',
+          ),
+        );
+        final controller = PlanController(
+          tripRepository: TripRepository(db),
+          profileRepository: ProfileRepository(db),
+          planRepository: PlanRepository(db),
+          airportRepository: AirportRepository(airportDb),
+          nowUtcMs: () => clockMs,
+          solve: forbiddenSolver,
+        );
+        await expectLater(
+          controller.generate(trip.id),
+          throwsA(isA<InvalidProfileSleepWindowError>()),
+        );
+      }
+
+      expect(solverCalls, 0);
+      expect(await PlanRepository(db).getCurrentPlans(trip.id), isEmpty);
+      expect(
+        const InvalidProfileSleepWindowError().toString(),
+        contains('InvalidProfileSleepWindowError'),
+      );
+    });
+
+    test(
+      'legacy engineVersion plan refuses freeze and regenerates fresh on explicit flag',
+      () async {
+        final trip = await makeTrip();
+        final legacy = await seedPlan(
+          trip.id,
+          engineVersion: 'circadian_engine-0.1.0',
+          blocks: [blk(depMs, depMs + hourMs, 'SLEEP', 'GROUND_NIGHT', 'sleep_dark_fallback')],
+        );
+        final inputs = <eng.SolverInput>[];
+        final controller = PlanController(
+          tripRepository: TripRepository(db),
+          profileRepository: ProfileRepository(db),
+          planRepository: PlanRepository(db),
+          airportRepository: AirportRepository(airportDb),
+          nowUtcMs: () => clockMs,
+          solve: (input) {
+            inputs.add(input);
+            return fakeSolver(input);
+          },
+        );
+
+        await expectLater(controller.generate(trip.id), throwsA(isA<eng.PriorPlanMismatchError>()));
+        expect(inputs, isEmpty);
+        var currents = await PlanRepository(db).getCurrentPlans(trip.id);
+        expect(currents.single.id, legacy.id);
+
+        final outcome = await controller.generate(trip.id, freshSolveOnMismatch: true);
+        expect(inputs, hasLength(1));
+        expect(inputs.single.priorPlan, isNull);
+        expect(inputs.single.replanFromNow, isFalse);
+        expect(outcome.plans.single.engineVersion, 'circadian_engine-0.2.0');
+        final snapshot =
+            jsonDecode(outcome.plans.single.profileSnapshotJson) as Map<String, dynamic>;
+        expect(snapshot['engine_version'], 'circadian_engine-0.2.0');
+        currents = await PlanRepository(db).getCurrentPlans(trip.id);
+        expect(currents.single.id, outcome.plans.single.id);
+        expect((await PlanRepository(db).getPlan(legacy.id))!.isCurrent, 0);
+      },
+    );
+
+    test('fresh generation and same-version replan preserve prior-plan behavior', () async {
+      final trip = await makeTrip();
+      final inputs = <eng.SolverInput>[];
+      final controller = PlanController(
+        tripRepository: TripRepository(db),
+        profileRepository: ProfileRepository(db),
+        planRepository: PlanRepository(db),
+        airportRepository: AirportRepository(airportDb),
+        nowUtcMs: () => clockMs,
+        solve: (input) {
+          inputs.add(input);
+          return fakeSolver(input);
+        },
+      );
+
+      final first = await controller.generate(trip.id);
+      expect(first.plans.single.engineVersion, 'circadian_engine-0.2.0');
+      expect(inputs, hasLength(1));
+      expect(inputs[0].priorPlan, isNull);
+      expect(inputs[0].replanFromNow, isFalse);
+
+      final second = await controller.generate(trip.id);
+      expect(second.plans.single.engineVersion, 'circadian_engine-0.2.0');
+      expect(inputs, hasLength(2));
+      expect(inputs[1].priorPlan, isNotNull);
+      expect(inputs[1].priorPlan!.blocks, isNotEmpty);
+      expect(inputs[1].replanFromNow, isTrue);
+    });
+
     test('DRAFT trip becomes UPCOMING on first generation', () async {
       final trip = await makeTrip(status: 'DRAFT');
       await makeController().generate(trip.id);
@@ -420,8 +534,10 @@ void main() {
         blocks: [blk(depMs, depMs + hourMs, 'SEEK_LIGHT', 'GROUND_DAY', 'seek_light')],
       );
       var calls = 0;
+      final seen = <eng.SolverInput>[];
       Future<eng.SegmentedPlanResult> flaky(eng.SolverInput input) async {
         calls++;
+        seen.add(input);
         if (input.priorPlan != null) {
           throw eng.PriorPlanMismatchError('test mismatch');
         }
@@ -455,6 +571,10 @@ void main() {
         freshSolveOnMismatch: true,
       );
       expect(calls, 3);
+      expect(seen[0].priorPlan, isNotNull);
+      expect(seen[1].priorPlan, isNotNull);
+      expect(seen[2].priorPlan, isNull);
+      expect(seen[2].replanFromNow, isFalse);
       expect(outcome.plans, hasLength(1));
       currents = await PlanRepository(db).getCurrentPlans(trip.id);
       expect(currents.single.id, outcome.plans.single.id);
@@ -1070,6 +1190,69 @@ void main() {
       expect(byId('generate_error'), findsOneWidget);
       expect(find.textContaining('ZZZ'), findsWidgets);
       expect(await PlanRepository(db).getCurrentPlans(trip.id), isEmpty);
+    });
+
+    testWidgets('invalid profile sleep window shows edit-profile path to onboarding', (
+      tester,
+    ) async {
+      await ProfileRepository(db).upsert(
+        ProfileUpsert(
+          id: profile.id,
+          sleepStartMin: 0,
+          sleepEndMin: 1410,
+          chronotype: 'INTERMEDIATE',
+          ageYears: 30,
+          sex: 'FEMALE',
+        ),
+      );
+      final trip = await makeTrip();
+
+      await pumpPlan(tester, trip, controller: makeController(fake: true));
+      await tapId(tester, 'generate_confirm');
+
+      expect(byId('invalid_profile_edit_profile'), findsOneWidget);
+      expect(find.textContaining('sleep window'), findsWidgets);
+      await tapId(tester, 'invalid_profile_edit_cancel');
+      expect(byId('generate_error'), findsOneWidget);
+      expect(await PlanRepository(db).getCurrentPlans(trip.id), isEmpty);
+
+      await tapId(tester, 'generate_confirm');
+      await tapId(tester, 'invalid_profile_edit_profile');
+      expect(find.byKey(const ValueKey('onboarding_age')), findsOneWidget);
+      expect(await PlanRepository(db).getCurrentPlans(trip.id), isEmpty);
+    });
+
+    testWidgets('legacy plan regeneration routes through fresh confirmation and persists 0.2.0', (
+      tester,
+    ) async {
+      clockMs = depMs - 12 * hourMs;
+      final trip = await makeTrip(legs: [mustLeg()]);
+      final seeded = await seedPlan(
+        trip.id,
+        locked: true,
+        engineVersion: 'circadian_engine-0.1.0',
+        blocks: [blk(depMs, depMs + hourMs, 'SEEK_LIGHT', 'GROUND_DAY', 'seek_light')],
+      );
+
+      await pumpPlan(tester, trip, controller: makeController(fake: true));
+      await tapId(tester, 'regenerate_plan');
+      await tapId(tester, 'regenerate_confirm');
+      await tapId(tester, 'generate_confirm');
+
+      expect(
+        find.text("Past plan can't be preserved with these changes. Regenerate from scratch?"),
+        findsOneWidget,
+      );
+      await tapId(tester, 'disruption_fresh_cancel');
+      var currents = await PlanRepository(db).getCurrentPlans(trip.id);
+      expect(currents.single.id, seeded.id);
+      expect(byId('generate_confirm'), findsOneWidget);
+
+      await tapId(tester, 'generate_confirm');
+      await tapId(tester, 'disruption_regenerate_fresh');
+      currents = await PlanRepository(db).getCurrentPlans(trip.id);
+      expect(currents.single.id, isNot(seeded.id));
+      expect(currents.single.engineVersion, 'circadian_engine-0.2.0');
     });
 
     testWidgets('ACTIVE status alone triggers the regenerate dialog (I1)', (tester) async {

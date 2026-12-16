@@ -7,7 +7,6 @@ import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jetlag_manager/app.dart';
-import 'package:jetlag_manager/core/plan_controller.dart';
 import 'package:jetlag_manager/core/providers.dart';
 import 'package:jetlag_manager/core/router.dart';
 import 'package:jetlag_manager/core/time/dst_validation.dart';
@@ -330,7 +329,7 @@ void main() {
         final request = adapter.requests.single;
         expect(request.path, '/api/v1/sync');
         expect(_header(request.headers, 'Authorization'), 'Bearer test-token');
-        expect(_header(request.headers, 'X-Client-Engine-Version'), planEngineVersion);
+        expect(_header(request.headers, 'X-Client-Engine-Version'), 'circadian_engine-0.2.0');
         expect(_header(request.headers, 'X-Tzdata-Version'), bundledTzdataVersion);
         expect(_header(request.headers, 'Idempotency-Key'), outboxId);
         final body = request.body!;

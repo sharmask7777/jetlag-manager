@@ -336,6 +336,7 @@ void main() {
     String tripId, {
     required List<BlockUpsert> blocks,
     bool locked = false,
+    String engineVersion = planEngineVersion,
   }) {
     final start = blocks.first.startUtcMs;
     final end = blocks.map((b) => b.endUtcMs).reduce((a, b) => a > b ? a : b);
@@ -344,7 +345,7 @@ void main() {
         tripId: tripId,
         segmentType: 'OUTBOUND',
         strategy: 'SHIFT_ADVANCE',
-        engineVersion: 'test-engine',
+        engineVersion: engineVersion,
         settingsLocked: locked,
         profileSnapshotJson: '{}',
         horizonStartUtcMs: start,
@@ -830,6 +831,34 @@ void main() {
       expect(currents.single.id, isNot(seeded.id));
       final stored = await TripRepository(db).getLegsForTrip(trip.id);
       expect(stored.single.depLocalWall, '2026-12-18T22:15');
+    });
+
+    testWidgets('legacy plan disruption replan confirms fresh and persists current version', (
+      tester,
+    ) async {
+      clockMs = midTripMs;
+      final trip = await makeTrip(legs: [mustLeg(), returnLeg()]);
+      final seeded = await seedPlan(
+        trip.id,
+        locked: true,
+        engineVersion: 'circadian_engine-0.1.0',
+        blocks: [blk(depMs, depMs + hourMs, 'SEEK_LIGHT', 'GROUND_DAY', 'seek_light')],
+      );
+
+      await pumpPlan(tester, trip, controller: makeController(fake: true));
+      await tapId(tester, 'disruption_open');
+      await tapId(tester, 'disruption_leg_1');
+      await tapId(tester, 'disruption_cancel_leg');
+      await tapId(tester, 'disruption_apply');
+
+      expect(
+        find.text("Past plan can't be preserved with these changes. Regenerate from scratch?"),
+        findsOneWidget,
+      );
+      await tapId(tester, 'disruption_regenerate_fresh');
+      final currents = await PlanRepository(db).getCurrentPlans(trip.id);
+      expect(currents.single.id, isNot(seeded.id));
+      expect(currents.single.engineVersion, 'circadian_engine-0.2.0');
     });
 
     testWidgets('T10 regenerate path offers fresh confirmation on mismatch', (tester) async {
