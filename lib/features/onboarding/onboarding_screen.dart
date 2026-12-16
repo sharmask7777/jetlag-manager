@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:circadian_engine/circadian_engine.dart' as eng;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:jetlag_manager/core/providers.dart';
@@ -14,6 +15,10 @@ const under18NoticeText =
     'This app is for adults aged 18 and over. Jet lag interventions are not '
     'available for under-18s — please consult a healthcare professional for '
     'medical advice.';
+
+/// Inline validation error for a habitual sleep window outside 4-12 h
+/// (design §5.1/§5.10, FR-01/FR-02), consistent with `eng.isValidSleepWindow`.
+const sleepWindowErrorText = 'Sleep window must be between 4 and 12 hours.';
 
 /// Chronotype bands (FR-01), mirroring the `user_profiles.chronotype` CHECK.
 /// Kept local to the app layer (the DB stores these strings verbatim);
@@ -171,6 +176,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   bool _useNaps = true;
   bool _chronotypeError = false;
   bool _sexError = false;
+  bool _sleepWindowError = false;
   bool _profileLoaded = false;
   bool _profileLoadFailed = false;
 
@@ -255,6 +261,20 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     );
     if (picked != null && mounted) {
       setState(() => controller.text = _formatMinutes(picked.hour * 60 + picked.minute));
+      _onSleepFieldChanged();
+    }
+  }
+
+  /// Clears the inline window error once both fields parse to a valid 4-12 h
+  /// window; typed/picked changes never silently save an invalid window.
+  void _onSleepFieldChanged() {
+    if (!_sleepWindowError) {
+      return;
+    }
+    final start = _parseMinutes(_sleepStartController.text);
+    final end = _parseMinutes(_sleepEndController.text);
+    if (start != null && end != null && eng.isValidSleepWindow(start, end)) {
+      setState(() => _sleepWindowError = false);
     }
   }
 
@@ -300,6 +320,13 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     if (!_formKey.currentState!.validate()) {
       return;
     }
+    final sleepStartMin = _parseMinutes(_sleepStartController.text)!;
+    final sleepEndMin = _parseMinutes(_sleepEndController.text)!;
+    if (!eng.isValidSleepWindow(sleepStartMin, sleepEndMin)) {
+      setState(() => _sleepWindowError = true);
+      return;
+    }
+    _sleepWindowError = false;
     if (_chronotype == null) {
       setState(() => _chronotypeError = true);
       return;
@@ -324,8 +351,8 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
         .upsert(
           ProfileUpsert(
             id: _profileId,
-            sleepStartMin: _parseMinutes(_sleepStartController.text)!,
-            sleepEndMin: _parseMinutes(_sleepEndController.text)!,
+            sleepStartMin: sleepStartMin,
+            sleepEndMin: sleepEndMin,
             chronotype: _chronotype!.dbValue,
             ageYears: int.parse(_ageController.text.trim()),
             sex: _sex!.dbValue,
@@ -360,6 +387,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
               controller: controller,
               decoration: InputDecoration(labelText: label),
               validator: _validateSleepTime,
+              onChanged: (_) => _onSleepFieldChanged(),
             ),
           ),
         ),
@@ -480,6 +508,21 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
               controller: _sleepEndController,
               semanticsId: 'onboarding_sleep_end',
               pickerId: 'onboarding_sleep_end_picker',
+            ),
+            if (_sleepWindowError)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Semantics(
+                  identifier: 'onboarding_sleep_window_error',
+                  child: Text(sleepWindowErrorText, style: errorStyle),
+                ),
+              ),
+            const Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: Text(
+                'Your habitual sleep window (4-12 hours) drives the daily sleep '
+                'target in your plan.',
+              ),
             ),
             const SizedBox(height: 12),
             Semantics(

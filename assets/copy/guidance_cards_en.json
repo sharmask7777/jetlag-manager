@@ -77,7 +77,8 @@
       "why_now": "This is your core sleep block: total darkness protects endogenous melatonin and lets sleep pressure dissipate on the schedule the plan is anchoring to.",
       "tips": [
         "If unable to sleep, remain in darkness / keep eye mask on",
-        "Keep the room cool and the phone face-down far from the bed."
+        "Keep the room cool and the phone face-down far from the bed.",
+        "If you wake early, get up and continue the next plan block; don't force extra sleep"
       ],
       "fallback": "If unable to sleep, remain in darkness / keep eye mask on"
     },
@@ -86,17 +87,19 @@
       "why_now": "In-flight sleep during this block discharges sleep pressure at the planned rate while darkness keeps the circadian dark signal intact despite cabin bustle.",
       "tips": [
         "If unable to sleep, remain in darkness / keep eye mask on",
-        "Earplugs or noise-cancelling headphones protect the block from cabin noise."
+        "Earplugs or noise-cancelling headphones protect the block from cabin noise.",
+        "If you wake early, get up and continue the next plan block; don't force extra sleep"
       ],
       "fallback": "If unable to sleep, remain in darkness / keep eye mask on"
     },
     "SLEEP_GROUND_DAY": {
       "instruction": "Sleep now even though it is daytime outside: blackout curtains or an eye mask, cool room, phone silenced.",
-      "why_now": "Your plan sometimes places core sleep in local daytime after a long-haul crossing. The darkness signal, not the clock on the wall, is what the engine is using.",
+      "why_now": "Your plan places a bounded core sleep in local daytime because your shifted sleep window currently falls there after a long-haul crossing. This is a bounded, shifted-window sleep block, not a cue to sleep as long as it is light outside.",
       "tips": [
         "If unable to sleep, remain in darkness / keep eye mask on",
         "Tell contacts you are on a sleep block so calls do not interrupt it.",
-        "Keep the room dark for the whole block, not just until you first drift off."
+        "Keep the room dark for the whole block, not just until you first drift off.",
+        "If you wake early, get up and continue the next plan block; don't force extra sleep"
       ],
       "fallback": "If unable to sleep, remain in darkness / keep eye mask on"
     },
@@ -262,7 +265,8 @@
       "why_now": "This is a core sleep block: total darkness protects endogenous melatonin and lets sleep pressure dissipate on the schedule the plan anchors to, whether or not sleep comes immediately.",
       "tips": [
         "If unable to sleep, remain in darkness / keep eye mask on",
-        "Keep the room or seat area dark for the whole block, not just until you first drift off."
+        "Keep the room or seat area dark for the whole block, not just until you first drift off.",
+        "If you wake early, get up and continue the next plan block; don't force extra sleep"
       ],
       "fallback": "If unable to sleep, remain in darkness / keep eye mask on"
     },

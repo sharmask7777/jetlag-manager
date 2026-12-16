@@ -75,15 +75,46 @@ String? sleepFallbackFor(ActionBlock block, GuidanceCard? card) {
   return card?.fallback ?? fr10FallbackText;
 }
 
+/// Framing under the SLEEP duration line (design §5.10): the block is a
+/// bounded plan window, not a target to force extra sleep.
+const String sleepWindowBoundedText =
+    'This is a bounded plan sleep window, not a target to sleep longer.';
+
+/// Dynamic line for a SLEEP block (design §5.10):
+/// `Scheduled sleep · <duration> h · <whenLabel / ends HH:mm>`.
+///
+/// [whenLabel] is the timeline's display-zone `START → END` label; direct
+/// callers without one get the ending device-local `HH:mm`.
+String sleepDurationLine(ActionBlock block, {String? whenLabel}) {
+  final hours = (block.endUtcMs - block.startUtcMs) / Duration.millisecondsPerHour;
+  final rounded = (hours * 10).round() / 10;
+  final duration = rounded == rounded.roundToDouble()
+      ? '${rounded.toInt()}'
+      : rounded.toStringAsFixed(1);
+  final when = whenLabel ?? 'ends ${_formatLocalEnd(block.endUtcMs)}';
+  return 'Scheduled sleep · $duration h · $when';
+}
+
+String _formatLocalEnd(int endUtcMs) {
+  final local = DateTime.fromMillisecondsSinceEpoch(endUtcMs);
+  String two(int value) => value.toString().padLeft(2, '0');
+  return '${two(local.hour)}:${two(local.minute)}';
+}
+
 /// Tap-to-learn detail sheet (FR-16): instruction, rationale and tips for
 /// one persisted block. SLEEP blocks always carry the FR-10 fallback text
-/// (FR-10); a missing card renders an honest "unavailable" message. The
-/// sheet also carries the block's adherence controls (FR-18), reflecting
-/// the latest logged value locally as soon as it is written.
+/// (FR-10) and the bounded duration/when line (design §5.10); a missing card
+/// renders an honest "unavailable" message. The sheet also carries the
+/// block's adherence controls (FR-18), reflecting the latest logged value
+/// locally as soon as it is written.
 class BlockDetailSheet extends ConsumerStatefulWidget {
-  const new({required this.block, super.key});
+  const new({required this.block, this.whenLabel, super.key});
 
   final ActionBlock block;
+
+  /// Optional display-zone label for the block span, passed by the timeline
+  /// so the SLEEP line respects the active HOME/DESTINATION/AUTO mode.
+  final String? whenLabel;
 
   @override
   ConsumerState<BlockDetailSheet> createState() => _BlockDetailSheetState();
@@ -135,13 +166,38 @@ class _BlockDetailSheetState extends ConsumerState<BlockDetailSheet> {
     );
   }
 
+  Widget? _sleepWindow(BuildContext context) {
+    if (_current.actionType != 'SLEEP') {
+      return null;
+    }
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Semantics(
+            identifier: 'sleep_duration_line',
+            child: Text(
+              sleepDurationLine(_current, whenLabel: widget.whenLabel),
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
+          ),
+          const SizedBox(height: 4),
+          const Text(sleepWindowBoundedText),
+        ],
+      ),
+    );
+  }
+
   Widget _unavailable(BuildContext context, GuidanceCard? card) {
     final fallback = sleepFallbackFor(_current, card);
+    final sleepWindow = _sleepWindow(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(_current.actionType, style: Theme.of(context).textTheme.titleLarge),
+        ?sleepWindow,
         const SizedBox(height: 12),
         const Text('Guidance unavailable for this action yet.'),
         if (fallback != null) ...[const SizedBox(height: 12), Text(fallback)],
@@ -153,11 +209,13 @@ class _BlockDetailSheetState extends ConsumerState<BlockDetailSheet> {
   Widget _content(BuildContext context, GuidanceCard card) {
     final fallback = sleepFallbackFor(_current, card);
     final showFallback = fallback != null && !card.tips.contains(fallback);
+    final sleepWindow = _sleepWindow(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(_current.actionType, style: Theme.of(context).textTheme.titleLarge),
+        ?sleepWindow,
         const SizedBox(height: 12),
         Text(card.instruction),
         const SizedBox(height: 16),
@@ -177,9 +235,9 @@ class _BlockDetailSheetState extends ConsumerState<BlockDetailSheet> {
 }
 
 /// Opens [BlockDetailSheet] for [block] as a modal bottom sheet (FR-16).
-Future<void> showBlockDetail(BuildContext context, ActionBlock block) {
+Future<void> showBlockDetail(BuildContext context, ActionBlock block, {String? whenLabel}) {
   return showModalBottomSheet<void>(
     context: context,
-    builder: (context) => BlockDetailSheet(block: block),
+    builder: (context) => BlockDetailSheet(block: block, whenLabel: whenLabel),
   );
 }
