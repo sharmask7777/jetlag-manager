@@ -670,22 +670,21 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
   }
 
   Widget _content() {
-    // Visual mode lets PlanVisual own its bounded scroll viewport so it can
-    // scroll freely across all days and auto-jump to `now` on load.
+    // Visual mode uses NestedScrollView so short viewports with banners never
+    // overflow the header controls, while PlanVisual owns its bounded viewport
+    // and auto-scrolls to `now` on load.
     if (_visualMode) {
-      return Column(
-        children: [
-          ..._headerControls(),
-          Expanded(
-            child: PlanVisual(
-              blocks: _blocks,
-              mode: _tzMode,
-              legs: _spans,
-              nowUtcMs: ref.read(nowUtcMsProvider)(),
-              onTapBlock: (block) => unawaited(showBlockDetail(context, block)),
-            ),
-          ),
+      return NestedScrollView(
+        headerSliverBuilder: (context, _) => [
+          SliverToBoxAdapter(child: Column(children: _headerControls())),
         ],
+        body: PlanVisual(
+          blocks: _blocks,
+          mode: _tzMode,
+          legs: _spans,
+          nowUtcMs: ref.read(nowUtcMsProvider)(),
+          onTapBlock: (block) => unawaited(showBlockDetail(context, block)),
+        ),
       );
     }
     return SingleChildScrollView(
