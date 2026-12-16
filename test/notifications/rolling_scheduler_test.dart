@@ -186,14 +186,18 @@ void main() {
     );
   }
 
-  Future<CircadianPlan> seedPlan(String planId, List<BlockUpsert> blocks) {
+  Future<CircadianPlan> seedPlan(
+    String planId,
+    List<BlockUpsert> blocks, {
+    String segmentType = 'OUTBOUND',
+  }) {
     final start = blocks.first.startUtcMs;
     final end = blocks.map((b) => b.endUtcMs).reduce((a, b) => a > b ? a : b);
     return plans.savePlan(
       PlanUpsert(
         id: planId,
         tripId: 'trip-1',
-        segmentType: 'OUTBOUND',
+        segmentType: segmentType,
         strategy: 'SHIFT_ADVANCE',
         engineVersion: 'test-engine',
         profileSnapshotJson: '{}',
@@ -410,6 +414,26 @@ void main() {
     final payload = NotificationPayload.decode(wake.payload);
     expect(payload.planId, 'plan-1');
     expect(payload.blockId, 'sleep-a');
+  });
+
+  test('core SLEEP run coalesces across contiguous segment plan rows', () async {
+    await seedPlan('plan-out', [blk('sleep-a', t0 + _hourMs, t0 + 2 * _hourMs, 'SLEEP')]);
+    await seedPlan('plan-home', [
+      blk('sleep-b', t0 + 2 * _hourMs, t0 + 3 * _hourMs, 'SLEEP', context: 'IN_FLIGHT'),
+      blk('after', t0 + 3 * _hourMs, t0 + 4 * _hourMs, 'NEUTRAL'),
+    ], segmentType: 'HOMEBOUND');
+
+    final result = await scheduler.reconcileQueue();
+
+    expect(result.pendingCount, 3);
+    final rows = await pendingRows();
+    expect(rows.map((row) => row.notifKind), ['PRE_ALERT', 'START', 'WAKE']);
+    expect(rows.every((row) => row.blockId == 'sleep-a'), isTrue);
+    expect(rows.every((row) => row.planId == 'plan-out'), isTrue);
+    expect(rows[0].triggerUtcMs, t0 + _hourMs - 15 * _minuteMs);
+    expect(rows[1].triggerUtcMs, t0 + _hourMs);
+    expect(rows[2].triggerUtcMs, t0 + 3 * _hourMs);
+    expect(rows.where((row) => row.planId == 'plan-home'), isEmpty);
   });
 
   test('SLEEP followed by NEUTRAL yields WAKE at sleep end', () async {

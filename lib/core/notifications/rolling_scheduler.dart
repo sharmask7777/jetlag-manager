@@ -416,39 +416,65 @@ final class RollingScheduler {
   /// run end, all keyed by the run's first block id.
   Future<List<_Candidate>> _candidates(int now) async {
     final withBlocks = await planRepository.getAllCurrentPlansWithBlocks();
-    final candidates = <_Candidate>[];
+    final byTrip = <String, List<({String planId, ActionBlock block})>>{};
     for (final entry in withBlocks) {
-      _collectPlanCandidates(entry.plan.id, entry.blocks, now, candidates);
+      final records = byTrip.putIfAbsent(entry.plan.tripId, () => []);
+      for (final block in entry.blocks) {
+        records.add((planId: entry.plan.id, block: block));
+      }
+    }
+    final candidates = <_Candidate>[];
+    for (final records in byTrip.values) {
+      records.sort(_comparePlanRecords);
+      _collectTripCandidates(records, now, candidates);
     }
     candidates.sort(_compareCandidates);
     return candidates;
   }
 
-  void _collectPlanCandidates(
-    String planId,
-    List<ActionBlock> blocks,
+  static int _comparePlanRecords(
+    ({String planId, ActionBlock block}) a,
+    ({String planId, ActionBlock block}) b,
+  ) {
+    final byStart = a.block.startUtcMs.compareTo(b.block.startUtcMs);
+    if (byStart != 0) {
+      return byStart;
+    }
+    final byPriority = a.block.priority.compareTo(b.block.priority);
+    return byPriority != 0 ? byPriority : a.block.id.compareTo(b.block.id);
+  }
+
+  void _collectTripCandidates(
+    List<({String planId, ActionBlock block})> records,
     int now,
     List<_Candidate> out,
   ) {
+    String? runPlanId;
     ActionBlock? runFirst;
     var runEnd = 0;
-    for (final block in blocks) {
+    for (final record in records) {
+      final block = record.block;
       if (_isCoreSleep(block)) {
         if (runFirst != null && block.startUtcMs == runEnd) {
           runEnd = block.endUtcMs;
           continue;
         }
         if (runFirst != null) {
-          _addSleepRunCandidates(planId, runFirst, runEnd, now, out);
+          _addSleepRunCandidates(runPlanId!, runFirst, runEnd, now, out);
         }
+        runPlanId = record.planId;
         runFirst = block;
         runEnd = block.endUtcMs;
         continue;
       }
-      _addBlockCandidates(planId, block, now, out);
+      if (block.priority == 1 && runFirst != null) {
+        _addSleepRunCandidates(runPlanId!, runFirst, runEnd, now, out);
+        runFirst = null;
+      }
+      _addBlockCandidates(record.planId, block, now, out);
     }
     if (runFirst != null) {
-      _addSleepRunCandidates(planId, runFirst, runEnd, now, out);
+      _addSleepRunCandidates(runPlanId!, runFirst, runEnd, now, out);
     }
   }
 

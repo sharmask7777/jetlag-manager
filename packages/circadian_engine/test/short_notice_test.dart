@@ -179,6 +179,15 @@ void main() {
       );
     });
 
+    test('off-grid now in the final partial slot is rejected as invalid input', () {
+      final end = _ceilSlot(_ms(_arr.add(const Duration(days: 7))));
+      final rawNow = end - 10 * 60000; // ceilSlot(rawNow) == end -> zero slots.
+      expect(_ceilSlot(rawNow), end);
+      expect(() => _input(nowUtcMs: rawNow), throwsArgumentError);
+      // On-grid boundary still leaves one complete slot and is accepted.
+      expect(() => _input(nowUtcMs: end - _slotMs), returnsNormally);
+    });
+
     test('replan with prior keeps the desired start for freeze semantics', () {
       final prior = solver.solve(_input(nowUtcMs: _ms(_dep.subtract(const Duration(days: 3)))));
       final input = _input(

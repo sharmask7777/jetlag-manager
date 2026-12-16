@@ -304,6 +304,13 @@ void _validateSolverInput(SolverInput input) {
       'must be before the horizon end $horizonEndMs',
     );
   }
+  if (effectiveHorizonStartMs(input) >= horizonEndMs) {
+    throw ArgumentError.value(
+      input.nowUtcMs,
+      'nowUtcMs',
+      'leaves no complete slot before the horizon end $horizonEndMs',
+    );
+  }
 }
 
 void _validateProfile(ProfileSnapshot p) {
@@ -619,9 +626,7 @@ class CircadianBeamSolver {
     final blocks = <ActionBlock>[];
     final boundary = specs.frozen.count > 0 ? specs.frozen.boundaryMs : specs.horizonStartMs;
     if (specs.frozen.count > 0) {
-      blocks.addAll(
-        input.priorPlan!.blocks.where((b) => b.priority == 2 && b.startUtcMs < boundary),
-      );
+      blocks.addAll(_priorOverlays(input, specs, boundary));
     }
     if (input.profile.useMelatonin) {
       blocks.addAll(
@@ -634,6 +639,81 @@ class CircadianBeamSolver {
       );
     }
     return blocks;
+  }
+
+  /// Prior overlay markers carried through a replan's frozen prefix.
+  ///
+  /// Markers are clipped to `[horizonStart, boundary)` (intervals that span
+  /// either edge are trimmed), so a horizon-start shift from an earlier
+  /// departure or a new freeze boundary cannot leak stale placements into
+  /// the new plan. Retained markers whose context no longer matches the new
+  /// timeline route through [PriorPlanMismatchError]; an interval whose
+  /// clipped start moves re-labels its context to the new start slot.
+  List<ActionBlock> _priorOverlays(SolverInput input, _Prepared specs, int boundaryMs) {
+    final horizonStartMs = specs.horizonStartMs;
+    final horizonEndMs = specs.slotStarts.last + _slotMs;
+    final overlays = <ActionBlock>[];
+    for (final block in input.priorPlan!.blocks.where((b) => b.priority == 2)) {
+      final clipped = _clipPriorOverlay(block, horizonStartMs, boundaryMs, horizonEndMs);
+      if (clipped == null) {
+        continue;
+      }
+      final expectedEnv = _expectedSlotEnv(input, clipped.startUtcMs);
+      if (clipped.contextEnv != expectedEnv) {
+        if (clipped.startUtcMs == block.startUtcMs) {
+          throw PriorPlanMismatchError(
+            'prior plan overlay ${block.type.dbValue} at ${block.startUtcMs} context '
+            '${block.contextEnv.dbValue} mismatches new timeline ${expectedEnv.dbValue}; '
+            'regenerate the plan from scratch',
+          );
+        }
+        overlays.add(_copyOverlay(clipped, contextEnv: expectedEnv));
+        continue;
+      }
+      overlays.add(clipped);
+    }
+    return overlays;
+  }
+
+  static ActionBlock? _clipPriorOverlay(
+    ActionBlock block,
+    int horizonStartMs,
+    int boundaryMs,
+    int horizonEndMs,
+  ) {
+    final maxEndMs = math.min(boundaryMs, horizonEndMs);
+    if (block.isPointInTime) {
+      return block.startUtcMs >= horizonStartMs && block.startUtcMs < maxEndMs ? block : null;
+    }
+    final startMs = math.max(block.startUtcMs, horizonStartMs);
+    final endMs = math.min(block.endUtcMs, maxEndMs);
+    if (startMs >= endMs) {
+      return null;
+    }
+    if (startMs == block.startUtcMs && endMs == block.endUtcMs) {
+      return block;
+    }
+    return _copyOverlay(block, startUtcMs: startMs, endUtcMs: endMs);
+  }
+
+  static ActionBlock _copyOverlay(
+    ActionBlock block, {
+    int? startUtcMs,
+    int? endUtcMs,
+    ContextEnv? contextEnv,
+  }) {
+    return ActionBlock(
+      startUtcMs: startUtcMs ?? block.startUtcMs,
+      endUtcMs: endUtcMs ?? block.endUtcMs,
+      type: block.type,
+      contextEnv: contextEnv ?? block.contextEnv,
+      guidanceCode: block.guidanceCode,
+      priority: block.priority,
+      targetLuxMin: block.targetLuxMin,
+      targetLuxMax: block.targetLuxMax,
+      doseMgMin: block.doseMgMin,
+      doseMgMax: block.doseMgMax,
+    );
   }
 
   List<ActionBlock> _melatoninOverlays(

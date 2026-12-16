@@ -17,11 +17,11 @@ int _ms(DateTime t) => t.millisecondsSinceEpoch;
 final _dep = DateTime.utc(2026, 12, 20, 9, 30);
 final _arr = DateTime.utc(2026, 12, 21, 1, 30);
 
-FlightLegUtc _blrSfo({int arrShiftH = 0}) => FlightLegUtc(
+FlightLegUtc _blrSfo({int arrShiftH = 0, int depShiftMin = 0}) => FlightLegUtc(
   originIata: 'BLR',
   destIata: 'SFO',
-  depUtcMs: _ms(_dep),
-  arrUtcMs: _ms(_arr.add(Duration(hours: arrShiftH))),
+  depUtcMs: _ms(_dep.add(Duration(minutes: depShiftMin))),
+  arrUtcMs: _ms(_arr.add(Duration(hours: arrShiftH, minutes: depShiftMin))),
   depTzOffsetMin: 330,
   arrTzOffsetMin: -480,
   tzdataVersion: '2026a',
@@ -615,6 +615,88 @@ void main() {
         ),
         throwsA(isA<PriorPlanMismatchError>()),
       );
+    });
+
+    test('delaying first leg drops prior caffeine overlay outside new horizon', () {
+      // A prior replan marker at the old horizon start (the clamped
+      // CAFFEINE_CUTOFF) is before the delayed horizon start. It must be
+      // clipped out, not copied into the new plan and rejected by validation.
+      final now = _ms(_dep.add(const Duration(hours: 2)));
+      final input = _input(
+        legs: [_blrSfo(depShiftMin: 60)],
+        nowUtcMs: now,
+        replanFromNow: true,
+        priorPlan: blrSfo,
+      );
+      final replanned = solver.solve(input);
+      final newHorizonStart = effectiveHorizonStartMs(input);
+      expect(newHorizonStart, greaterThan(_primary(blrSfo).first.startUtcMs));
+      expect(
+        replanned.blocks.where((b) => b.priority == 2 && b.startUtcMs < newHorizonStart),
+        isEmpty,
+      );
+      validatePlanResult(replanned, input);
+      _expectNoShortPrimaryFragments(replanned);
+    });
+
+    test('prior overlay interval spanning horizon and freeze edges is clipped', () {
+      final baseStart = _primary(blrSfo).first.startUtcMs;
+      final interval = ActionBlock(
+        startUtcMs: baseStart,
+        endUtcMs: baseStart + 12 * _slotMs,
+        type: ActionType.caffeineOk,
+        contextEnv: ContextEnv.groundDay,
+        guidanceCode: caffeineOkGuidance,
+        priority: 2,
+      );
+      final prior = PlanResult(
+        blocks: [...blrSfo.blocks, interval],
+        checkpoints: blrSfo.checkpoints,
+        strategy: blrSfo.strategy,
+      );
+      // Boundary is slot 6 (a prior primary-block boundary) while the delayed
+      // horizon starts at slot 2, so the interval crosses both edges and must
+      // be clipped to [slot2, slot6).
+      final now = baseStart + 6 * _slotMs;
+      final input = _input(
+        legs: [_blrSfo(depShiftMin: 60)],
+        nowUtcMs: now,
+        replanFromNow: true,
+        priorPlan: prior,
+      );
+      final replanned = solver.solve(input);
+      final newHorizonStart = effectiveHorizonStartMs(input);
+      final clipped = replanned.blocks.where((b) => b.type == ActionType.caffeineOk).toList();
+      expect(clipped, hasLength(1));
+      expect(clipped.single.startUtcMs, newHorizonStart);
+      expect(clipped.single.endUtcMs, now);
+      validatePlanResult(replanned, input);
+    });
+
+    test('prior overlay with stale context throws typed mismatch', () {
+      final baseStart = _primary(blrSfo).first.startUtcMs;
+      final staleMarker = ActionBlock(
+        startUtcMs: baseStart + 3 * _slotMs,
+        endUtcMs: baseStart + 3 * _slotMs,
+        type: ActionType.melatonin,
+        contextEnv: ContextEnv.groundNight,
+        guidanceCode: melatoninGuidance,
+        priority: 2,
+        doseMgMin: 0.5,
+        doseMgMax: 0.5,
+      );
+      final prior = PlanResult(
+        blocks: [...blrSfo.blocks, staleMarker],
+        checkpoints: blrSfo.checkpoints,
+        strategy: blrSfo.strategy,
+      );
+      final input = _input(
+        legs: [_blrSfo(depShiftMin: 60)],
+        nowUtcMs: baseStart + 6 * _slotMs,
+        replanFromNow: true,
+        priorPlan: prior,
+      );
+      expect(() => solver.solve(input), throwsA(isA<PriorPlanMismatchError>()));
     });
 
     test('solve is deterministic: identical input gives identical blocks', () {
