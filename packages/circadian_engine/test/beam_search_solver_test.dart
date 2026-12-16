@@ -41,9 +41,11 @@ ProfileSnapshot _profile({
   bool useCaffeine = true,
   bool usePreTravel = true,
   bool useNaps = true,
+  int sleepStartMin = 1380,
+  int sleepEndMin = 420,
 }) => ProfileSnapshot(
-  sleepStartMin: 1380,
-  sleepEndMin: 420,
+  sleepStartMin: sleepStartMin,
+  sleepEndMin: sleepEndMin,
   chronotype: Chronotype.intermediate,
   ageYears: 35,
   sex: Sex.female,
@@ -628,6 +630,13 @@ void main() {
       expect(() => _input(weights: const SolverWeights(phase: double.nan)), throwsArgumentError);
       expect(() => _input(weights: const SolverWeights(switchPenalty: -1)), throwsArgumentError);
       expect(() => _input(preTravelDays: 4), throwsArgumentError);
+    });
+
+    test('rejects profile sleep windows outside the 4-12 h habitual range', () {
+      final tooLong = _profile(sleepStartMin: 0, sleepEndMin: 23 * 60 + 59);
+      expect(() => _input(profile: tooLong), throwsArgumentError);
+      final tooShort = _profile(sleepStartMin: 0, sleepEndMin: 239);
+      expect(() => _input(profile: tooShort), throwsArgumentError);
     });
   });
 

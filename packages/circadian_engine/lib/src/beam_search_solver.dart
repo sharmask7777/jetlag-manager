@@ -6,6 +6,7 @@ import 'package:circadian_engine/src/melatonin_pk.dart';
 import 'package:circadian_engine/src/models.dart';
 import 'package:circadian_engine/src/post_pass.dart';
 import 'package:circadian_engine/src/sleep_caffeine.dart';
+import 'package:circadian_engine/src/sleep_policy.dart';
 import 'package:circadian_engine/src/solar_ephemeris.dart';
 import 'package:circadian_engine/src/trip_segments.dart';
 
@@ -284,6 +285,7 @@ void _validateProfile(ProfileSnapshot p) {
   if (p.sleepStartMin == p.sleepEndMin) {
     throw ArgumentError('sleepStartMin must differ from sleepEndMin (zero-length sleep)');
   }
+  sleepBudgetForWindow(sleepStartMin: p.sleepStartMin, sleepEndMin: p.sleepEndMin);
   if (p.ageYears < 18 || p.ageYears > 100) {
     throw ArgumentError.value(p.ageYears, 'ageYears', 'must be in [18, 100]');
   }
