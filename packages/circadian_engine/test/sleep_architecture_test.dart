@@ -434,6 +434,30 @@ void main() {
       );
     });
 
+    test('rejects SLEEP and NAP in Home-Anchor destination business hours', () {
+      final fixture = goldenFixtures.firstWhere((f) => f.name == 'lhr_sfo_quick_turnaround_anchor');
+      final anchorInput = solverInputWithTargetMode(
+        fixture.buildInput(),
+        SolverTargetMode.homeAnchor,
+      );
+      final base = _syntheticNeutralPlan(anchorInput);
+      // 01:00 UTC on 2026-12-21 is 17:00 at SFO (business hours) and 01:00
+      // home, i.e. inside both the destination business window and the
+      // home-locked sleep opportunity; the hard exclusion must win.
+      final t = _ms(DateTime.utc(2026, 12, 21, 1));
+      expect(_slotInOpportunity(anchorInput, t, mode: SolverTargetMode.homeAnchor), isTrue);
+      final index = _slotIndexAt(anchorInput, t);
+      for (final type in [ActionType.sleep, ActionType.nap]) {
+        final bad = _replaceSlots(anchorInput, base, [index], type);
+        expect(
+          () => validatePlanResult(bad, anchorInput),
+          throwsA(
+            isA<PlanInvariantError>().having((e) => e.message, 'message', contains('business')),
+          ),
+        );
+      }
+    });
+
     test('rejects a primary block spanning a context change', () {
       final input = _longFlightInput();
       final base = _syntheticNeutralPlan(input);
@@ -689,6 +713,33 @@ void main() {
         () => validatePlanResult(evaluation.shiftPlan!, exactAnchorInput),
         throwsA(isA<PlanInvariantError>()),
       );
+      validatePlanResult(evaluation.anchorPlan!, exactAnchorInput);
+      validatePlanResult(evaluation.anchorPlan!, anchorInput);
+    });
+
+    test('both QT candidates validate and anchor has no destination business sleep', () {
+      final evaluation = compareQuickTurnaround(anchorInput);
+      final shiftInput = solverInputWithTargetMode(anchorInput, SolverTargetMode.shiftExcursion);
+      final anchorModeInput = solverInputWithTargetMode(anchorInput, SolverTargetMode.homeAnchor);
+      validatePlanResult(evaluation.shiftPlan!, shiftInput);
+      validatePlanResult(evaluation.anchorPlan!, anchorModeInput);
+      final shape = describeTurnaround(anchorInput.legs)!;
+      final slotsByStart = {for (final s in _primarySlots(evaluation.anchorPlan!)) s.startMs: s};
+      var checked = 0;
+      for (var t = shape.outboundArrivalMs; t < shape.returnDepartureMs; t += _slotMs) {
+        final local = ((t + shape.destinationOffsetMin * 60000) ~/ 60000) % 1440;
+        final minute = local < 0 ? local + 1440 : local;
+        if (minute < 540 || minute >= 1080) {
+          continue;
+        }
+        checked++;
+        expect(
+          slotsByStart[t]!.type,
+          isNot(anyOf(ActionType.sleep, ActionType.nap)),
+          reason: 'slot $t local $minute',
+        );
+      }
+      expect(checked, greaterThan(0));
     });
   });
 

@@ -33,23 +33,15 @@ const int _sleepHistoryMask48 = (1 << rollingSleepWindowSlots) - 1;
 /// Core-sleep threshold in 30-minute slots (3 h), matching [PostPass].
 const int _coreSleepMinSlots = 6;
 
-/// Per-slot context-cost added when an anchor plan sleeps during protected
-/// destination business hours (09:00–18:00 destination local time, §2.5
-/// Plan B), multiplied by `SolverWeights.context`. Calibration: 2.0/slot
-/// dwarfs the maximum sleep-debt relief (4·0.35² ≈ 0.49/slot) and the
-/// NEUTRAL baseline, so the beam stays awake there unless phase error is
-/// extreme; it does not override a >~6 h phase term (≈2.5/slot at 6 h).
-const _anchorBusinessWakePenalty = 2.0;
-
 /// Which `φ_target` trajectory the beam tracks (spec §2.5 plans).
 enum SolverTargetMode {
   /// Ramp from home to the final leg's arrival offset (Task 4 behaviour,
   /// the default; one-way and ending-away trips).
   finalDestination,
 
-  /// Stay on the home schedule (`φ_target = φ_home`) and penalize SLEEP
-  /// during destination business hours 09:00–18:00 while at the
-  /// destination (§2.5 Plan B, Home-Anchor).
+  /// Stay on the home schedule (`φ_target = φ_home`) and hard-exclude
+  /// SLEEP/NAP during destination business hours 09:00–18:00 while at the
+  /// destination (§2.5 Plan B, Home-Anchor; design §5.7).
   homeAnchor,
 
   /// Excursion: ramp home -> destination (the turnaround destination),
@@ -442,8 +434,9 @@ class _Slot {
   final bool sleepAllowed;
 
   /// True only in home-anchor mode for slots at the destination during
-  /// 09:00–18:00 destination-local time (§2.5 wakefulness enforcement):
-  /// SLEEP is penalized in-beam and blocked in the post-pass there.
+  /// 09:00–18:00 destination-local time (§2.5, design §5.7): SLEEP/NAP are
+  /// hard-excluded in the beam (even inside sleep opportunity), rejected by
+  /// [validatePlanResult], and blocked in the post-pass as defense in depth.
   final bool anchorBusinessWake;
 }
 
@@ -584,8 +577,8 @@ class CircadianBeamSolver {
 
   List<ActionType> _postActions(SolverInput input, _Prepared specs, _BeamPath path) {
     final contexts = [for (final s in specs.slots) s.env];
-    // Anchor wakefulness must survive the post-pass: no smoothing flip to
-    // SLEEP and no NAP insertion in protected business-hours slots.
+    // The beam hard-excludes SLEEP in anchor business-hours slots; block them
+    // in the post-pass too so smoothing/NAP insertion cannot reintroduce sleep.
     final sleepBlockedSlots = <int>{
       for (var i = 0; i < specs.slots.length; i++)
         if (specs.slots[i].anchorBusinessWake) i,
@@ -919,7 +912,7 @@ class CircadianBeamSolver {
   }
 
   List<ActionType> _allowedActions(_Slot slot) {
-    if (!slot.sleepAllowed) {
+    if (!slot.sleepAllowed || slot.anchorBusinessWake) {
       return const [ActionType.seekLight, ActionType.avoidLight, ActionType.neutral];
     }
     return const [
@@ -1007,9 +1000,6 @@ class CircadianBeamSolver {
     final debt = math.max(0, effectiveS - PostPass.highSleepPressureThreshold);
     final ampShort = math.max(0, 0.75 - after.r);
     final switchCost = action == parent.action ? 0.0 : w.switchPenalty;
-    final anchorWakeCost = action == ActionType.sleep && slot.anchorBusinessWake
-        ? w.context * _anchorBusinessWakePenalty
-        : 0.0;
     final wakeCost = _isWakeAction(action) && slot.inSleepOpportunity && slot.sleepAllowed
         ? w.wakeInOpportunity
         : 0.0;
@@ -1021,7 +1011,6 @@ class CircadianBeamSolver {
         w.sleepDebt * debt * debt +
         w.context * _contextPenalty(action, slot.env) +
         switchCost +
-        anchorWakeCost +
         wakeCost +
         oversleepCost;
   }
@@ -1116,6 +1105,9 @@ String? _sleepPolicyViolation({
 }) {
   if (ContextMask.sleepForbidden(slot.env)) {
     return 'context ${slot.env.dbValue} forbids sleep';
+  }
+  if (slot.anchorBusinessWake && (action == ActionType.sleep || action == ActionType.nap)) {
+    return '${action.dbValue} in Home-Anchor destination business hours 09:00-18:00';
   }
   if (action == ActionType.sleep && !slot.sleepAllowed) {
     return 'SLEEP outside sleep opportunity and not in flight';
@@ -1342,8 +1334,11 @@ class _Prepared {
       targetSleepMin: budget.targetSleepMin,
       targetDeltaH: deltaH,
     );
+    final anchorBusinessWake = _isAnchorBusinessWake(target, startMs);
     final sleepAllowed =
-        !ContextMask.sleepForbidden(env) && (inOpportunity || env == ContextEnv.inFlight);
+        !ContextMask.sleepForbidden(env) &&
+        !anchorBusinessWake &&
+        (inOpportunity || env == ContextEnv.inFlight);
     return _Slot(
       startMs: startMs,
       env: env,
@@ -1356,7 +1351,7 @@ class _Prepared {
       doseMg: hoursToBed * _hourMs <= _melatoninDoseCapMs ? 3.0 : 0.5,
       inSleepOpportunity: inOpportunity,
       sleepAllowed: sleepAllowed,
-      anchorBusinessWake: _isAnchorBusinessWake(target, startMs),
+      anchorBusinessWake: anchorBusinessWake,
     );
   }
 
@@ -1790,11 +1785,25 @@ void _validatePrimarySlot(ActionBlock block, int slotStartMs, _PlanValidationCon
       'slot $slotStartMs is ${env.dbValue} but block context is ${block.contextEnv.dbValue}',
     );
   }
+  _rejectAnchorBusinessSleep(block.type, slotStartMs, ctx);
   if (block.type == ActionType.sleep) {
     _validateSleepSlot(slotStartMs, env, ctx);
   } else if (block.type == ActionType.nap && ContextMask.sleepForbidden(env)) {
     throw PlanInvariantError('NAP in sleep-forbidden context ${env.dbValue} at slot $slotStartMs');
   }
+}
+
+void _rejectAnchorBusinessSleep(ActionType type, int slotStartMs, _PlanValidationContext ctx) {
+  if (type != ActionType.sleep && type != ActionType.nap) {
+    return;
+  }
+  if (!_Prepared._isAnchorBusinessWake(ctx.target, slotStartMs)) {
+    return;
+  }
+  throw PlanInvariantError(
+    '${type.dbValue} at slot $slotStartMs lies in Home-Anchor destination business hours '
+    '(09:00-18:00)',
+  );
 }
 
 void _validateSleepSlot(int slotStartMs, ContextEnv env, _PlanValidationContext ctx) {

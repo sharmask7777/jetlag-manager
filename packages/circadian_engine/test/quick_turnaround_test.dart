@@ -94,6 +94,40 @@ ActionType _primaryAt(PlanResult plan, int slotStartMs) {
   fail('no primary block covering slot $slotStartMs');
 }
 
+ActionBlock _sleepBlock(
+  int startUtcMs,
+  int endUtcMs, {
+  ActionType type = ActionType.sleep,
+  int priority = 1,
+}) => ActionBlock(
+  startUtcMs: startUtcMs,
+  endUtcMs: endUtcMs,
+  type: type,
+  contextEnv: ContextEnv.groundNight,
+  guidanceCode: type == ActionType.sleep ? sleepDarkFallbackGuidance : napGuidance,
+  priority: priority,
+  targetLuxMin: 0,
+  targetLuxMax: 0,
+);
+
+void _expectNoAnchorBusinessSleep(PlanResult plan, TurnaroundShape shape) {
+  var checked = 0;
+  for (var t = shape.outboundArrivalMs; t < shape.returnDepartureMs; t += _slotMs) {
+    final local = _localMinute(t, shape.destinationOffsetMin);
+    if (local < 540 || local >= 1080) {
+      continue;
+    }
+    checked++;
+    final action = _primaryAt(plan, t);
+    expect(
+      action,
+      isNot(anyOf(ActionType.sleep, ActionType.nap)),
+      reason: 'slot $t local $local action $action',
+    );
+  }
+  expect(checked, greaterThan(0));
+}
+
 void main() {
   group('quick-turnaround eligibility (§2.5 / FR-14)', () {
     test('48 h round trip is a candidate with a described turnaround shape', () {
@@ -333,6 +367,10 @@ void main() {
       expect(quickTurnaroundLambda, closeTo(math.pi / 6, 1e-15));
       expect(quickTurnaroundAnchorRatioThreshold, 0.85);
     });
+
+    test('sleep-excess weight is the documented 1 h-equivalent weight', () {
+      expect(quickTurnaroundSleepExcessWeight, closeTo(math.pi / 12, 1e-15));
+    });
   });
 
   group('dual-simulation comparator', () {
@@ -362,24 +400,43 @@ void main() {
 
     test('anchor plan sleeps never during destination business hours at destination', () {
       final shape = describeTurnaround(_sfoTotal48())!;
-      final anchor = evaluation.anchorPlan!;
-      // Every 30-min slot in [outbound arrival, return departure) whose
-      // destination-local time is 09:00-18:00 must be wake (not SLEEP/NAP).
-      var checked = 0;
-      for (var t = shape.outboundArrivalMs; t < shape.returnDepartureMs; t += _slotMs) {
-        final local = _localMinute(t, shape.destinationOffsetMin);
-        if (local < 540 || local >= 1080) {
-          continue;
-        }
-        checked++;
-        final action = _primaryAt(anchor, t);
-        expect(
-          action,
-          isNot(anyOf(ActionType.sleep, ActionType.nap)),
-          reason: 'slot $t local $local action $action',
-        );
-      }
-      expect(checked, greaterThan(0));
+      _expectNoAnchorBusinessSleep(evaluation.anchorPlan!, shape);
+    });
+
+    test('both Shift and Anchor candidates pass validatePlanResult', () {
+      final input = _input(_sfoTotal48());
+      final ev = compareQuickTurnaround(input);
+      validatePlanResult(
+        ev.shiftPlan!,
+        solverInputWithTargetMode(input, SolverTargetMode.shiftExcursion),
+      );
+      validatePlanResult(
+        ev.anchorPlan!,
+        solverInputWithTargetMode(input, SolverTargetMode.homeAnchor),
+      );
+      validatePlanResult(ev.plan!, input);
+    });
+
+    test('anchor business-hour exclusion is hard under phase-error stress weights', () {
+      final base = _input(_sfoTotal48());
+      final stress = SolverInput(
+        profile: base.profile,
+        legs: base.legs,
+        nowUtcMs: base.nowUtcMs,
+        replanFromNow: false,
+        airportLocations: base.airportLocations,
+        targetMode: SolverTargetMode.homeAnchor,
+        weights: const SolverWeights(
+          context: 0,
+          sleepDebt: 0,
+          switchPenalty: 0,
+          wakeInOpportunity: 0,
+          oversleep: 0,
+        ),
+      );
+      final plan = const CircadianBeamSolver().solve(stress);
+      validatePlanResult(plan, stress);
+      _expectNoAnchorBusinessSleep(plan, describeTurnaround(_sfoTotal48())!);
     });
 
     test('anchor phase stays home-locked while shift plan moves to destination', () {
@@ -604,6 +661,57 @@ void main() {
       final a = ev.anchorPlan!.blocks.map((b) => '${b.type.name}:${b.startUtcMs}').join(',');
       final s = ev.shiftPlan!.blocks.map((b) => '${b.type.name}:${b.startUtcMs}').join(',');
       expect(a, isNot(s));
+    });
+
+    test('synthetic plan M_total increases with rolling sleep excess beyond target', () {
+      final input = _input(_sfoTotal48());
+      final ts = DateTime.utc(2026, 12, 20, 16).millisecondsSinceEpoch;
+      final cp = StateCheckpoint(
+        timestampUtcMs: ts,
+        state: const EngineState(x: 0, xc: 0, n: 0, s: 0.2),
+        predictedCbtminMs: ts + _hourMs,
+      );
+      double mFor(List<ActionBlock> blocks) => integratedMisalignmentTotal(
+        PlanResult(blocks: blocks, checkpoints: [cp], strategy: Strategy.quickTurnaroundAnchor),
+        input,
+      );
+      final base = mFor(const []);
+      final nineH = mFor([_sleepBlock(ts - 9 * _hourMs, ts)]);
+      final tenH = mFor([_sleepBlock(ts - 10 * _hourMs, ts)]);
+      final elevenH = mFor([_sleepBlock(ts - 11 * _hourMs, ts)]);
+      // Default profile targets 8 h/night with a 10 h rolling-24h cap.
+      expect(nineH - base, closeTo(quickTurnaroundSleepExcessWeight, 1e-12));
+      expect(tenH - base, closeTo(2 * quickTurnaroundSleepExcessWeight, 1e-12));
+      expect(elevenH, closeTo(tenH, 1e-12));
+      expect(tenH, greaterThan(nineH));
+    });
+
+    test('rolling sleep excess counts NAP primaries only inside the trailing 24 h', () {
+      final input = _input(_sfoTotal48());
+      final ts = DateTime.utc(2026, 12, 20, 16).millisecondsSinceEpoch;
+      final cp = StateCheckpoint(
+        timestampUtcMs: ts,
+        state: const EngineState(x: 0, xc: 0, n: 0, s: 0.2),
+        predictedCbtminMs: ts + _hourMs,
+      );
+      double mFor(List<ActionBlock> blocks) => integratedMisalignmentTotal(
+        PlanResult(blocks: blocks, checkpoints: [cp], strategy: Strategy.quickTurnaroundAnchor),
+        input,
+      );
+      final base = mFor(const []);
+      final napAndSleep = mFor([
+        _sleepBlock(ts - 10 * _hourMs, ts - 9 * _hourMs, type: ActionType.nap),
+        _sleepBlock(ts - 9 * _hourMs, ts - _hourMs ~/ 2),
+      ]);
+      // 1 h NAP + 8.5 h SLEEP = 9.5 h rolling, 1.5 h above the 8 h target.
+      expect(napAndSleep - base, closeTo(1.5 * quickTurnaroundSleepExcessWeight, 1e-12));
+      // An overlay is not a primary block; sleep older than 24 h is outside
+      // the checkpoint's rolling window.
+      final ignored = mFor([
+        _sleepBlock(ts - 12 * _hourMs, ts, priority: 2),
+        _sleepBlock(ts - 48 * _hourMs, ts - 24 * _hourMs),
+      ]);
+      expect(ignored, closeTo(base, 1e-12));
     });
   });
 }
