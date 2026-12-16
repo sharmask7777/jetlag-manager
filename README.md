@@ -2,11 +2,13 @@
 
 Offline-first jet lag management app: a pure-Dart circadian engine, Drift-backed local data
 and a local-notification plan timeline for Android and iOS. Specification:
-[`jetlag-manager-specs.md`](jetlag-manager-specs.md); plan:
-[`docs/superpowers/plans/2026-12-14-jetlag-manager.md`](docs/superpowers/plans/2026-12-14-jetlag-manager.md).
+[`jetlag-manager-specs.md`](jetlag-manager-specs.md) (V4.1 bounded sleep architecture); bounded
+sleep design: [`docs/superpowers/specs/2026-12-16-sleep-architecture-design.md`](docs/superpowers/specs/2026-12-16-sleep-architecture-design.md);
+plan: [`docs/superpowers/plans/2026-12-14-jetlag-manager.md`](docs/superpowers/plans/2026-12-14-jetlag-manager.md).
 
 Guardrails, hooks and CI are live and the full feature set (Tasks 1–14) is implemented;
-device E2E status is tracked under "Device testing (Task 14)" below.
+the bounded sleep architecture ships as engine `0.2.0` and user-DB schema version 2. Device
+E2E status is tracked under "Device testing (Task 14)" below.
 
 ## Toolchain
 
@@ -92,6 +94,60 @@ Notes:
   methods, constructors (reported as `Class` / `Class.named`) and anonymous closures
   (reported as `<closure>`) are each scored as their own unit, so a heavy closure or
   constructor cannot hide inside a simple-looking declaration.
+
+## Bounded sleep architecture (engine 0.2.0 / schema v2)
+
+Sleep is modeled as a bounded, profile-personalized behavior rather than a zero-cost dark state
+(design: `docs/superpowers/specs/2026-12-16-sleep-architecture-design.md`; spec V4.1 §2.4/§2.5).
+
+- **Profile validation and sleep budget**
+  (`packages/circadian_engine/lib/src/sleep_policy.dart`): a habitual window must be 4–12 h
+  (`isValidSleepWindow`, endpoints 0–1439, duration modulo 24 h; equal endpoints rejected).
+  Onboarding/profile edit show inline `sleepWindowErrorText` and block save; engine input
+  validation throws `ArgumentError`; persisted (including synced) profiles outside 4–12 h fail
+  closed before solving in `PlanController` with typed `InvalidProfileSleepWindowError`, and the
+  timeline routes the user to profile edit. `sleepBudgetForWindow` clamps the daily target to
+  6–9.5 h and derives hard caps: continuous core `SLEEP` `min(10 h, target + 1.5 h)` and rolling
+  24 h `SLEEP`/`NAP` `min(11 h, target + 2 h)`, each floored to whole 30-min slots.
+- **Sleep opportunity and beam state**: solar elevation only chooses light availability and lux
+  bounds. Core `SLEEP` is allowed only inside the profile's habitual sleep opportunity shifted
+  along the active `φ_target` ramp (evaluated at the 30-min slot midpoint by
+  `isInSleepOpportunity`) or in the `IN_FLIGHT` exception; transit/takeoff still forbid sleep.
+  `_BeamNode` tracks `sleepRunSlots` and a 48-slot `rollingSleepSlots` history, and pruning bucket
+  keys add coarse run/rolling buckets. Hard transitions reject opportunity/context/cap/anchor
+  violations. The objective replaces the old `GROUND_DAY` sleep ramp with a wake-in-opportunity
+  penalty (`wakeInOpportunity`) and an oversleep penalty (`oversleep`), while `AVOID_LIGHT`
+  remains penalty-free dark wakefulness.
+- **Quick turnaround and horizon**: Home-Anchor hard-forbids `SLEEP`/`NAP` during 09:00–18:00
+  destination-local business hours in beam, post-pass and validator. `integratedMisalignmentTotal`
+  adds the sleep-excess term (`quickTurnaroundSleepExcessWeight = π/12` rad per rolling hour above
+  target, capped at `maxRolling24hSleepMs`). `effectiveHorizonStartMs` clamps fresh solves to
+  `max(floorSlot(firstDep - preTravelDays), ceilSlot(nowUtcMs))` and restarts the target ramp at
+  the clamped start; solver and comparator share it.
+- **Context-uniform blocks and pipeline**: primary blocks split on action type or `ContextEnv`
+  change (plus frozen boundaries), keeping contiguous 30-min tiling and per-block lux aggregation.
+  Post-pass smoothing/naps are sleep-policy-aware, and naps count toward rolling 24 h sleep.
+  The invariant validator (`validatePlanResult`, exported) runs before returning and throws
+  typed `PlanInvariantError` on tiling, context/opportunity, cap, metadata or overlay violations
+  (fresh solve fails closed; replan with a violating prior prefix takes the fresh path).
+- **UI, legacy plans and version**: `SLEEP` detail sheets show
+  `Scheduled sleep · <duration> h · <when>`, bounded-window framing and early-wake tips; the exact
+  FR-10 fallback string is unchanged. Engine package and `planEngineVersion` are `0.2.0`
+  (`circadian_engine-0.2.0`). Plans stamped by any older engine remain viewable with the
+  `legacy_plan_notice` + `legacy_plan_regenerate` action; their prefix is never frozen/replayed
+  on replan — the fresh-regeneration confirmation solves fresh from `now`.
+- **WAKE alerts and schema v2**: `RollingScheduler` coalesces adjacent primary `SLEEP` blocks into
+  core runs (split only by context or a frozen boundary) and emits one `SLEEP` START/pre-alert and
+  one `WAKE` at run end (even before `NEUTRAL`; `NAP` never emits `WAKE`). `WAKE` competes for the
+  ≤55-slot budget like other kinds, keys to the run's first block, and cancels/reschedules with
+  plan regeneration. `AppDatabase.schemaVersion` is `2`; the Drift migration rebuilds
+  `scheduled_notifications` to add `WAKE` to `notif_kind` while preserving existing rows/index.
+- **Tests and goldens**: golden fixtures were regenerated deliberately for the bounded solver
+  (the old fixtures froze 14.5–16.5 h sleeps and are not preserved as truth). `golden_trips_test`
+  asserts `validatePlanResult` plus continuous/rolling caps; CLI `golden` reports
+  `max_sleep_hours`, `sleep_ok`, `validator_ok`; scenario tests cover polar night/midnight sun,
+  red-eye/in-flight rest, short-notice horizon clamps, profile boundaries, quick turnaround and
+  legacy-plan paths.
 
 ## Git hooks
 
@@ -320,7 +376,10 @@ enqueue `sync_outbox` rows atomically.
 Always open the user DB through `AppDatabase.forFile` / `AppDatabase.memory` / `AppDatabase.open`,
 never a bare `NativeDatabase`: `PRAGMA foreign_keys` is a no-op inside drift's migration
 transaction, so the factories apply pragmas in the executor `setup` callback where they take
-effect (the test suite asserts `foreign_keys = 1` and cascade deletes).
+effect (the test suite asserts `foreign_keys = 1` and cascade deletes). `schemaVersion` is `2`:
+the `from < 2` migration rebuilds `scheduled_notifications` via `TableMigration` so
+`notif_kind` accepts `WAKE` while preserving existing ledger rows and the trigger index
+(`test/data/app_database_migration_test.dart`).
 
 The airport seed is generated, not hand-maintained as a binary:
 
@@ -371,7 +430,9 @@ documents directory (`openDatabases`, plaintext seam — see NFR-06 above) and m
 the repositories and the injectable `nowUtcMsProvider`). `lib/core/router.dart` defines
 go_router routes `/` (redirects to `/onboarding` with no profile, else `/trips`), `/onboarding`
 (real screen: sleep baseline, chronotype, age gate, sex, caffeine metabolism, display mode,
-intervention toggles, melatonin consent sheet), `/trips` (Task 9 trips list), `/trips/new` and
+intervention toggles, melatonin consent sheet; sleep windows outside 4–12 h show the inline
+`onboarding_sleep_window_error` and block save, and the helper explains the habitual window
+drives the daily sleep target), `/trips` (Task 9 trips list), `/trips/new` and
 `/trips/:id` (Task 9 trip builder: 1–12 offline legs, IATA autocomplete, DST validation with
 ambiguous-time chooser, >36 h layover segment preview), `/trips/:id/plan` (Task 10 plan screen:
 Now view + full timeline + generation), and `/survey/:planId` (inert placeholder for Task 13).
@@ -382,7 +443,8 @@ Ahem test font and host-dependent rasterization, so a golden would be flaky acro
 
 Maestro `Semantics(identifier:)` contract from Task 8 (Task 14 consumes these):
 `onboarding_age`, `onboarding_save`, `onboarding_sleep_start`, `onboarding_sleep_end`,
-`onboarding_sleep_start_picker`, `onboarding_sleep_end_picker`, `onboarding_under18_notice`,
+`onboarding_sleep_start_picker`, `onboarding_sleep_end_picker`,
+`onboarding_sleep_window_error`, `onboarding_under18_notice`,
 `melatonin_toggle`, `caffeine_toggle`, `pre_travel_toggle`, `naps_toggle`,
 `chronotype_extreme_morning`, `chronotype_moderate_morning`, `chronotype_intermediate`,
 `chronotype_moderate_evening`, `chronotype_extreme_evening`, `sex_female`, `sex_male`,
@@ -407,23 +469,29 @@ provider is the offline fake).
 
 `lib/core/plan_controller.dart` (`PlanController.generate`, wired through
 `planControllerProvider`) loads trip + legs + profile, gates on melatonin consent (FR-12) and
-the FR-02 lock, builds the engine `SolverInput` (profile snapshot, dual-store UTC legs,
-`AirportRepository` locations per distinct IATA — a missing airport is a typed
-`MissingAirportError` thrown before solving, so no partial plan persists), solves via the
-engine isolate facade, and persists the whole generation through
-`PlanRepository.saveGeneration`: one transaction demotes every previous current (including
-stale segments absent from the new set) and inserts all segment rows, so a mid-generation
-failure rolls back with previous currents intact. Every segment row of one generation stores
-the same immutable snapshot JSON (profile fields, toggles, engine/tzdata versions, generation
-instant); `settings_locked` is stamped 1 only for ACTIVE trips, and the regeneration gate
-locks on trip status ACTIVE **or** any locked current row (a plan generated while UPCOMING
-locks once its trip goes ACTIVE), requiring the "Regenerate from now?" confirmation. Checkpoints are assigned from the stitched trajectory to
-the segment covering their timestamp (none dropped). Regeneration rebuilds the prior
-trajectory as an engine prior plan (fresh-solve fallback when it no longer covers the new
-horizon). Minimal trip-status rule: generation leaves status unchanged except DRAFT →
-UPCOMING on the first generated plan (full lifecycle lands in Tasks 11/13). The bundled
-airport DB has no elevation column and the engine uses elevation only as a validation gate,
-so locations pass elevation 0 explicitly until the seed gains elevations.
+the FR-02 lock, validates the persisted profile sleep window (4–12 h) before solving (typed
+`InvalidProfileSleepWindowError`; the timeline routes the user to profile edit), builds the
+engine `SolverInput` (profile snapshot, dual-store UTC legs, `AirportRepository` locations per
+distinct IATA — a missing airport is a typed `MissingAirportError` thrown before solving, so no
+partial plan persists), solves via the engine isolate facade (now-clamped effective horizon,
+bounded sleep policy and `validatePlanResult` fail-closed), and persists the whole generation
+through `PlanRepository.saveGeneration`: one transaction demotes every previous current
+(including stale segments absent from the new set) and inserts all segment rows, so a
+mid-generation failure rolls back with previous currents intact. Every segment row of one
+generation stores the same immutable snapshot JSON (profile fields, toggles, engine/tzdata
+versions, generation instant); `settings_locked` is stamped 1 only for ACTIVE trips, and the
+regeneration gate locks on trip status ACTIVE **or** any locked current row (a plan generated
+while UPCOMING locks once its trip goes ACTIVE), requiring the "Regenerate from now?"
+confirmation. Checkpoints are assigned from the stitched trajectory to the segment covering
+their timestamp (none dropped). Regeneration rebuilds the prior trajectory as an engine prior
+plan when it was stamped by the current engine (`circadian_engine-0.2.0`) and covers the new
+horizon; a legacy older-engine plan is never frozen/replayed — without `freshSolveOnMismatch`
+generation throws `PriorPlanMismatchError` so the existing fresh-regeneration confirmation
+runs, and with it solves fresh from `now` and stamps the current version. Minimal trip-status
+rule: generation leaves status unchanged except DRAFT → UPCOMING on the first generated plan
+(full lifecycle lands in Tasks 11/13). The bundled airport DB has no elevation column and the
+engine uses elevation only as a validation gate, so locations pass elevation 0 explicitly until
+the seed gains elevations.
 
 `lib/features/timeline/` renders `/trips/:id/plan`: a Now view (current + next primary
 action at the injected clock; completion state when finished), the full stitched timeline,
@@ -431,9 +499,13 @@ and the HOME / DESTINATION / AUTO clock-label toggle (FR-15 — AUTO interpolate
 in flight by leg progress and uses the traveller's current ground-local offset otherwise;
 labels only, block UTC never changes). Tapping a block opens the FR-16 detail sheet resolving
 guidance per the asset `_meta` contract (composite `ACTION_CONTEXT` → engine guidance code →
-action key), with the FR-10 fallback on every SLEEP card. With no current plan the screen
-presents the generate-confirm sheet (per-plan toggles from profile defaults; melatonin routes
-through the Task 8 consent sheet and is blocked by the controller without consent).
+action key), with the exact FR-10 fallback string preserved on every SLEEP card. SLEEP detail
+sheets also render the bounded `sleep_duration_line` (`Scheduled sleep · <duration> h · <when>`),
+bounded-window framing and early-wake tips (resume the next plan block; do not force extra
+sleep). A plan whose current row carries an older engine version shows `legacy_plan_notice`
+with `legacy_plan_regenerate`; it stays viewable until regenerated fresh. With no current plan
+the screen presents the generate-confirm sheet (per-plan toggles from profile defaults; melatonin
+routes through the Task 8 consent sheet and is blocked by the controller without consent).
 
 Maestro `Semantics(identifier:)` contract from Task 10:
 `generate_confirm`, `generate_cancel`, `generate_error`, `generate_consent_blocked`,
@@ -443,17 +515,24 @@ Force shift / Force anchor segmented control; always visible, engine ignores
 it when the trip is not quick-turnaround eligible),
 `now_current_action`, `now_next_action`, `timeline_list`,
 `timeline_block_<i>`, `timeline_generate_plan`, `regenerate_plan`, `regenerate_confirm`,
-`regenerate_cancel`, `tz_toggle`, `block_detail_sheet`.
+`regenerate_cancel`, `tz_toggle`, `block_detail_sheet`, `sleep_duration_line`,
+`legacy_plan_notice`, `legacy_plan_regenerate`, `invalid_profile_edit_profile`,
+`invalid_profile_edit_cancel`.
 
 ## Notifications + platform channels (Task 12)
 
 `lib/core/notifications/rolling_scheduler.dart` keeps the OS pending queue at ≤55 alerts + 1
 sentinel (NFR-04): every future START transition for SEEK_LIGHT/AVOID_LIGHT/SLEEP/NAP/
-MELATONIN/CAFFEINE_CUTOFF and every 15-min PRE_ALERT for AVOID_LIGHT/SLEEP competes for the
-55 slots (earliest trigger first; pre-alerts count against the same cap). When a 56th
+MELATONIN/CAFFEINE_CUTOFF, every 15-min PRE_ALERT for AVOID_LIGHT/SLEEP, and a `WAKE` alert at
+the end of each core `SLEEP` run compete for the 55 slots (earliest trigger first; pre-alerts
+count against the same cap). Adjacent primary `SLEEP` blocks split only by a context change or
+frozen boundary are coalesced into one core run: one START/pre-alert at run start and one
+`WAKE` at run end (even when the following primary is `NEUTRAL`; `NAP` never emits `WAKE`),
+keyed by the run's first block id. When a 56th
 candidate exists, slot 56 is a sentinel at `candidate[55].trigger − 30 min` ("Open app to
 load your next jet lag alerts") owned by that candidate's plan. Rows persist in
-`scheduled_notifications` (`PRE_ALERT`/`START`/`SENTINEL`); `os_notif_id`s are allocated
+`scheduled_notifications` (`PRE_ALERT`/`START`/`WAKE`/`SENTINEL`; schema version 2 widens the
+CHECK constraint via migration preserving rows/index); `os_notif_id`s are allocated
 monotonically past the ledger max and matched rows keep their id across reconciles, while
 superseded rows (e.g. after plan regeneration demotes the old plan) are canceled at the OS
 and marked `CANCELED` (rows whose trigger already passed are marked `FIRED`). The plugin
@@ -517,7 +596,8 @@ lib/                 Flutter app: main.dart bootstrap + app.dart shell + core/ (
                      features/trip_builder (Task 9) + features/timeline (Task 10) +
                      features/survey (Task 13); data/sync holds the optional §4 Dio clients
                      (sync/flight-lookup/reference-manifest, typed-offline by default)
-packages/            circadian_engine: pure-Dart JFK/melatonin/sleep solver, isolate facade +
+packages/            circadian_engine: pure-Dart JFK/melatonin/bounded-sleep solver (sleep_policy,
+                     post_pass, plan invariant validator), isolate facade +
                      jetlag_platform_plugin: clock/db_key/file-protection channels on every engine
 test/                widget/unit tests, including test/onboarding_test.dart, test/timeline_test.dart,
                      test/tool for the gate tooling and test/data
@@ -538,13 +618,16 @@ android/ ios/        platform shells
   keystore/passwords are never in the repo; without `android/key.properties`
   local release builds fall back to the debug key and must not be shipped.
 - **Engine goldens are libm-pinned**: the frozen schedules in
-  `packages/circadian_engine` were generated under Apple libm (macOS arm64).
-  On Linux x86_64 a last-ulp trig difference flips one horizon slot by an
-  hour. CI therefore runs goldens on macos-15 while the rest of the gate runs
-  on ubuntu (`JETLAG_SKIP_GOLDENS=1`). Local macOS-arm64 `scripts/check.sh`
-  runs the full suite unchanged. The NFR-07 determinism claim is downgraded
-  accordingly: Apple-libm-pinned goldens plus on-device verification —
-  cross-libm bit-identity is **not** claimed until quantization.
+  `packages/circadian_engine` were generated under Apple libm (macOS arm64)
+  after the bounded sleep architecture change (engine `0.2.0`); the old
+  fixtures that froze 14.5–16.5 h sleeps were deliberately regenerated and are
+  not preserved as ground truth. On Linux x86_64 a last-ulp trig difference
+  flips one horizon slot by an hour. CI therefore runs goldens on macos-15
+  while the rest of the gate runs on ubuntu (`JETLAG_SKIP_GOLDENS=1`). Local
+  macOS-arm64 `scripts/check.sh` runs the full suite unchanged. The NFR-07
+  determinism claim is downgraded accordingly: Apple-libm-pinned goldens plus
+  on-device verification — cross-libm bit-identity is **not** claimed until
+  quantization.
 - **iOS/macOS CI legs are optional while runner capacity is unreliable**
   (user directive 2026-12-15): the macos-15 `engine goldens` job repeatedly
   failed to acquire a runner in the v1.0.1 CI runs, so it is
@@ -554,7 +637,12 @@ android/ ios/        platform shells
   Android proof remains required. Re-enable per
   [issue #2](https://github.com/sharmask7777/jetlag-manager/issues/2).
 - **NFR-02 latency is host-measured only**: device latency is unmeasured; the
-  cited figure is the host median (~157 ms), not an on-device guarantee.
+  cited figure is the host median (~127–129 ms across the Task 9 CLI sweeps,
+  budget <250 ms), not an on-device guarantee.
+- **Legacy plans are not auto-regenerated**: plans stamped by an engine older
+  than `circadian_engine-0.2.0` stay viewable with an older-engine notice and
+  regenerate action (they may contain unrealistic sleep lengths); replanning
+  never freezes their prefix and requires the fresh-regeneration confirmation.
 - **Sync cursor is in-memory**: `InMemorySyncCursorStore` loses the sync
   position on restart (replay is idempotent by design, but a persistent
   cursor store is a follow-up).
