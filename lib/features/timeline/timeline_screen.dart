@@ -616,80 +616,90 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
     );
   }
 
+  List<Widget> _headerControls() {
+    return [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+        child: NowView(
+          blocks: _blocks,
+          nowMs: ref.read(nowUtcMsProvider)(),
+          labelFor: _labelFor,
+          onTapBlock: (block) => unawaited(showBlockDetail(context, block)),
+        ),
+      ),
+      Align(
+        alignment: Alignment.centerRight,
+        // Wrap (not Row): with the survey entry shown, the three action
+        // buttons exceed a phone-width row by ~28px at 411dp (found by the
+        // Task 14 integration run); wrapping keeps every target reachable.
+        child: Wrap(
+          alignment: WrapAlignment.end,
+          spacing: 8,
+          children: [
+            Semantics(
+              identifier: 'disruption_open',
+              child: TextButton(
+                onPressed: () => unawaited(_openDisruption()),
+                child: const Text('Flight disrupted'),
+              ),
+            ),
+            Semantics(
+              identifier: 'regenerate_plan',
+              child: TextButton(
+                onPressed: () => unawaited(_onRegenerateTap()),
+                child: const Text('Regenerate plan'),
+              ),
+            ),
+            if (_surveyPlanId != null)
+              Semantics(
+                identifier: 'timeline_survey_open',
+                child: TextButton(
+                  onPressed: () => context.push('/survey/$_surveyPlanId'),
+                  child: Text(
+                    _surveyKind == SurveyEntryKind.due
+                        ? 'Complete post-trip survey'
+                        : 'Complete post-trip survey (manual)',
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+      Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 8), child: _viewToggle()),
+    ];
+  }
+
   Widget _content() {
-    // One outer scroll view owns scrolling (NowView + visual/list body
-    // together) so short viewports never overflow the column; the body
-    // lists shrink-wrap inside it.
+    // Visual mode uses NestedScrollView so short viewports with banners never
+    // overflow the header controls, while PlanVisual owns its bounded viewport
+    // and auto-scrolls to `now` on load.
+    if (_visualMode) {
+      return NestedScrollView(
+        headerSliverBuilder: (context, _) => [
+          SliverToBoxAdapter(child: Column(children: _headerControls())),
+        ],
+        body: PlanVisual(
+          blocks: _blocks,
+          mode: _tzMode,
+          legs: _spans,
+          nowUtcMs: ref.read(nowUtcMsProvider)(),
+          onTapBlock: (block) => unawaited(showBlockDetail(context, block)),
+        ),
+      );
+    }
     return SingleChildScrollView(
       child: Column(
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-            child: NowView(
-              blocks: _blocks,
-              nowMs: ref.read(nowUtcMsProvider)(),
-              labelFor: _labelFor,
-              onTapBlock: (block) => unawaited(showBlockDetail(context, block)),
-            ),
-          ),
-          Align(
-            alignment: Alignment.centerRight,
-            // Wrap (not Row): with the survey entry shown, the three action
-            // buttons exceed a phone-width row by ~28px at 411dp (found by the
-            // Task 14 integration run); wrapping keeps every target reachable.
-            child: Wrap(
-              alignment: WrapAlignment.end,
-              spacing: 8,
-              children: [
-                Semantics(
-                  identifier: 'disruption_open',
-                  child: TextButton(
-                    onPressed: () => unawaited(_openDisruption()),
-                    child: const Text('Flight disrupted'),
-                  ),
-                ),
-                Semantics(
-                  identifier: 'regenerate_plan',
-                  child: TextButton(
-                    onPressed: () => unawaited(_onRegenerateTap()),
-                    child: const Text('Regenerate plan'),
-                  ),
-                ),
-                if (_surveyPlanId != null)
-                  Semantics(
-                    identifier: 'timeline_survey_open',
-                    child: TextButton(
-                      onPressed: () => context.push('/survey/$_surveyPlanId'),
-                      child: Text(
-                        _surveyKind == SurveyEntryKind.due
-                            ? 'Complete post-trip survey'
-                            : 'Complete post-trip survey (manual)',
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 8), child: _viewToggle()),
-          if (_visualMode)
-            PlanVisual(
-              blocks: _blocks,
-              mode: _tzMode,
-              legs: _spans,
-              nowUtcMs: ref.read(nowUtcMsProvider)(),
+          ..._headerControls(),
+          Semantics(
+            identifier: 'timeline_list',
+            child: ListView.builder(
               shrinkWrap: true,
-              onTapBlock: (block) => unawaited(showBlockDetail(context, block)),
-            )
-          else
-            Semantics(
-              identifier: 'timeline_list',
-              child: ListView.builder(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                itemCount: _blocks.length,
-                itemBuilder: (context, index) => _blockTile(index),
-              ),
+              physics: const NeverScrollableScrollPhysics(),
+              itemCount: _blocks.length,
+              itemBuilder: (context, index) => _blockTile(index),
             ),
+          ),
         ],
       ),
     );
