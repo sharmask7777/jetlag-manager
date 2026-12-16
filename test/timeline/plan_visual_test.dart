@@ -891,5 +891,67 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(seconds: 1));
     });
+
+    testWidgets('Visual mode scrolls vertically and auto-scrolls to current time on load', (
+      tester,
+    ) async {
+      // Save a multi-day plan and set clock to day 3 (14:00) so the now-line
+      // is far below the top of the trip.
+      final planRepo = PlanRepository(db);
+      final day0 = DateTime.utc(2026, 12, 20).millisecondsSinceEpoch;
+      clockMs = day0 + 2 * 24 * hourMs + 14 * hourMs;
+      await planRepo.savePlan(
+        PlanUpsert(
+          tripId: trip.id,
+          segmentType: 'OUTBOUND',
+          strategy: 'SHIFT_ADVANCE',
+          engineVersion: 'test-engine',
+          profileSnapshotJson: '{}',
+          horizonStartUtcMs: day0,
+          horizonEndUtcMs: day0 + 3 * 24 * hourMs,
+        ),
+        blocks: [
+          BlockUpsert(
+            startUtcMs: day0 + 8 * hourMs,
+            endUtcMs: day0 + 16 * hourMs,
+            actionType: 'SEEK_LIGHT',
+            contextEnv: 'GROUND_DAY',
+            guidanceCode: 'seek_light',
+          ),
+          BlockUpsert(
+            startUtcMs: day0 + 24 * hourMs + 8 * hourMs,
+            endUtcMs: day0 + 24 * hourMs + 16 * hourMs,
+            actionType: 'SEEK_LIGHT',
+            contextEnv: 'GROUND_DAY',
+            guidanceCode: 'seek_light',
+          ),
+          BlockUpsert(
+            startUtcMs: day0 + 48 * hourMs + 8 * hourMs,
+            endUtcMs: day0 + 48 * hourMs + 16 * hourMs,
+            actionType: 'SEEK_LIGHT',
+            contextEnv: 'GROUND_DAY',
+            guidanceCode: 'seek_light',
+          ),
+        ],
+      );
+
+      await pumpScreen(tester);
+      await tester.pumpAndSettle();
+
+      // Now line must be visible within the 2400px viewport on initial load.
+      final nowRect = tester.getRect(byId('plan_now_line'));
+      expect(nowRect.top, greaterThanOrEqualTo(0));
+      expect(nowRect.bottom, lessThanOrEqualTo(2400));
+
+      // Dragging vertically on the visual plan scrolls the timeline.
+      final beforeTop = tester.getRect(byId('plan_now_line')).top;
+      await tester.drag(byId('plan_visual_grid'), const Offset(0, 400));
+      await tester.pump();
+      final afterTop = tester.getRect(byId('plan_now_line')).top;
+      expect(afterTop, greaterThan(beforeTop));
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 1));
+    });
   });
 }

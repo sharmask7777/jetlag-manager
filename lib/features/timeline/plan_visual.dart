@@ -864,11 +864,11 @@ class _Segment extends StatelessWidget {
   }
 
   Widget _contentOverlay(BuildContext context, Color onColor) {
-    if (barHeight < 20) {
+    if (barHeight < 24) {
       return const SizedBox.shrink();
     }
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+      padding: EdgeInsets.symmetric(horizontal: 6, vertical: barHeight < 30 ? 2 : 4),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
@@ -985,7 +985,7 @@ class _CaffeineZone extends StatelessWidget {
             border: Border.all(color: planCaffeineColor, width: 1.5),
             borderRadius: BorderRadius.circular(6),
           ),
-          child: barHeight < 20
+          child: barHeight < 24
               ? const SizedBox.shrink()
               : Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
