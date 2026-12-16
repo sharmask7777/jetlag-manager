@@ -1608,13 +1608,16 @@ SolverTargetMode _inferValidationMode(SolverInput input, PlanResult plan) {
   if (input.targetMode != SolverTargetMode.finalDestination) {
     return input.targetMode;
   }
+  final turnaround = describeTurnaround(input.legs);
+  if (turnaround == null) {
+    return SolverTargetMode.finalDestination;
+  }
   if (plan.strategy == Strategy.quickTurnaroundAnchor) {
-    return SolverTargetMode.homeAnchor;
+    return isQuickTurnaroundCandidate(input.legs)
+        ? SolverTargetMode.homeAnchor
+        : SolverTargetMode.finalDestination;
   }
-  if (describeTurnaround(input.legs) != null) {
-    return SolverTargetMode.shiftExcursion;
-  }
-  return SolverTargetMode.finalDestination;
+  return SolverTargetMode.shiftExcursion;
 }
 
 class _PlanValidationContext {

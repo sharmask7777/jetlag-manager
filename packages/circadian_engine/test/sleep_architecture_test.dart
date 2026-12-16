@@ -123,19 +123,6 @@ bool _slotInOpportunity(SolverInput input, int slotStartMs, {SolverTargetMode? m
   );
 }
 
-SolverTargetMode _inferredMode(SolverInput input, PlanResult plan) {
-  if (input.targetMode != SolverTargetMode.finalDestination) {
-    return input.targetMode;
-  }
-  if (plan.strategy == Strategy.quickTurnaroundAnchor) {
-    return SolverTargetMode.homeAnchor;
-  }
-  if (describeTurnaround(input.legs) != null) {
-    return SolverTargetMode.shiftExcursion;
-  }
-  return SolverTargetMode.finalDestination;
-}
-
 (double, double) _groundCoords(SolverInput input, int startMs) {
   final legs = input.legs;
   AirportLocation locOf(String iata) => input.airportLocations[iata]!;
@@ -247,7 +234,7 @@ void _expectSleepSanity(PlanResult plan, SolverInput input, {SolverTargetMode? m
     sleepEndMin: input.profile.sleepEndMin,
   );
   final slots = _primarySlots(plan);
-  final mode = modeOverride ?? _inferredMode(input, plan);
+  final mode = modeOverride ?? input.targetMode;
   for (final slot in slots) {
     if (slot.type == ActionType.sleep || slot.type == ActionType.nap) {
       expect(
@@ -473,6 +460,42 @@ void main() {
     });
   });
 
+  group('validatePlanResult target-mode inference', () {
+    test('rejects mislabelled quickTurnaroundAnchor on a non-turnaround input', () {
+      final input = _input(
+        legs: [
+          _leg(
+            'LHR',
+            'JFK',
+            DateTime.utc(2026, 12, 20, 8),
+            DateTime.utc(2026, 12, 20, 16),
+            0,
+            -300,
+          ),
+        ],
+        nowUtcMs: _ms(DateTime.utc(2026, 12, 17, 8)),
+      );
+      final base = _syntheticNeutralPlan(input);
+      // After the ramp completes, home 23:00-07:00 UTC lies outside the
+      // shifted +5 h destination opportunity (04:00-12:00 UTC).
+      final homeWindowSlot = _ms(DateTime.utc(2026, 12, 23, 2));
+      final bad = _replaceSlots(input, base, [
+        _slotIndexAt(input, homeWindowSlot),
+      ], ActionType.sleep);
+      final mislabelled = PlanResult(
+        blocks: bad.blocks,
+        checkpoints: const [],
+        strategy: Strategy.quickTurnaroundAnchor,
+      );
+      expect(() => validatePlanResult(mislabelled, input), throwsA(isA<PlanInvariantError>()));
+      // Explicit homeAnchor mode is allowed for the same plan.
+      validatePlanResult(
+        mislabelled,
+        solverInputWithTargetMode(input, SolverTargetMode.homeAnchor),
+      );
+    });
+  });
+
   group('PostPass sleep policy enforcement', () {
     const budget = SleepBudget(
       targetSleepMin: 480,
@@ -640,7 +663,9 @@ void main() {
 
     test('LHR->SFO quick-turnaround anchor has no oversized sleep and passes validator', () {
       expect(anchorPlan.strategy, Strategy.quickTurnaroundAnchor);
-      _expectSleepSanity(anchorPlan, anchorInput);
+      final exactAnchorInput = solverInputWithTargetMode(anchorInput, SolverTargetMode.homeAnchor);
+      validatePlanResult(anchorPlan, exactAnchorInput);
+      _expectSleepSanity(anchorPlan, exactAnchorInput);
       final budget = sleepBudgetForWindow(
         sleepStartMin: anchorInput.profile.sleepStartMin,
         sleepEndMin: anchorInput.profile.sleepEndMin,
@@ -649,6 +674,21 @@ void main() {
       final maxMs = _maxContinuousSleepSlots(slots) * _slotMs;
       expect(maxMs, lessThanOrEqualTo(budget.maxContinuousSleepMs));
       expect(_maxRollingSleepSlots(slots), lessThanOrEqualTo(budget.maxRolling24hSleepSlots));
+    });
+
+    test('facade outputs validate exact-mode and via inferred facade mode', () {
+      final exactAnchorInput = solverInputWithTargetMode(anchorInput, SolverTargetMode.homeAnchor);
+      final shiftInput = solverInputWithTargetMode(anchorInput, SolverTargetMode.shiftExcursion);
+      validatePlanResult(anchorPlan, exactAnchorInput);
+      validatePlanResult(anchorPlan, anchorInput);
+      expect(() => validatePlanResult(anchorPlan, shiftInput), throwsA(isA<PlanInvariantError>()));
+      final evaluation = compareQuickTurnaround(anchorInput);
+      validatePlanResult(evaluation.shiftPlan!, shiftInput);
+      validatePlanResult(evaluation.shiftPlan!, anchorInput);
+      expect(
+        () => validatePlanResult(evaluation.shiftPlan!, exactAnchorInput),
+        throwsA(isA<PlanInvariantError>()),
+      );
     });
   });
 

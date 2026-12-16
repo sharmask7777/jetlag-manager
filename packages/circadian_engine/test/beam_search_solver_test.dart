@@ -419,10 +419,41 @@ void main() {
           );
         }
       }
-      // Bounded sleep schedules keep awake sleep pressure below the FR-13
-      // threshold for sustained wake runs on this flagship (the direct
-      // PostPass test above covers non-empty CAFFEINE_OK emission), so only
-      // the per-marker cutoff contract is asserted here.
+      // FR-13 advisory acceptance gap (deferred with the FR-13
+      // cutoff-arithmetic follow-up, design §7): bounded sleep keeps this
+      // flagship below the sustained awake S > 0.65 threshold, so it
+      // legitimately emits zero CAFFEINE_OK blocks. The targeted
+      // short-sleeper scenario below exercises solver-emitted CAFFEINE_OK so
+      // FR-13 advisory emission stays regression protected.
+    });
+
+    test('short-sleeper extreme-morning solve emits CAFFEINE_OK advisory (FR-13)', () {
+      const shortMorning = ProfileSnapshot(
+        sleepStartMin: 1380,
+        sleepEndMin: 180,
+        chronotype: Chronotype.extremeMorning,
+        ageYears: 35,
+        sex: Sex.female,
+        useMelatonin: true,
+      );
+      final plan = solver.solve(_input(profile: shortMorning));
+      final oks = _ofType(plan, ActionType.caffeineOk);
+      expect(oks, isNotEmpty, reason: 'solver must emit CAFFEINE_OK on high-pressure wake');
+      expect(_ofType(plan, ActionType.caffeineCutoff), isNotEmpty);
+      final prim = _primary(plan);
+      for (final ok in oks) {
+        expect(ok.priority, 2);
+        for (final p in prim) {
+          final overlaps = p.startUtcMs < ok.endUtcMs && ok.startUtcMs < p.endUtcMs;
+          if (overlaps) {
+            expect(
+              [ActionType.seekLight, ActionType.avoidLight, ActionType.neutral],
+              contains(p.type),
+              reason: 'CAFFEINE_OK over ${p.type}',
+            );
+          }
+        }
+      }
     });
 
     test('CAFFEINE_OK blocks overlay wake primaries only', () {
