@@ -304,6 +304,17 @@ List<_Portion> _sortedPortions(List<_Portion>? list) {
   return [...list]..sort(_comparePortions);
 }
 
+void _addPortions(
+  Map<String, List<_Portion>> target,
+  ActionBlock block,
+  DisplayTzMode mode,
+  List<LegSpan> legs,
+) {
+  for (final entry in _portionsForBlock(block, mode, legs)) {
+    target.putIfAbsent(entry.dayKey, () => []).add(entry.portion);
+  }
+}
+
 List<_DayData> _buildDays(List<ActionBlock> blocks, DisplayTzMode mode, List<LegSpan> legs) {
   final primaryByDay = <String, List<_Portion>>{};
   final avoidByDay = <String, List<_Portion>>{};
@@ -311,17 +322,13 @@ List<_DayData> _buildDays(List<ActionBlock> blocks, DisplayTzMode mode, List<Leg
   final markersByDay = <String, List<ActionBlock>>{};
   for (final block in blocks) {
     if (block.actionType == 'CAFFEINE_OK') {
-      for (final entry in _portionsForBlock(block, mode, legs)) {
-        caffeineByDay.putIfAbsent(entry.dayKey, () => []).add(entry.portion);
-      }
+      _addPortions(caffeineByDay, block, mode, legs);
     } else if (_isMarkerBlock(block)) {
       final key = formatDisplayDateKey(displayDateTime(block.startUtcMs, mode, legs));
       markersByDay.putIfAbsent(key, () => []).add(block);
     } else if (block.priority == 1) {
       final target = block.actionType == 'AVOID_LIGHT' ? avoidByDay : primaryByDay;
-      for (final entry in _portionsForBlock(block, mode, legs)) {
-        target.putIfAbsent(entry.dayKey, () => []).add(entry.portion);
-      }
+      _addPortions(target, block, mode, legs);
     }
   }
   final keys = {
