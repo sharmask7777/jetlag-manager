@@ -521,16 +521,14 @@ void main() {
       _expectNoShortPrimaryFragments(replanned);
     });
 
-    test('replan without a prior plan still preserves the causal prefix', () {
+    test('replan without a prior plan clamps the fresh horizon to now', () {
       final now = _ms(_dep.add(const Duration(hours: 2)));
       final replanned = solver.solve(_input(nowUtcMs: now, replanFromNow: true));
-      final origPrim = _primary(blrSfo);
-      final boundary = origPrim.firstWhere((b) => b.startUtcMs >= now).startUtcMs;
-      for (final ob in origPrim.where((b) => b.endUtcMs <= boundary)) {
-        final match = _firstOrNull(_primary(replanned).where((b) => b.startUtcMs == ob.startUtcMs));
-        expect(match, isNotNull);
-        expect(_sameBlock(match!, ob), isTrue, reason: 'prefix block at ${ob.startUtcMs} changed');
-      }
+      // With no prior plan there is nothing to preserve: the horizon is a
+      // fresh generation and must not emit primaries in the past.
+      expect(_primary(replanned).first.startUtcMs, now);
+      expect(_primary(replanned).where((b) => b.startUtcMs < now), isEmpty);
+      expect(_primary(replanned).last.endUtcMs, _ms(_arr.add(const Duration(days: 7))));
       _expectNoShortPrimaryFragments(replanned);
     });
 

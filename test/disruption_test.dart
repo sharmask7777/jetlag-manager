@@ -421,12 +421,13 @@ void main() {
 
   group('disruption replanning (real engine, plain async)', () {
     test('delaying the return leg +3h preserves fully-past blocks, recomputes future', () async {
-      clockMs = midTripMs;
+      clockMs = preTripMs;
       final trip = await makeTrip(legs: [mustLeg(), returnLeg()]);
       final first = await makeController().generate(trip.id);
       final settings = planSettingsFromSnapshotJson(first.plans.first.profileSnapshotJson);
       final beforeBlocks = await currentBlocks(trip.id);
       final beforeCheckpoints = await currentCheckpoints(trip.id);
+      clockMs = midTripMs;
       final pastBefore = pastBlockKeys(beforeBlocks, midTripMs);
       expect(pastBefore, isNotEmpty);
 
@@ -507,10 +508,11 @@ void main() {
     });
 
     test('canceling a leg excludes it from the solve but preserves the past', () async {
-      clockMs = midTripMs;
+      clockMs = preTripMs;
       final trip = await makeTrip(legs: [mustLeg(), returnLeg()]);
       final first = await makeController().generate(trip.id);
       final settings = planSettingsFromSnapshotJson(first.plans.first.profileSnapshotJson);
+      clockMs = midTripMs;
       final pastBefore = pastBlockKeys(await currentBlocks(trip.id), midTripMs);
       expect(pastBefore, isNotEmpty);
 
@@ -557,10 +559,11 @@ void main() {
     });
 
     test('inserting a rerouted leg replans with it while preserving the past', () async {
-      clockMs = depMs - 12 * hourMs;
+      clockMs = preTripMs;
       final trip = await makeTrip(legs: [mustLeg()]);
       final first = await makeController().generate(trip.id);
       final settings = planSettingsFromSnapshotJson(first.plans.first.profileSnapshotJson);
+      clockMs = depMs - 12 * hourMs;
       final pastBefore = pastBlockKeys(await currentBlocks(trip.id), clockMs);
       expect(pastBefore, isNotEmpty);
 
@@ -1063,10 +1066,11 @@ void main() {
     });
 
     test('I4a: adherence on a frozen past block survives a disruption replan', () async {
-      clockMs = midTripMs;
+      clockMs = preTripMs;
       final trip = await makeTrip(legs: [mustLeg(), returnLeg()]);
       final first = await makeController().generate(trip.id);
       final settings = planSettingsFromSnapshotJson(first.plans.first.profileSnapshotJson);
+      clockMs = midTripMs;
       final pastBlock = (await currentBlocks(trip.id)).firstWhere((b) => b.endUtcMs <= clockMs);
       final loggingRepo = PlanRepository(db, nowUtcMs: () => clockMs);
       expect(await loggingRepo.updateAdherence(pastBlock.id, 'FOLLOWED'), isTrue);
@@ -1149,13 +1153,14 @@ void main() {
     });
 
     test('I4c: disruption replan follows SNAPSHOT toggles, not flipped profile defaults', () async {
-      clockMs = midTripMs;
+      clockMs = preTripMs;
       final trip = await makeTrip(legs: [mustLeg(), returnLeg()]);
       final first = await makeController().generate(
         trip.id,
         settings: const PlanSettings(useNaps: false),
       );
       final snapshotJson = first.plans.first.profileSnapshotJson;
+      clockMs = midTripMs;
 
       // Flip ONLY the profile defaults (melatonin on + consent, naps on).
       await ProfileRepository(db).upsert(

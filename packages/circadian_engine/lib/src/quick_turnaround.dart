@@ -22,7 +22,6 @@ const double quickTurnaroundLambda = math.pi / 6;
 /// `M_anchor < 0.85 * M_shift` (at least 15% lower integrated misalignment).
 const double quickTurnaroundAnchorRatioThreshold = 0.85;
 
-const _slotMs = 1800000;
 const _hourMs = 3600000;
 const _dayMs = 86400000;
 const _businessStartMin = 540; // 09:00 local
@@ -187,8 +186,7 @@ double integratedMisalignmentTotal(PlanResult plan, SolverInput input) {
   final legs = input.legs;
   final shape = describeTurnaround(legs);
   final homeOffsetMin = legs.first.depTzOffsetMin;
-  final preDays = input.profile.usePreTravel ? input.preTravelDays : 0;
-  final horizonStartMs = _floorSlot(legs.first.depUtcMs - preDays * _dayMs);
+  final horizonStartMs = effectiveHorizonStartMs(input);
   final phi0 = spinUpCircadian(
     profile: input.profile,
     homeOffsetMin: homeOffsetMin,
@@ -256,5 +254,3 @@ int _localMinuteOfDay(int utcMs, int offsetMin) {
   final m = ((utcMs + offsetMin * 60000) ~/ 60000) % 1440;
   return m < 0 ? m + 1440 : m;
 }
-
-int _floorSlot(int ms) => (ms ~/ _slotMs) * _slotMs;

@@ -126,11 +126,13 @@ class SolverWeights {
 /// flight-window contexts depend on it, via mask validation).
 ///
 /// Horizon: starts [preTravelDays] days before the first departure when
-/// `profile.usePreTravel` is true (0 days when false), ends 7 days after
-/// the final arrival (FR-08). `φ_target` is the phase trajectory of a
-/// clock whose CBTmin falls at the same destination-local clock time as
-/// the habitual CBTmin at home, reaching that shift along a linear ramp
-/// that starts at the pre-travel start (or at departure) and completes
+/// `profile.usePreTravel` is true (0 days when false), clamped forward to
+/// `ceilSlot(nowUtcMs)` for a fresh generation (see
+/// [effectiveHorizonStartMs]), and ends 7 days after the final arrival
+/// (FR-08). `φ_target` is the phase trajectory of a clock whose CBTmin
+/// falls at the same destination-local clock time as the habitual CBTmin at
+/// home, reaching that shift along a linear ramp that starts at the
+/// pre-travel start (or at the effective horizon when clamped) and completes
 /// [_rampCompletionDaysAfterArrival] days after final arrival; the signed
 /// shift is the shortest angular path (normalized to (−12 h, 12 h]).
 ///
@@ -272,6 +274,14 @@ void _validateSolverInput(SolverInput input) {
   _validateAirports(input);
   if (input.preTravelDays < 0 || input.preTravelDays > 3) {
     throw ArgumentError.value(input.preTravelDays, 'preTravelDays', 'must be in [0, 3]');
+  }
+  final horizonEndMs = effectiveHorizonEndMs(input);
+  if (input.nowUtcMs > horizonEndMs) {
+    throw ArgumentError.value(
+      input.nowUtcMs,
+      'nowUtcMs',
+      'must not be after the horizon end $horizonEndMs',
+    );
   }
 }
 
@@ -1002,9 +1012,38 @@ bool _inSleepWindow(int minuteOfDay, ProfileSnapshot p) {
   return ((minuteOfDay - p.sleepStartMin) % 1440) < _sleepDurationMin(p);
 }
 
-int _floorSlot(int ms) => (ms ~/ _slotMs) * _slotMs;
+int _floorSlot(int ms) => ms - (ms % _slotMs);
 
-int _ceilSlot(int ms) => -((-ms) ~/ _slotMs) * _slotMs;
+int _ceilSlot(int ms) {
+  final remainder = ms % _slotMs;
+  return remainder == 0 ? ms : ms + (_slotMs - remainder);
+}
+
+/// First slot of the effective solve horizon, shared by the solver and the
+/// quick-turnaround comparator (design §5.8).
+///
+/// A fresh generation (including `replanFromNow` without a prior plan) never
+/// emits primary blocks in the past: the horizon starts at
+/// `max(floorSlot(firstDep - preDays), ceilSlot(nowUtcMs))`. A replan carrying
+/// a prior plan keeps the desired pre-travel start so the prior-plan freeze
+/// boundary and mismatch validation still cover the same horizon as before.
+int effectiveHorizonStartMs(SolverInput input) {
+  final preDays = input.profile.usePreTravel ? input.preTravelDays : 0;
+  final desired = _floorSlot(input.legs.first.depUtcMs - preDays * _dayMs);
+  if (input.replanFromNow && input.priorPlan != null) {
+    return desired;
+  }
+  return math.max(desired, _ceilSlot(input.nowUtcMs));
+}
+
+/// Exclusive end of the effective solve horizon: seven days after the final
+/// arrival, rounded up to the 30-minute slot grid (design §5.8).
+///
+/// An input whose `nowUtcMs` lies after this end has no planning horizon left
+/// and is rejected with [ArgumentError] at the [SolverInput] boundary.
+int effectiveHorizonEndMs(SolverInput input) {
+  return _ceilSlot(input.legs.last.arrUtcMs + _horizonPostArrivalDays * _dayMs);
+}
 
 /// Everything derived once per solve before the beam runs.
 class _Prepared {
@@ -1012,9 +1051,12 @@ class _Prepared {
     final legs = input.legs;
     final homeOffsetMin = legs.first.depTzOffsetMin;
     final preDays = input.profile.usePreTravel ? input.preTravelDays : 0;
-    final shiftStartMs = legs.first.depUtcMs - preDays * _dayMs;
-    final horizonStartMs = _floorSlot(shiftStartMs);
-    final horizonEndMs = _ceilSlot(legs.last.arrUtcMs + _horizonPostArrivalDays * _dayMs);
+    final originalShiftStartMs = legs.first.depUtcMs - preDays * _dayMs;
+    final horizonStartMs = effectiveHorizonStartMs(input);
+    final horizonEndMs = effectiveHorizonEndMs(input);
+    // A clamped horizon restarts the target ramp at the effective horizon
+    // rather than treating unexecuted pre-travel as already complete.
+    final shiftStartMs = math.max(originalShiftStartMs, horizonStartMs);
     final spin = _spinUp(input.profile, homeOffsetMin, horizonStartMs);
     final target = _targetSpec(
       input,
