@@ -7,7 +7,7 @@ import 'package:jetlag_manager/data/db/app_database.dart';
 import 'package:jetlag_manager/features/timeline/display_tz.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Visual day-bar plan palette (Timeshifter-style, design §3).
+/// Visual timeline palette (Timeshifter-style, design §3).
 ///
 /// Dark-mode adjustment (documented choice): the same hues are kept, but
 /// with reduced alpha so the bars blend into dark surfaces instead of
@@ -18,8 +18,18 @@ const Color planAvoidColor = Color(0xFF8A93A6);
 const Color planSleepColor = Color(0xFF26356E);
 const Color planNapColor = Color(0xFF7FA3C8);
 
-/// Brown used for the caffeine overlay icons.
+/// Brown used for the caffeine overlay zone and icons.
 const Color planCaffeineColor = Color(0xFF6F4E37);
+
+const double _hoursPerDay = 24;
+const double _minutesPerDay = 1440;
+const double _hourHeight = 48;
+const double _dayTrackHeight = _hoursPerDay * _hourHeight; // 1152 dp
+const double _dayHeaderHeight = 32;
+const double _dayBottomSpacing = 16;
+const double _gutterWidth = 52;
+const double _colGap = 6;
+const double _melatoninZoneHeight = 36;
 
 /// Human-readable label for a persisted `action_type` value.
 String planActionLabel(String actionType) {
@@ -36,7 +46,7 @@ String planActionLabel(String actionType) {
   };
 }
 
-/// Large glyph per action type (Now view + plan markers).
+/// Large glyph per action type (Now view + plan bars).
 IconData planActionIcon(String actionType) {
   return switch (actionType) {
     'SEEK_LIGHT' => Icons.wb_sunny,
@@ -122,10 +132,7 @@ final class CoffeeSlashPainter extends CustomPainter {
   bool shouldRepaint(CoffeeSlashPainter oldDelegate) => oldDelegate.color != color;
 }
 
-/// Horizontal extent for one segment portion: a normal `[startX, endX]`
-/// span, or — for a projected-inverted span (westbound AUTO warp,
-/// design §5a.2) — a 2dp-wide clamp at `max(startX, previousEndX)`,
-/// kept inside the track.
+/// Horizontal extent helper retained for compatibility with pure unit tests.
 ({double left, double width}) clampSegmentExtent({
   required double startX,
   required double endX,
@@ -143,6 +150,27 @@ final class CoffeeSlashPainter extends CustomPainter {
   return (left: left, width: 2);
 }
 
+/// Vertical extent for one segment portion: a normal `[startY, endY]`
+/// span, or — for a projected-inverted span (westbound AUTO warp,
+/// design §5a.2) — a 2dp-tall clamp at `max(startY, previousEndY)`,
+/// kept inside the day track.
+({double top, double height}) clampVerticalSegmentExtent({
+  required double startY,
+  required double endY,
+  required double previousEndY,
+  required double trackHeight,
+}) {
+  if (endY > startY) {
+    return (top: startY, height: endY - startY);
+  }
+  var top = math.max(startY, previousEndY);
+  final maxTop = trackHeight - 2;
+  if (maxTop >= 0 && top > maxTop) {
+    top = maxTop;
+  }
+  return (top: top, height: 2);
+}
+
 bool _isMarkerBlock(ActionBlock block) {
   return block.actionType == 'MELATONIN' ||
       block.actionType == 'CAFFEINE_OK' ||
@@ -153,7 +181,7 @@ bool _isFlightContext(ActionBlock block) {
   return block.contextEnv == 'IN_FLIGHT' || block.contextEnv == 'TAKEOFF_LANDING';
 }
 
-/// One day-clipped piece of a primary block, in projected minutes-of-day.
+/// One day-clipped piece of an interval block, in projected minutes-of-day.
 final class _Portion {
   const new({
     required this.block,
@@ -172,8 +200,8 @@ final class _Portion {
 
 /// Portions of [block] clipped to projected day bounds. Edges are
 /// projected per-instant (AUTO interpolation included); an inverted
-/// projection collapses to a single zero-width portion on the start day,
-/// which the renderer clamps via [clampSegmentExtent].
+/// projection collapses to a single zero-height portion on the start day,
+/// which the renderer clamps via [clampVerticalSegmentExtent].
 List<({String dayKey, _Portion portion})> _portionsForBlock(
   ActionBlock block,
   DisplayTzMode mode,
@@ -183,11 +211,6 @@ List<({String dayKey, _Portion portion})> _portionsForBlock(
   final end = displayDateTime(block.endUtcMs, mode, legs);
   final startMin = displayMinutesOfDay(start);
   if (!end.isAfter(start)) {
-    // Inverted projection (westbound AUTO warp): keep the end as absolute
-    // minutes relative to the START day's projected midnight — negative
-    // when the projected end falls on the previous day — so the renderer
-    // clamp (2dp at max(startX, previousEndX)) fires for date-crossing
-    // inversions too, not only same-day ones (§5a.2).
     final startDayStart = DateTime.utc(start.year, start.month, start.day);
     final endMinFromStartDay =
         end.difference(startDayStart).inMilliseconds / Duration.millisecondsPerMinute;
@@ -209,7 +232,7 @@ List<({String dayKey, _Portion portion})> _portionsForBlock(
   final portions = <({String dayKey, _Portion portion})>[];
   for (var i = 0; i <= dayCount; i++) {
     final portionStart = i == 0 ? startMin : 0.0;
-    final portionEnd = i == dayCount ? displayMinutesOfDay(end) : 1440.0;
+    final portionEnd = i == dayCount ? displayMinutesOfDay(end) : _minutesPerDay;
     if (portionEnd <= portionStart) {
       continue;
     }
@@ -227,13 +250,23 @@ List<({String dayKey, _Portion portion})> _portionsForBlock(
   return portions;
 }
 
-/// One rendered day row's data: its portions and overlay markers.
+/// One rendered vertical day section's data: primary bars, avoid-light
+/// bars, caffeine intervals, and point markers.
 final class _DayData {
-  const new({required this.key, required this.date, required this.portions, required this.markers});
+  const new({
+    required this.key,
+    required this.date,
+    required this.primaryPortions,
+    required this.avoidPortions,
+    required this.caffeinePortions,
+    required this.markers,
+  });
 
   final String key;
   final DateTime date;
-  final List<_Portion> portions;
+  final List<_Portion> primaryPortions;
+  final List<_Portion> avoidPortions;
+  final List<_Portion> caffeinePortions;
   final List<ActionBlock> markers;
 }
 
@@ -259,20 +292,44 @@ String _dayLabel(DateTime date, DisplayTzMode mode) {
   return '$weekday ${date.day} $month · ${mode.dbValue}';
 }
 
+int _comparePortions(_Portion a, _Portion b) {
+  final byStart = a.startMin.compareTo(b.startMin);
+  return byStart != 0 ? byStart : a.block.id.compareTo(b.block.id);
+}
+
+List<_Portion> _sortedPortions(List<_Portion>? list) {
+  if (list == null || list.isEmpty) {
+    return const [];
+  }
+  return [...list]..sort(_comparePortions);
+}
+
 List<_DayData> _buildDays(List<ActionBlock> blocks, DisplayTzMode mode, List<LegSpan> legs) {
-  final portionsByDay = <String, List<_Portion>>{};
+  final primaryByDay = <String, List<_Portion>>{};
+  final avoidByDay = <String, List<_Portion>>{};
+  final caffeineByDay = <String, List<_Portion>>{};
   final markersByDay = <String, List<ActionBlock>>{};
   for (final block in blocks) {
-    if (_isMarkerBlock(block)) {
+    if (block.actionType == 'CAFFEINE_OK') {
+      for (final entry in _portionsForBlock(block, mode, legs)) {
+        caffeineByDay.putIfAbsent(entry.dayKey, () => []).add(entry.portion);
+      }
+    } else if (_isMarkerBlock(block)) {
       final key = formatDisplayDateKey(displayDateTime(block.startUtcMs, mode, legs));
       markersByDay.putIfAbsent(key, () => []).add(block);
     } else if (block.priority == 1) {
+      final target = block.actionType == 'AVOID_LIGHT' ? avoidByDay : primaryByDay;
       for (final entry in _portionsForBlock(block, mode, legs)) {
-        portionsByDay.putIfAbsent(entry.dayKey, () => []).add(entry.portion);
+        target.putIfAbsent(entry.dayKey, () => []).add(entry.portion);
       }
     }
   }
-  final keys = {...portionsByDay.keys, ...markersByDay.keys}.toList()..sort();
+  final keys = {
+    ...primaryByDay.keys,
+    ...avoidByDay.keys,
+    ...caffeineByDay.keys,
+    ...markersByDay.keys,
+  }.toList()..sort();
   return [
     for (final key in keys)
       _DayData(
@@ -282,22 +339,18 @@ List<_DayData> _buildDays(List<ActionBlock> blocks, DisplayTzMode mode, List<Leg
           int.parse(key.substring(5, 7)),
           int.parse(key.substring(8, 10)),
         ),
-        portions: (portionsByDay[key] ?? const [])
-          ..sort((a, b) {
-            final byStart = a.startMin.compareTo(b.startMin);
-            return byStart != 0 ? byStart : a.block.id.compareTo(b.block.id);
-          }),
+        primaryPortions: _sortedPortions(primaryByDay[key]),
+        avoidPortions: _sortedPortions(avoidByDay[key]),
+        caffeinePortions: _sortedPortions(caffeineByDay[key]),
         markers: markersByDay[key] ?? const [],
       ),
   ];
 }
 
-/// Timeshifter-style visual day-bar plan (design §3): one 24 h row per
-/// projected local day, priority-1 segments clipped to day bounds,
-/// priority-2 overlay markers (caffeine/melatonin), a flight glyph at
-/// flight-context segment starts, and a now-line with past-dim on the
-/// today row. Refreshes once a minute from the injected
-/// [nowUtcMsProvider] clock while mounted.
+/// Timeshifter-style vertical composable timeline: one 24 h vertical track
+/// per projected local day, parallel columns for primary activity (sun/moon),
+/// avoid-light, caffeine zones, and melatonin ideal-time pills to the right,
+/// with a horizontal now-line that auto-scrolls into view on load.
 class PlanVisual extends ConsumerStatefulWidget {
   const new({
     required this.blocks,
@@ -315,9 +368,9 @@ class PlanVisual extends ConsumerStatefulWidget {
   final int nowUtcMs;
   final void Function(ActionBlock) onTapBlock;
 
-  /// Shrink-wraps the internal list so an outer scroll view can own
-  /// scrolling (used by the timeline screen, which scrolls NowView +
-  /// plan together); standalone use scrolls internally.
+  /// When true, disables internal scrolling for embedding inside an outer
+  /// scroll view; standalone and TimelineScreen Visual mode keep false so
+  /// this widget owns scrolling and auto-scrolls to the current time.
   final bool shrinkWrap;
 
   @override
@@ -327,6 +380,8 @@ class PlanVisual extends ConsumerStatefulWidget {
 class _PlanVisualState extends ConsumerState<PlanVisual> {
   late int _nowMs;
   Timer? _timer;
+  final ScrollController _scrollController = ScrollController();
+  bool _didAutoScroll = false;
 
   @override
   void initState() {
@@ -337,6 +392,7 @@ class _PlanVisualState extends ConsumerState<PlanVisual> {
         setState(() => _nowMs = ref.read(nowUtcMsProvider)());
       }
     });
+    _scheduleAutoScroll();
   }
 
   @override
@@ -345,12 +401,52 @@ class _PlanVisualState extends ConsumerState<PlanVisual> {
     if (oldWidget.nowUtcMs != widget.nowUtcMs) {
       _nowMs = widget.nowUtcMs;
     }
+    if ((oldWidget.blocks.isEmpty && widget.blocks.isNotEmpty) || oldWidget.mode != widget.mode) {
+      _didAutoScroll = false;
+      _scheduleAutoScroll();
+    }
   }
 
   @override
   void dispose() {
     _timer?.cancel();
+    _scrollController.dispose();
     super.dispose();
+  }
+
+  void _scheduleAutoScroll() {
+    if (widget.shrinkWrap || widget.blocks.isEmpty || _didAutoScroll) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollController.hasClients || _didAutoScroll) {
+        return;
+      }
+      _didAutoScroll = true;
+      final days = _buildDays(widget.blocks, widget.mode, widget.legs);
+      if (days.isEmpty) {
+        return;
+      }
+      final nowDate = displayDateTime(_nowMs, widget.mode, widget.legs);
+      final nowKey = formatDisplayDateKey(nowDate);
+      final nowMinutes = displayMinutesOfDay(nowDate);
+      final maxScroll = _scrollController.position.maxScrollExtent;
+      final viewport = _scrollController.position.viewportDimension;
+      const dayStride = _dayHeaderHeight + _dayTrackHeight + _dayBottomSpacing;
+
+      final dayIndex = days.indexWhere((d) => d.key == nowKey);
+      final double rawTarget;
+      if (dayIndex >= 0) {
+        final nowY = nowMinutes / _minutesPerDay * _dayTrackHeight;
+        final absNowY = 8 + dayIndex * dayStride + _dayHeaderHeight + nowY;
+        rawTarget = absNowY - viewport * 0.25;
+      } else if (nowKey.compareTo(days.first.key) < 0) {
+        rawTarget = 0;
+      } else {
+        rawTarget = maxScroll;
+      }
+      _scrollController.jumpTo(rawTarget.clamp(0.0, maxScroll));
+    });
   }
 
   @override
@@ -359,24 +455,30 @@ class _PlanVisualState extends ConsumerState<PlanVisual> {
     final nowDate = displayDateTime(_nowMs, widget.mode, widget.legs);
     final nowKey = formatDisplayDateKey(nowDate);
     final nowMinutes = displayMinutesOfDay(nowDate);
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final day in days)
+          _DaySection(
+            day: day,
+            zoneLabel: _dayLabel(day.date, widget.mode),
+            nowMinutes: day.key == nowKey ? nowMinutes : null,
+            mode: widget.mode,
+            legs: widget.legs,
+            onTapBlock: widget.onTapBlock,
+          ),
+        const _PlanLegend(),
+      ],
+    );
     return Semantics(
       identifier: 'plan_visual_grid',
-      child: ListView(
-        shrinkWrap: widget.shrinkWrap,
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-        children: [
-          for (final day in days)
-            _DaySection(
-              day: day,
-              zoneLabel: _dayLabel(day.date, widget.mode),
-              nowMinutes: day.key == nowKey ? nowMinutes : null,
-              mode: widget.mode,
-              legs: widget.legs,
-              onTapBlock: widget.onTapBlock,
+      child: widget.shrinkWrap
+          ? Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 16), child: content)
+          : SingleChildScrollView(
+              controller: _scrollController,
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+              child: content,
             ),
-          const _PlanLegend(),
-        ],
-      ),
     );
   }
 }
@@ -400,17 +502,23 @@ class _DaySection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.only(bottom: _dayBottomSpacing),
       child: Semantics(
         identifier: 'plan_visual_day_${day.key}',
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(zoneLabel, style: Theme.of(context).textTheme.titleSmall),
-            const SizedBox(height: 4),
+            SizedBox(
+              height: _dayHeaderHeight,
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(zoneLabel, style: theme.textTheme.titleSmall),
+              ),
+            ),
             LayoutBuilder(
-              builder: (context, constraints) => _DayTrack(
+              builder: (context, constraints) => _VerticalDayTrack(
                 day: day,
                 trackWidth: constraints.maxWidth,
                 nowMinutes: nowMinutes,
@@ -419,7 +527,6 @@ class _DaySection extends StatelessWidget {
                 onTapBlock: onTapBlock,
               ),
             ),
-            const _HourTicks(),
           ],
         ),
       ),
@@ -427,38 +534,52 @@ class _DaySection extends StatelessWidget {
   }
 }
 
-class _HourTicks extends StatelessWidget {
-  const new();
+/// Column geometry computed from total available track width.
+final class _ColumnLayout {
+  const new({
+    required this.primaryLeft,
+    required this.primaryWidth,
+    required this.avoidLeft,
+    required this.avoidWidth,
+    required this.caffeineLeft,
+    required this.caffeineWidth,
+    required this.melatoninLeft,
+    required this.melatoninWidth,
+  });
 
-  @override
-  Widget build(BuildContext context) {
-    const ticks = ['00', '06', '12', '18', '24'];
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final width = constraints.maxWidth;
-        return SizedBox(
-          height: 16,
-          child: Stack(
-            children: [
-              for (var i = 0; i < ticks.length; i++)
-                Positioned(
-                  left: math.min(width * i / 4, width - 20),
-                  width: 20,
-                  child: Text(
-                    ticks[i],
-                    textAlign: TextAlign.center,
-                    style: Theme.of(context).textTheme.labelSmall,
-                  ),
-                ),
-            ],
-          ),
-        );
-      },
-    );
-  }
+  final double primaryLeft;
+  final double primaryWidth;
+  final double avoidLeft;
+  final double avoidWidth;
+  final double caffeineLeft;
+  final double caffeineWidth;
+  final double melatoninLeft;
+  final double melatoninWidth;
 }
 
-class _DayTrack extends StatelessWidget {
+_ColumnLayout _computeColumnLayout(double trackWidth) {
+  final usable = math.max(0, trackWidth - _gutterWidth - 3 * _colGap);
+  final primaryW = usable * 0.37;
+  final avoidW = usable * 0.21;
+  final caffeineW = usable * 0.21;
+  final melatoninW = usable * 0.21;
+  const primaryL = _gutterWidth;
+  final avoidL = primaryL + primaryW + _colGap;
+  final caffeineL = avoidL + avoidW + _colGap;
+  final melatoninL = caffeineL + caffeineW + _colGap;
+  return _ColumnLayout(
+    primaryLeft: primaryL,
+    primaryWidth: primaryW,
+    avoidLeft: avoidL,
+    avoidWidth: avoidW,
+    caffeineLeft: caffeineL,
+    caffeineWidth: caffeineW,
+    melatoninLeft: melatoninL,
+    melatoninWidth: melatoninW,
+  );
+}
+
+class _VerticalDayTrack extends StatelessWidget {
   const new({
     required this.day,
     required this.trackWidth,
@@ -475,44 +596,80 @@ class _DayTrack extends StatelessWidget {
   final List<LegSpan> legs;
   final void Function(ActionBlock) onTapBlock;
 
-  double _xFor(double minutes) => minutes / 1440 * trackWidth;
+  double _yFor(double minutes) => minutes / _minutesPerDay * _dayTrackHeight;
 
-  List<Widget> _segmentWidgets(BuildContext context) {
+  List<Widget> _hourGridWidgets(BuildContext context) {
+    final theme = Theme.of(context);
+    final dividerColor = theme.colorScheme.outlineVariant.withValues(alpha: 0.45);
     final widgets = <Widget>[];
-    var previousEndX = 0.0;
-    for (final portion in day.portions) {
-      final extent = clampSegmentExtent(
-        startX: _xFor(portion.startMin),
-        endX: _xFor(portion.endMin),
-        previousEndX: previousEndX,
-        trackWidth: trackWidth,
-      );
-      widgets.add(
-        Positioned(
-          left: extent.left,
-          top: 12,
-          width: extent.width,
-          height: 32,
-          child: _Segment(
-            block: portion.block,
-            mode: mode,
-            legs: legs,
-            onTap: () => onTapBlock(portion.block),
+    for (var h = 0; h <= 24; h += 3) {
+      final y = (h / _hoursPerDay * _dayTrackHeight).clamp(0.0, _dayTrackHeight);
+      final label = h.toString().padLeft(2, '0');
+      final labelTop = h == 24 ? _dayTrackHeight - 14 : math.max<double>(0, y - 7);
+      widgets
+        ..add(
+          Positioned(
+            left: 0,
+            top: labelTop,
+            width: _gutterWidth - 8,
+            child: Text(
+              label,
+              textAlign: TextAlign.right,
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
           ),
-        ),
-      );
-      previousEndX = math.max(previousEndX, extent.left + extent.width);
+        )
+        ..add(
+          Positioned(
+            left: _gutterWidth,
+            right: 0,
+            top: y,
+            height: 1,
+            child: Container(color: dividerColor),
+          ),
+        );
     }
     return widgets;
   }
 
-  List<Widget> _flightWidgets(BuildContext context) {
+  List<Widget> _portionColumnWidgets({
+    required List<_Portion> portions,
+    required double left,
+    required double width,
+    required Widget Function(_Portion portion, double height) builder,
+  }) {
+    final widgets = <Widget>[];
+    var previousEndY = 0.0;
+    for (final portion in portions) {
+      final extent = clampVerticalSegmentExtent(
+        startY: _yFor(portion.startMin),
+        endY: _yFor(portion.endMin),
+        previousEndY: previousEndY,
+        trackHeight: _dayTrackHeight,
+      );
+      widgets.add(
+        Positioned(
+          left: left,
+          top: extent.top,
+          width: width,
+          height: extent.height,
+          child: builder(portion, extent.height),
+        ),
+      );
+      previousEndY = math.max(previousEndY, extent.top + extent.height);
+    }
+    return widgets;
+  }
+
+  List<Widget> _flightWidgets(BuildContext context, _ColumnLayout cols) {
     return [
-      for (final portion in day.portions)
+      for (final portion in [...day.primaryPortions, ...day.avoidPortions])
         if (portion.containsStart && _isFlightContext(portion.block))
           Positioned(
-            left: math.min(_xFor(portion.startMin), math.max(0, trackWidth - 20)),
-            top: 0,
+            left: cols.primaryLeft + math.max(0, cols.primaryWidth - 20),
+            top: math.min(_yFor(portion.startMin) + 2, math.max(0, _dayTrackHeight - 20)),
             width: 20,
             height: 20,
             child: Icon(
@@ -524,23 +681,49 @@ class _DayTrack extends StatelessWidget {
     ];
   }
 
-  List<Widget> _markerWidgets(BuildContext context) {
-    return [
-      for (final marker in day.markers)
-        Positioned(
-          left: math.min(
-            math.max(
-              _xFor(displayMinutesOfDay(displayDateTime(marker.startUtcMs, mode, legs))) - 12,
-              0,
+  List<Widget> _markerWidgets(BuildContext context, _ColumnLayout cols) {
+    final widgets = <Widget>[];
+    for (final marker in day.markers) {
+      final min = displayMinutesOfDay(displayDateTime(marker.startUtcMs, mode, legs));
+      final y = _yFor(min);
+      if (marker.actionType == 'CAFFEINE_CUTOFF') {
+        final top = (y - 12).clamp(0.0, _dayTrackHeight - 24);
+        widgets.add(
+          Positioned(
+            left: cols.caffeineLeft,
+            top: top,
+            width: cols.caffeineWidth,
+            height: 24,
+            child: _CutoffMarker(
+              block: marker,
+              mode: mode,
+              legs: legs,
+              onTap: () => onTapBlock(marker),
             ),
-            math.max(0, trackWidth - 24),
           ),
-          top: 16,
-          width: 24,
-          height: 24,
-          child: _Marker(block: marker, mode: mode, legs: legs, onTap: () => onTapBlock(marker)),
-        ),
-    ];
+        );
+      } else if (marker.actionType == 'MELATONIN') {
+        final top = (y - _melatoninZoneHeight / 2).clamp(
+          0.0,
+          _dayTrackHeight - _melatoninZoneHeight,
+        );
+        widgets.add(
+          Positioned(
+            left: cols.melatoninLeft,
+            top: top,
+            width: cols.melatoninWidth,
+            height: _melatoninZoneHeight,
+            child: _MelatoninZone(
+              block: marker,
+              mode: mode,
+              legs: legs,
+              onTap: () => onTapBlock(marker),
+            ),
+          ),
+        );
+      }
+    }
+    return widgets;
   }
 
   List<Widget> _overlayWidgets(BuildContext context) {
@@ -549,26 +732,41 @@ class _DayTrack extends StatelessWidget {
       return const [];
     }
     final scheme = Theme.of(context).colorScheme;
-    final nowX = _xFor(minutes);
+    final nowY = _yFor(minutes);
     return [
       Positioned(
-        left: 0,
-        top: 12,
-        width: nowX,
-        height: 32,
+        left: _gutterWidth,
+        right: 0,
+        top: 0,
+        height: nowY,
         child: Semantics(
           identifier: 'plan_past_dim',
           child: Container(color: scheme.scrim.withValues(alpha: 0.25)),
         ),
       ),
       Positioned(
-        left: nowX - 1,
-        top: 0,
-        width: 2,
-        height: 56,
+        left: _gutterWidth,
+        right: 0,
+        top: (nowY - 1).clamp(0.0, _dayTrackHeight - 2),
+        height: 2,
         child: Semantics(
           identifier: 'plan_now_line',
           child: Container(decoration: BoxDecoration(color: scheme.error)),
+        ),
+      ),
+      Positioned(
+        left: 2,
+        top: (nowY - 9).clamp(0.0, _dayTrackHeight - 18),
+        width: _gutterWidth - 6,
+        height: 18,
+        child: Container(
+          alignment: Alignment.center,
+          decoration: BoxDecoration(color: scheme.error, borderRadius: BorderRadius.circular(4)),
+          child: Text(
+            'NOW',
+            style: Theme.of(context).textTheme.labelSmall
+                ?.copyWith(color: scheme.onError, fontSize: 9, fontWeight: FontWeight.bold),
+          ),
         ),
       ),
     ];
@@ -576,40 +774,87 @@ class _DayTrack extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final cols = _computeColumnLayout(trackWidth);
     final scheme = Theme.of(context).colorScheme;
-    return SizedBox(
-      height: 56,
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          Positioned(
-            left: 0,
-            right: 0,
-            top: 12,
-            height: 32,
-            child: Container(
-              decoration: BoxDecoration(
-                color: scheme.surfaceContainerHighest,
-                borderRadius: BorderRadius.circular(6),
+    return Semantics(
+      identifier: 'plan_visual_track_${day.key}',
+      child: SizedBox(
+        height: _dayTrackHeight,
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Positioned(
+              left: _gutterWidth,
+              right: 0,
+              top: 0,
+              bottom: 0,
+              child: Container(
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainerHighest.withValues(alpha: 0.5),
+                  borderRadius: BorderRadius.circular(8),
+                ),
               ),
             ),
-          ),
-          ..._segmentWidgets(context),
-          ..._overlayWidgets(context),
-          ..._flightWidgets(context),
-          ..._markerWidgets(context),
-        ],
+            ..._hourGridWidgets(context),
+            ..._portionColumnWidgets(
+              portions: day.primaryPortions,
+              left: cols.primaryLeft,
+              width: cols.primaryWidth,
+              builder: (p, h) => _Segment(
+                block: p.block,
+                mode: mode,
+                legs: legs,
+                barHeight: h,
+                onTap: () => onTapBlock(p.block),
+              ),
+            ),
+            ..._portionColumnWidgets(
+              portions: day.avoidPortions,
+              left: cols.avoidLeft,
+              width: cols.avoidWidth,
+              builder: (p, h) => _Segment(
+                block: p.block,
+                mode: mode,
+                legs: legs,
+                barHeight: h,
+                onTap: () => onTapBlock(p.block),
+              ),
+            ),
+            ..._portionColumnWidgets(
+              portions: day.caffeinePortions,
+              left: cols.caffeineLeft,
+              width: cols.caffeineWidth,
+              builder: (p, h) => _CaffeineZone(
+                block: p.block,
+                mode: mode,
+                legs: legs,
+                barHeight: h,
+                onTap: () => onTapBlock(p.block),
+              ),
+            ),
+            ..._overlayWidgets(context),
+            ..._flightWidgets(context, cols),
+            ..._markerWidgets(context, cols),
+          ],
+        ),
       ),
     );
   }
 }
 
 class _Segment extends StatelessWidget {
-  const new({required this.block, required this.mode, required this.legs, required this.onTap});
+  const new({
+    required this.block,
+    required this.mode,
+    required this.legs,
+    required this.barHeight,
+    required this.onTap,
+  });
 
   final ActionBlock block;
   final DisplayTzMode mode;
   final List<LegSpan> legs;
+  final double barHeight;
   final VoidCallback onTap;
 
   String get _label {
@@ -618,9 +863,42 @@ class _Segment extends StatelessWidget {
     return '${planActionLabel(block.actionType)} $start–$end';
   }
 
+  Widget _contentOverlay(BuildContext context, Color onColor) {
+    if (barHeight < 20) {
+      return const SizedBox.shrink();
+    }
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Icon(planActionIcon(block.actionType), size: 14, color: onColor),
+              if (barHeight >= 30) ...[
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Text(
+                    planActionLabel(block.actionType),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.labelSmall
+                        ?.copyWith(color: onColor, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _fill(BuildContext context) {
     final theme = Theme.of(context);
     final brightness = theme.brightness;
+    final onColor = planActionOnColor(block.actionType, brightness);
     if (block.actionType == 'AVOID_LIGHT') {
       final hatchColor = brightness == Brightness.dark
           ? Colors.white.withValues(alpha: 0.55)
@@ -631,6 +909,7 @@ class _Segment extends StatelessWidget {
           Positioned.fill(
             child: CustomPaint(painter: AvoidHatchPainter(color: hatchColor)),
           ),
+          _contentOverlay(context, onColor),
         ],
       );
     }
@@ -639,15 +918,17 @@ class _Segment extends StatelessWidget {
         decoration: BoxDecoration(
           color: Colors.transparent,
           border: Border.all(color: theme.colorScheme.outline),
-          borderRadius: BorderRadius.circular(4),
+          borderRadius: BorderRadius.circular(6),
         ),
+        child: _contentOverlay(context, theme.colorScheme.onSurfaceVariant),
       );
     }
     return Container(
       decoration: BoxDecoration(
         color: planActionColor(block.actionType, brightness),
-        borderRadius: BorderRadius.circular(4),
+        borderRadius: BorderRadius.circular(6),
       ),
+      child: _contentOverlay(context, onColor),
     );
   }
 
@@ -661,13 +942,79 @@ class _Segment extends StatelessWidget {
       child: GestureDetector(
         onTap: onTap,
         behavior: HitTestBehavior.opaque,
-        child: ClipRRect(borderRadius: BorderRadius.circular(4), child: _fill(context)),
+        child: ClipRRect(borderRadius: BorderRadius.circular(6), child: _fill(context)),
       ),
     );
   }
 }
 
-class _Marker extends StatelessWidget {
+class _CaffeineZone extends StatelessWidget {
+  const new({
+    required this.block,
+    required this.mode,
+    required this.legs,
+    required this.barHeight,
+    required this.onTap,
+  });
+
+  final ActionBlock block;
+  final DisplayTzMode mode;
+  final List<LegSpan> legs;
+  final double barHeight;
+  final VoidCallback onTap;
+
+  String get _label {
+    final at = formatDisplayTimeOfDay(displayDateTime(block.startUtcMs, mode, legs));
+    return '${planActionLabel(block.actionType)} ${block.id} $at';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      identifier: 'plan_marker_${block.id}',
+      label: _label,
+      button: true,
+      onTap: onTap,
+      child: GestureDetector(
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+          decoration: BoxDecoration(
+            color: planCaffeineColor.withValues(alpha: 0.16),
+            border: Border.all(color: planCaffeineColor, width: 1.5),
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: barHeight < 20
+              ? const SizedBox.shrink()
+              : Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Icon(Icons.coffee, size: 14, color: planCaffeineColor),
+                    if (barHeight >= 34) ...[
+                      const SizedBox(width: 2),
+                      Expanded(
+                        child: Text(
+                          'Caf OK',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                            color: planCaffeineColor,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CutoffMarker extends StatelessWidget {
   const new({required this.block, required this.mode, required this.legs, required this.onTap});
 
   final ActionBlock block;
@@ -680,30 +1027,94 @@ class _Marker extends StatelessWidget {
     return '${planActionLabel(block.actionType)} ${block.id} $at';
   }
 
-  Widget _icon(BuildContext context) {
-    return switch (block.actionType) {
-      'CAFFEINE_OK' => const Icon(Icons.coffee, color: planCaffeineColor),
-      'CAFFEINE_CUTOFF' => Stack(
-        children: [
-          const Icon(Icons.coffee_outlined, color: planCaffeineColor),
-          CustomPaint(
-            painter: CoffeeSlashPainter(color: Theme.of(context).colorScheme.error),
-            size: const Size(24, 24),
-          ),
-        ],
-      ),
-      _ => Icon(Icons.medication, color: Theme.of(context).colorScheme.primary),
-    };
-  }
-
   @override
   Widget build(BuildContext context) {
+    final errorColor = Theme.of(context).colorScheme.error;
     return Semantics(
       identifier: 'plan_marker_${block.id}',
       label: _label,
       button: true,
       onTap: onTap,
-      child: GestureDetector(onTap: onTap, behavior: HitTestBehavior.opaque, child: _icon(context)),
+      child: GestureDetector(
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: Row(
+          children: [
+            SizedBox(
+              width: 20,
+              height: 20,
+              child: Stack(
+                children: [
+                  const Icon(Icons.coffee_outlined, size: 18, color: planCaffeineColor),
+                  CustomPaint(
+                    painter: CoffeeSlashPainter(color: errorColor),
+                    size: const Size(18, 18),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 2),
+            Expanded(child: Container(height: 2, color: errorColor)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MelatoninZone extends StatelessWidget {
+  const new({required this.block, required this.mode, required this.legs, required this.onTap});
+
+  final ActionBlock block;
+  final DisplayTzMode mode;
+  final List<LegSpan> legs;
+  final VoidCallback onTap;
+
+  String get _label {
+    final at = formatDisplayTimeOfDay(displayDateTime(block.startUtcMs, mode, legs));
+    return '${planActionLabel(block.actionType)} ${block.id} $at';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final dose = block.doseMgMin;
+    final text = dose != null ? '${dose.toStringAsFixed(1)}mg' : 'Mel';
+    return Semantics(
+      identifier: 'plan_marker_${block.id}',
+      label: _label,
+      button: true,
+      onTap: onTap,
+      child: GestureDetector(
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+          decoration: BoxDecoration(
+            color: scheme.primaryContainer.withValues(alpha: 0.9),
+            border: Border.all(color: scheme.primary, width: 1.5),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.medication, size: 14, color: scheme.primary),
+              const SizedBox(width: 2),
+              Expanded(
+                child: Text(
+                  text,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: scheme.onPrimaryContainer,
+                    fontSize: 10,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
