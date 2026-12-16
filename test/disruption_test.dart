@@ -558,7 +558,8 @@ void main() {
       expect(currents.map((p) => p.segmentType), ['OUTBOUND']);
     });
 
-    test('inserting a rerouted leg replans with it while preserving the past', () async {
+    test('inserting a rerouted leg that changes destination regenerates fresh on sleep policy '
+        'mismatch', () async {
       clockMs = preTripMs;
       final trip = await makeTrip(legs: [mustLeg()]);
       final first = await makeController().generate(trip.id);
@@ -571,6 +572,7 @@ void main() {
       final reroute = rerouteLeg();
       final newLegs = [rollback[0], LegUpsert(legOrder: 1, resolved: reroute)];
 
+      var mismatchConfirmed = false;
       final outcome = await persistAndReplanDisruption(
         tripRepository: TripRepository(db),
         planController: makeController(),
@@ -578,9 +580,17 @@ void main() {
         newLegs: newLegs,
         rollbackLegs: rollback,
         settings: settings,
-        onPriorMismatch: () async => fail('insert must not mismatch the prior plan'),
+        onPriorMismatch: () async {
+          mismatchConfirmed = true;
+          return true;
+        },
       );
       expect(outcome, isNotNull);
+      // The destination change flips the target-shift ramp, so prior-prefix
+      // SLEEP slots violate the new hard sleep-opportunity policy; the
+      // disruption flow must route through fresh regeneration from now
+      // instead of grandfathering the unsafe prefix (design §5.8/§9).
+      expect(mismatchConfirmed, isTrue);
 
       final stored = await TripRepository(db).getLegsForTrip(trip.id);
       expect(stored, hasLength(2));
@@ -588,7 +598,7 @@ void main() {
       expect(stored[1].destIata, 'JFK');
 
       final afterBlocks = await currentBlocks(trip.id);
-      expect(pastBlockKeys(afterBlocks, clockMs), pastBefore);
+      expect(afterBlocks.any((b) => b.startUtcMs < clockMs), isFalse);
       expect(
         afterBlocks.any(
           (b) =>

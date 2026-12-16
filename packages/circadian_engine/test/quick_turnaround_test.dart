@@ -6,6 +6,12 @@ import 'package:test/test.dart';
 const _slotMs = 1800000;
 const _hourMs = 3600000;
 
+const _permissiveSleepBudget = SleepBudget(
+  targetSleepMin: 480,
+  maxContinuousSleepSlots: 19,
+  maxRolling24hSleepSlots: 20,
+);
+
 int _ms(DateTime t) => t.millisecondsSinceEpoch;
 
 FlightLegUtc _leg(String o, String d, DateTime dep, DateTime arr, int doff, int aoff) =>
@@ -492,11 +498,20 @@ void main() {
         ActionType.avoidLight,
       ];
       final contexts = List.filled(5, ContextEnv.groundNight);
-      final unblocked = PostPass.smoothPrimary(actions: actions, contexts: contexts);
+      final unblocked = PostPass.smoothPrimary(
+        actions: actions,
+        contexts: contexts,
+        sleepAllowed: List.filled(5, true),
+        inSleepOpportunity: List.filled(5, true),
+        sleepBudget: _permissiveSleepBudget,
+      );
       expect(unblocked[2], ActionType.sleep);
       final blocked = PostPass.smoothPrimary(
         actions: actions,
         contexts: contexts,
+        sleepAllowed: List.filled(5, true),
+        inSleepOpportunity: List.filled(5, true),
+        sleepBudget: _permissiveSleepBudget,
         sleepBlockedSlots: {2},
       );
       expect(blocked[2], ActionType.avoidLight);
@@ -527,6 +542,9 @@ void main() {
         contexts: contexts,
         slotStartsMs: starts,
         sleepPressureAtSlotStart: s,
+        sleepAllowed: List.filled(10, true),
+        inSleepOpportunity: List.filled(10, true),
+        sleepBudget: _permissiveSleepBudget,
       );
       expect(withNap[4], ActionType.nap);
       final blocked = PostPass.insertNaps(
@@ -534,6 +552,9 @@ void main() {
         contexts: contexts,
         slotStartsMs: starts,
         sleepPressureAtSlotStart: s,
+        sleepAllowed: List.filled(10, true),
+        inSleepOpportunity: List.filled(10, true),
+        sleepBudget: _permissiveSleepBudget,
         sleepBlockedSlots: {4},
       );
       expect(blocked, actions);

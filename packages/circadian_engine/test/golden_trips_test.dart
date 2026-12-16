@@ -95,6 +95,61 @@ void _expectGolden(GoldenFixture fixture, PlanResult actual) {
   }
 }
 
+/// Sleep-sanity guard (design §5.11): every golden plan passes the exported
+/// invariant validator and satisfies the hard continuous/rolling sleep caps,
+/// so a regenerated fixture can never silently freeze a 14-16 h sleep again.
+void _expectGoldenSleepSanity(PlanResult plan, SolverInput input) {
+  validatePlanResult(plan, input);
+  final budget = sleepBudgetForWindow(
+    sleepStartMin: input.profile.sleepStartMin,
+    sleepEndMin: input.profile.sleepEndMin,
+  );
+  final types = _goldenSlotTypes(plan, budget);
+  _expectGoldenContinuousCap(types, budget);
+  _expectGoldenRollingCap(types, budget);
+}
+
+List<ActionType> _goldenSlotTypes(PlanResult plan, SleepBudget budget) {
+  final primaries = plan.blocks.where((b) => b.priority == 1).toList()
+    ..sort((a, b) => a.startUtcMs.compareTo(b.startUtcMs));
+  final types = <ActionType>[];
+  for (final block in primaries) {
+    final durMs = block.endUtcMs - block.startUtcMs;
+    if (block.type == ActionType.sleep) {
+      expect(
+        durMs,
+        lessThanOrEqualTo(budget.maxContinuousSleepMs),
+        reason: 'SLEEP block ${durMs ~/ 60000}min exceeds continuous cap at ${block.startUtcMs}',
+      );
+    }
+    types.addAll(List.filled(durMs ~/ 1800000, block.type));
+  }
+  return types;
+}
+
+void _expectGoldenContinuousCap(List<ActionType> types, SleepBudget budget) {
+  var run = 0;
+  for (final type in types) {
+    run = type == ActionType.sleep ? run + 1 : 0;
+    expect(run, lessThanOrEqualTo(budget.maxContinuousSleepSlots), reason: 'continuous sleep cap');
+  }
+}
+
+void _expectGoldenRollingCap(List<ActionType> types, SleepBudget budget) {
+  bool asleep(ActionType type) => type == ActionType.sleep || type == ActionType.nap;
+  var rolling = 0;
+  for (var i = 0; i < types.length; i++) {
+    rolling += asleep(types[i]) ? 1 : 0;
+    final exiting = i >= 48 && asleep(types[i - 48]);
+    rolling -= exiting ? 1 : 0;
+    expect(
+      rolling,
+      lessThanOrEqualTo(budget.maxRolling24hSleepSlots),
+      reason: 'rolling 24 h sleep cap at slot $i',
+    );
+  }
+}
+
 void _expectBitIdentical(PlanResult a, PlanResult b, String name) {
   expect(a.strategy, b.strategy, reason: name);
   expect(a.blocks.length, b.blocks.length, reason: name);
@@ -117,8 +172,10 @@ void _expectBitIdentical(PlanResult a, PlanResult b, String name) {
 void main() {
   for (final fixture in goldenFixtures) {
     test('golden ${fixture.name} matches frozen schedule exactly', () {
-      final actual = solveTrip(fixture.buildInput()).stitchedPlan;
+      final input = fixture.buildInput();
+      final actual = solveTrip(input).stitchedPlan;
       _expectGolden(fixture, actual);
+      _expectGoldenSleepSanity(actual, input);
     });
 
     test('golden ${fixture.name} is bit-identical across two runs (NFR-07)', () {
