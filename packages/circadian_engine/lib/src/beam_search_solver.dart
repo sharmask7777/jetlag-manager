@@ -276,11 +276,11 @@ void _validateSolverInput(SolverInput input) {
     throw ArgumentError.value(input.preTravelDays, 'preTravelDays', 'must be in [0, 3]');
   }
   final horizonEndMs = effectiveHorizonEndMs(input);
-  if (input.nowUtcMs > horizonEndMs) {
+  if (input.nowUtcMs >= horizonEndMs) {
     throw ArgumentError.value(
       input.nowUtcMs,
       'nowUtcMs',
-      'must not be after the horizon end $horizonEndMs',
+      'must be before the horizon end $horizonEndMs',
     );
   }
 }
@@ -1039,8 +1039,9 @@ int effectiveHorizonStartMs(SolverInput input) {
 /// Exclusive end of the effective solve horizon: seven days after the final
 /// arrival, rounded up to the 30-minute slot grid (design §5.8).
 ///
-/// An input whose `nowUtcMs` lies after this end has no planning horizon left
-/// and is rejected with [ArgumentError] at the [SolverInput] boundary.
+/// An input whose `nowUtcMs` is at or after this end has no planning horizon
+/// left (a fresh clamp would produce zero slots) and is rejected with
+/// [ArgumentError] at the [SolverInput] boundary.
 int effectiveHorizonEndMs(SolverInput input) {
   return _ceilSlot(input.legs.last.arrUtcMs + _horizonPostArrivalDays * _dayMs);
 }

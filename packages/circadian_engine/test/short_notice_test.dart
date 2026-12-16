@@ -169,6 +169,16 @@ void main() {
       expect(() => _input(nowUtcMs: end + 1), throwsArgumentError);
     });
 
+    test('now exactly at horizon end is rejected for fresh and replan paths', () {
+      final end = _ceilSlot(_ms(_arr.add(const Duration(days: 7))));
+      expect(() => solver.solve(_input(nowUtcMs: end)), throwsArgumentError);
+      final prior = solver.solve(_input(nowUtcMs: _ms(_dep.subtract(const Duration(days: 3)))));
+      expect(
+        () => solver.solve(_input(nowUtcMs: end, replanFromNow: true, priorPlan: prior)),
+        throwsArgumentError,
+      );
+    });
+
     test('replan with prior keeps the desired start for freeze semantics', () {
       final prior = solver.solve(_input(nowUtcMs: _ms(_dep.subtract(const Duration(days: 3)))));
       final input = _input(
