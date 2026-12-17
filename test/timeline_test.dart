@@ -688,6 +688,28 @@ void main() {
       expect(inputs[1].replanFromNow, isTrue);
     });
 
+    test('short-notice fresh plan regenerates without a false horizon mismatch', () async {
+      clockMs = depMs - 12 * hourMs;
+      final trip = await makeTrip();
+      final controller = makeController();
+      final first = await controller.generate(trip.id);
+      final firstStart = first.segmented.stitchedPlan.blocks
+          .where((b) => b.priority == 1)
+          .map((b) => b.startUtcMs)
+          .reduce((a, b) => a < b ? a : b);
+      final desired = depMs - 3 * 24 * hourMs;
+      expect(firstStart, greaterThan(desired));
+      expect(first.segmented.stitchedPlan.requestedHorizonStartUtcMs, desired);
+
+      clockMs = depMs - 11 * hourMs;
+      final second = await controller.generate(trip.id);
+      final replannedStart = second.segmented.stitchedPlan.blocks
+          .where((b) => b.priority == 1)
+          .map((b) => b.startUtcMs)
+          .reduce((a, b) => a < b ? a : b);
+      expect(replannedStart, firstStart);
+    });
+
     test('DRAFT trip becomes UPCOMING on first generation', () async {
       final trip = await makeTrip(status: 'DRAFT');
       await makeController().generate(trip.id);

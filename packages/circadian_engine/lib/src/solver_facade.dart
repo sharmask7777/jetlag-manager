@@ -169,6 +169,7 @@ PlanResult _sliceRange(PlanResult whole, int startMs, int endMs, bool isFirst) {
     strategy: whole.strategy,
     solvedDeltaPhiRad: whole.solvedDeltaPhiRad,
     clinicalWarnings: whole.clinicalWarnings,
+    requestedHorizonStartUtcMs: whole.requestedHorizonStartUtcMs,
   );
 }
 

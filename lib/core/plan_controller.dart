@@ -151,6 +151,20 @@ PlanSettings planSettingsFromSnapshotJson(String snapshotJson) {
   );
 }
 
+/// Reads the persisted unclamped requested horizon start (new snapshots);
+/// legacy snapshots return null so replan keeps its previous desired-start
+/// semantics.
+int? requestedHorizonStartFromSnapshotJson(String snapshotJson) {
+  try {
+    final decoded = jsonDecode(snapshotJson);
+    if (decoded is! Map<String, dynamic>) return null;
+    final value = decoded['requested_horizon_start_utc_ms'];
+    return value is int ? value : null;
+  } on Object {
+    return null;
+  }
+}
+
 /// Injectable solver seam: production runs the engine in a background
 /// isolate ([eng.computeTripPlanOffline]); widget tests substitute a canned
 /// result so the fake-async zone never waits on a real isolate.
@@ -508,6 +522,9 @@ final class PlanController {
         blocks: blocks,
         checkpoints: checkpoints,
         strategy: _strategyFor(plans.first.strategy),
+        requestedHorizonStartUtcMs: plans.isEmpty
+            ? null
+            : requestedHorizonStartFromSnapshotJson(plans.first.profileSnapshotJson),
       ),
       rows: rows,
     );
@@ -597,6 +614,7 @@ final class PlanController {
       tzdataVersion: legs.first.tzdataVersion,
       generatedAtMs: now,
       clinicalWarnings: segmented.clinicalWarnings,
+      requestedHorizonStartMs: segmented.stitchedPlan.requestedHorizonStartUtcMs,
     );
     final strategy = segmented.quickTurnaroundEvaluation?.strategy ?? segmented.strategy;
     final locked = trip.status == 'ACTIVE';
@@ -723,6 +741,7 @@ final class PlanController {
     required String tzdataVersion,
     required int generatedAtMs,
     List<String> clinicalWarnings = const [],
+    int? requestedHorizonStartMs,
   }) {
     return jsonEncode({
       'profile': {
@@ -761,6 +780,7 @@ final class PlanController {
       'engine_version': planEngineVersion,
       'tzdata_version': tzdataVersion,
       'generated_at_utc_ms': generatedAtMs,
+      'requested_horizon_start_utc_ms': ?requestedHorizonStartMs,
     });
   }
 

@@ -331,6 +331,7 @@ class PlanResult {
     required this.strategy,
     this.solvedDeltaPhiRad,
     this.clinicalWarnings = const [],
+    this.requestedHorizonStartUtcMs,
   });
 
   final List<ActionBlock> blocks;
@@ -338,6 +339,12 @@ class PlanResult {
   final Strategy strategy;
   final double? solvedDeltaPhiRad;
   final List<String> clinicalWarnings;
+
+  /// Unclamped desired horizon start (`floorSlot(dep - preDays)`) used when
+  /// this plan was generated. Replan uses it with the prior actual start to
+  /// distinguish a short-notice plan clamped to its generation wall-clock
+  /// from a genuine earlier-departure coverage gap.
+  final int? requestedHorizonStartUtcMs;
 }
 
 /// Complete physiological state at one instant.

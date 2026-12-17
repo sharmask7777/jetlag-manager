@@ -213,6 +213,7 @@ PlanResult _relabel(PlanResult plan, Strategy strategy) {
     strategy: strategy,
     solvedDeltaPhiRad: plan.solvedDeltaPhiRad,
     clinicalWarnings: plan.clinicalWarnings,
+    requestedHorizonStartUtcMs: plan.requestedHorizonStartUtcMs,
   );
 }
 

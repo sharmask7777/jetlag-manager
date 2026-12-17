@@ -837,20 +837,81 @@ class HierarchicalCircadianSolver {
     List<EngineState> statesBeforeGuards,
     List<bool> protected,
   ) {
-    var actions = smoothed;
+    return _stabilizeTrimGuards(
+      ctx,
+      List<ActionType>.of(smoothed),
+      doses,
+      statesBeforeGuards,
+      protected,
+    );
+  }
+
+  ({List<ActionType> actions, List<double> doses, List<EngineState> states}) _stabilizeTrimGuards(
+    _BranchContext ctx,
+    List<ActionType> actions,
+    List<double> doses,
+    List<EngineState> states,
+    List<bool> protected,
+  ) {
+    if (ctx.gates.allowPhaseAdvanceLight) {
+      return _singleTrimGuardPass(ctx, actions, doses, states, protected);
+    }
+    var currentActions = actions;
+    var currentDoses = doses;
+    var currentStates = states;
+    for (var round = 0; round <= ctx.slots.length; round++) {
+      final before = List<ActionType>.of(currentActions);
+      final guarded = _enforceGuardsUntilStable(
+        ctx,
+        currentActions,
+        currentDoses,
+        protected,
+        states: currentStates,
+      );
+      currentActions = guarded.actions;
+      currentStates = guarded.states;
+      if (_sameActions(before, currentActions)) {
+        return (actions: currentActions, doses: currentDoses, states: currentStates);
+      }
+      currentActions = _smoothProtectedPipeline(
+        currentActions,
+        ctx.slots,
+        ctx.frozen,
+        ctx.budget,
+        ctx.input,
+        ctx.targetDeltaPhi,
+        ctx.mode,
+        ctx.turnaround,
+        protected,
+      );
+      final refreshed = _refreshGuardedStates(ctx, currentActions, currentDoses, currentStates);
+      currentDoses = refreshed.doses;
+      currentStates = refreshed.states;
+    }
+    return (actions: currentActions, doses: currentDoses, states: currentStates);
+  }
+
+  ({List<ActionType> actions, List<double> doses, List<EngineState> states}) _singleTrimGuardPass(
+    _BranchContext ctx,
+    List<ActionType> actions,
+    List<double> doses,
+    List<EngineState> states,
+    List<bool> protected,
+  ) {
+    final currentActions = actions;
     final changed = _enforcePostDoseGuards(
       ctx.gates,
       ctx.slots,
       ctx.frozen,
-      actions,
-      statesBeforeGuards,
+      currentActions,
+      states,
       ctx.initState,
       ctx.sigma0,
       protected,
     );
-    if (!changed) return (actions: actions, doses: doses, states: statesBeforeGuards);
-    actions = _smoothProtectedPipeline(
-      actions,
+    if (!changed) return (actions: currentActions, doses: doses, states: states);
+    final smoothed = _smoothProtectedPipeline(
+      currentActions,
       ctx.slots,
       ctx.frozen,
       ctx.budget,
@@ -860,12 +921,86 @@ class HierarchicalCircadianSolver {
       ctx.turnaround,
       protected,
     );
+    final refreshed = _refreshGuardedStates(ctx, smoothed, doses, states);
+    return (actions: smoothed, doses: refreshed.doses, states: refreshed.states);
+  }
+
+  ({List<ActionType> actions, List<EngineState> states}) _enforceGuardsUntilStable(
+    _BranchContext ctx,
+    List<ActionType> actions,
+    List<double> doses,
+    List<bool> protected, {
+    required List<EngineState> states,
+  }) {
+    final currentActions = actions;
+    var currentStates = states;
+    for (var iter = 0; iter <= ctx.slots.length; iter++) {
+      final changed = _enforcePostDoseGuards(
+        ctx.gates,
+        ctx.slots,
+        ctx.frozen,
+        currentActions,
+        currentStates,
+        ctx.initState,
+        ctx.sigma0,
+        protected,
+      );
+      if (!changed) return (actions: currentActions, states: currentStates);
+      currentStates = _simulateBranch(ctx, currentActions, doses).states;
+    }
+    return (actions: currentActions, states: currentStates);
+  }
+
+  ({List<double> doses, List<EngineState> states}) _refreshGuardedStates(
+    _BranchContext ctx,
+    List<ActionType> actions,
+    List<double> doses,
+    List<EngineState> states,
+  ) {
     if (!ctx.convergeMelatoninDoses) {
-      final fwd = _simulateBranch(ctx, actions, doses);
-      return (actions: actions, doses: doses, states: fwd.states);
+      return (doses: doses, states: _simulateBranch(ctx, actions, doses).states);
     }
     final reconverged = _convergeMelatoninDoses(ctx, actions, initialDoses: doses);
-    return (actions: actions, doses: reconverged.doses, states: reconverged.states);
+    return (doses: reconverged.doses, states: reconverged.states);
+  }
+
+  static bool _sameActions(List<ActionType> a, List<ActionType> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  ({List<ActionType> actions, List<double> doses, List<EngineState> states}) _stabilizeFinalGuards(
+    _BranchContext ctx,
+    List<ActionType> actions,
+    List<double> doses,
+    List<EngineState> states,
+  ) {
+    var currentActions = actions;
+    var currentDoses = doses;
+    var currentStates = states;
+    final protected = List<bool>.filled(ctx.slots.length, false);
+    for (var round = 0; round <= ctx.slots.length; round++) {
+      final before = List<ActionType>.of(currentActions);
+      final guarded = _enforceGuardsUntilStable(
+        ctx,
+        currentActions,
+        currentDoses,
+        protected,
+        states: currentStates,
+      );
+      currentActions = guarded.actions;
+      currentStates = guarded.states;
+      if (_sameActions(before, currentActions)) {
+        return (actions: currentActions, doses: currentDoses, states: currentStates);
+      }
+      final refreshed = _refreshGuardedStates(ctx, currentActions, currentDoses, currentStates);
+      currentDoses = _dosesWithoutSleep(refreshed.doses, currentActions);
+      currentStates = refreshed.states;
+    }
+    return (actions: currentActions, doses: currentDoses, states: currentStates);
   }
 
   /// Iterates dose placement against the state trajectory that already
@@ -941,7 +1076,7 @@ class HierarchicalCircadianSolver {
     _BranchContext ctx,
     _TrimOutcome best,
   ) {
-    final finalActions = _maybeInsertNaps(
+    var finalActions = _maybeInsertNaps(
       ctx.input,
       ctx.slots,
       ctx.frozen,
@@ -956,6 +1091,12 @@ class HierarchicalCircadianSolver {
       final reconverged = _convergeMelatoninDoses(ctx, finalActions, initialDoses: best.doses);
       finalDoses = _dosesWithoutSleep(reconverged.doses, finalActions);
       firstSim = _simulateBranch(ctx, finalActions, finalDoses);
+    }
+    if (!ctx.gates.allowPhaseAdvanceLight) {
+      final stable = _stabilizeFinalGuards(ctx, finalActions, finalDoses, firstSim.states);
+      finalActions = stable.actions;
+      finalDoses = stable.doses;
+      firstSim = (states: stable.states);
     }
     if (_hasAmplitudeAbort(firstSim.states)) {
       return (mismatchReason: _amplitudeAbortReason, branch: null);
@@ -992,6 +1133,7 @@ class HierarchicalCircadianSolver {
           strategy: _strategyFor(ctx.mode, ctx.targetDeltaPhi),
           solvedDeltaPhiRad: ctx.targetDeltaPhi,
           clinicalWarnings: ctx.gates.warnings,
+          requestedHorizonStartUtcMs: requestedHorizonStartMs(ctx.input),
         ),
       ),
     );

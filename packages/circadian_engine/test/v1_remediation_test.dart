@@ -75,6 +75,87 @@ SolverInput _lhrJfk({ProfileSnapshot? profile}) => SolverInput(
   airportLocations: _locs,
 );
 
+void _checkBipolarNoMelatoninCell(Chronotype chrono, int route, List<String> failures) {
+  const solver = HierarchicalCircadianSolver();
+  const beam = CircadianBeamSolver();
+  final profile = ProfileSnapshot(
+    sleepStartMin: 0,
+    sleepEndMin: 420,
+    chronotype: chrono,
+    ageYears: 35,
+    sex: Sex.female,
+    clinicalScreen: const ClinicalScreen(bipolarHistory: true),
+  );
+  final input = route == 0 ? _blrSfo(profile: profile) : _lhrJfk(profile: profile);
+  for (final (name, solve) in <(String, PlanResult Function())>[
+    ('hierarchical', () => solver.solve(input)),
+    ('beam', () => beam.solve(input)),
+  ]) {
+    try {
+      validatePlanResult(solve(), input);
+    } on Object catch (error) {
+      failures.add('$name route=$route ${chrono.dbValue}: $error');
+    }
+  }
+}
+
+List<String> _runClinicalFreshMatrix({required bool bipolar, required bool blind}) {
+  final failures = <String>[];
+  for (final chrono in Chronotype.values) {
+    for (final sleep in const [(0, 420), (120, 540), (1380, 420)]) {
+      for (final route in const [0, 1]) {
+        for (final pre in const [true, false]) {
+          _checkClinicalFreshCell(
+            chrono: chrono,
+            sleep: sleep,
+            route: route,
+            pre: pre,
+            bipolar: bipolar,
+            blind: blind,
+            failures: failures,
+          );
+        }
+      }
+    }
+  }
+  return failures;
+}
+
+void _checkClinicalFreshCell({
+  required Chronotype chrono,
+  required (int, int) sleep,
+  required int route,
+  required bool pre,
+  required bool bipolar,
+  required bool blind,
+  required List<String> failures,
+}) {
+  const solver = HierarchicalCircadianSolver();
+  const beam = CircadianBeamSolver();
+  final profile = ProfileSnapshot(
+    sleepStartMin: sleep.$1,
+    sleepEndMin: sleep.$2,
+    chronotype: chrono,
+    ageYears: 35,
+    sex: Sex.female,
+    useMelatonin: true,
+    usePreTravel: pre,
+    clinicalScreen: ClinicalScreen(bipolarHistory: bipolar, lightPerception: !blind),
+  );
+  final input = route == 0 ? _blrSfo(profile: profile) : _lhrJfk(profile: profile);
+  for (final (name, solve) in <(String, PlanResult Function())>[
+    ('hierarchical', () => solver.solve(input)),
+    ('beam', () => beam.solve(input)),
+  ]) {
+    try {
+      final plan = solve();
+      validatePlanResult(plan, input);
+    } on Object catch (error) {
+      failures.add('$name route=$route ${chrono.dbValue} ${sleep.$1}-${sleep.$2} pre=$pre: $error');
+    }
+  }
+}
+
 ({List<String> failures, int chronobioticCount}) _runFreshSolveMatrix() {
   final failures = <String>[];
   var chronobioticCount = 0;
@@ -929,6 +1010,26 @@ void main() {
       final result = _runFreshSolveMatrix();
       expect(result.failures, isEmpty, reason: result.failures.take(5).join('\n'));
       expect(result.chronobioticCount, greaterThan(0));
+    });
+
+    test('bipolar fresh solves validate across chronotypes/sleep windows/routes', () {
+      final failures = _runClinicalFreshMatrix(bipolar: true, blind: false);
+      expect(failures, isEmpty, reason: failures.take(5).join('\n'));
+    });
+
+    test('bipolar fresh solves without melatonin validate across chronotypes/routes', () {
+      final failures = <String>[];
+      for (final chrono in Chronotype.values) {
+        for (final route in const [0, 1]) {
+          _checkBipolarNoMelatoninCell(chrono, route, failures);
+        }
+      }
+      expect(failures, isEmpty, reason: failures.take(5).join('\n'));
+    });
+
+    test('blind (lightPerception=false) fresh solves validate across both solvers', () {
+      final failures = _runClinicalFreshMatrix(bipolar: false, blind: true);
+      expect(failures, isEmpty, reason: failures.take(5).join('\n'));
     });
 
     test('frozen legacy null-mode melatonin maps to typed mismatch in both solvers', () {

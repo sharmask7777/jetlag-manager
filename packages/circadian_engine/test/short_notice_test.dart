@@ -286,6 +286,25 @@ void main() {
       }
     });
 
+    test('short-notice fresh plan replans without a horizon gap in both solvers', () {
+      final now = _ms(_dep.subtract(const Duration(hours: 12)));
+      final freshInput = _input(nowUtcMs: now);
+      final replanNow = now + _hourMs;
+      const hierarchical = HierarchicalCircadianSolver();
+      final beamPrior = solver.solve(freshInput);
+      final hierPrior = hierarchical.solve(freshInput);
+      expect(effectiveHorizonStartMs(freshInput), greaterThan(requestedHorizonStartMs(freshInput)));
+      for (final prior in [beamPrior, hierPrior]) {
+        final replanInput = _input(nowUtcMs: replanNow, replanFromNow: true, priorPlan: prior);
+        expect(effectiveHorizonStartMs(replanInput), _primary(prior).first.startUtcMs);
+        final replanned = prior == beamPrior
+            ? solver.solve(replanInput)
+            : hierarchical.solve(replanInput);
+        expect(_primary(replanned).first.startUtcMs, _primary(prior).first.startUtcMs);
+        validatePlanResult(replanned, replanInput);
+      }
+    });
+
     test('replanFromNow with prior keeps frozen past and still solves future', () {
       final prior = solver.solve(_input(nowUtcMs: _ms(_dep.subtract(const Duration(days: 3)))));
       final now = _ms(_dep.add(const Duration(hours: 2)));

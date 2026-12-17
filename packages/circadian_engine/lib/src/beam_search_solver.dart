@@ -660,6 +660,7 @@ class CircadianBeamSolver {
       checkpoints: _checkpoints(specs, path),
       strategy: _strategyFor(specs.target.deltaPhi),
       clinicalWarnings: gates.warnings,
+      requestedHorizonStartUtcMs: requestedHorizonStartMs(input),
     );
   }
 
@@ -691,20 +692,39 @@ class CircadianBeamSolver {
       lockedPrefixSlots: specs.frozen.count,
       sleepBlockedSlots: sleepBlockedSlots,
     );
-    if (!input.profile.useNaps) {
-      return smoothed;
+    final actions = input.profile.useNaps
+        ? PostPass.insertNaps(
+            actions: smoothed,
+            contexts: contexts,
+            slotStartsMs: specs.slotStarts,
+            sleepPressureAtSlotStart: path.sAtSlotStart,
+            sleepAllowed: sleepAllowed,
+            inSleepOpportunity: inSleepOpportunity,
+            sleepBudget: specs.budget,
+            lockedPrefixSlots: specs.frozen.count,
+            sleepBlockedSlots: sleepBlockedSlots,
+          )
+        : smoothed;
+    return _guardBipolarSeekLight(specs, path, actions);
+  }
+
+  List<ActionType> _guardBipolarSeekLight(
+    _Prepared specs,
+    _BeamPath path,
+    List<ActionType> actions,
+  ) {
+    if (specs.slots.every((slot) => slot.allowPhaseAdvanceLight)) {
+      return actions;
     }
-    return PostPass.insertNaps(
-      actions: smoothed,
-      contexts: contexts,
-      slotStartsMs: specs.slotStarts,
-      sleepPressureAtSlotStart: path.sAtSlotStart,
-      sleepAllowed: sleepAllowed,
-      inSleepOpportunity: inSleepOpportunity,
-      sleepBudget: specs.budget,
-      lockedPrefixSlots: specs.frozen.count,
-      sleepBlockedSlots: sleepBlockedSlots,
-    );
+    final result = List<ActionType>.of(actions);
+    for (var i = specs.frozen.count; i < result.length; i++) {
+      if (result[i] != ActionType.seekLight) continue;
+      final startState = i == 0 ? specs.initialState : path.statesAfter[i - 1];
+      if (_stateInAdvanceZone(startState) || _stateInAdvanceZone(path.statesAfter[i])) {
+        result[i] = ActionType.avoidLight;
+      }
+    }
+    return result;
   }
 
   List<ActionBlock> _overlays(
@@ -1033,12 +1053,13 @@ class CircadianBeamSolver {
   }
 
   (int, int) _luxTarget(ActionType action, _Slot slot) {
-    return switch (action) {
+    final (lo, hi) = switch (action) {
       ActionType.seekLight => ((slot.seekLux * 0.8).round(), slot.seekLux.round()),
       ActionType.avoidLight => (slot.avoidFloorLux.round(), slot.avoidLux.round()),
       ActionType.neutral => (slot.neutralLux.round(), slot.neutralLux.round()),
       _ => (0, 0),
     };
+    return (math.min(lo, hi), hi);
   }
 
   String _guidanceFor(ActionType action) {
@@ -1166,7 +1187,7 @@ class CircadianBeamSolver {
   ) {
     var nextSeq = seq;
     for (final action in _allowedActions(parent, slot)) {
-      for (final dose in _doseOptions(input, parent, slot, action)) {
+      for (final dose in _doseOptions(input, specs.target.deltaPhi, parent, slot, action)) {
         final node = _expand(input, specs, osc, parent, slot, action, dose, nextSeq);
         if (node != null) {
           candidates.add(node);
@@ -1195,6 +1216,11 @@ class CircadianBeamSolver {
     final asleep = _isSleepingAction(action);
     final next = _advanceBeamPhysics(input, parent, osc, slot, action, doseMg, asleep);
     if (!_isFiniteState(next) || next.r < 0.45) {
+      return null;
+    }
+    if (action == ActionType.seekLight &&
+        !slot.allowPhaseAdvanceLight &&
+        (_stateInAdvanceZone(parent.state) || _stateInAdvanceZone(next))) {
       return null;
     }
     final extra = frozen
@@ -1283,8 +1309,7 @@ class CircadianBeamSolver {
       (env == ContextEnv.groundDay || env == ContextEnv.airportTransit) ? 0.95 : 0.45;
 
   List<ActionType> _allowedActions(_BeamNode parent, _Slot slot) {
-    final hUntilCbt = ((parent.state.phaseRad - math.pi) % (2 * math.pi)) * 24.0 / (2 * math.pi);
-    final inAdvanceZone = hUntilCbt >= 18.0;
+    final inAdvanceZone = _stateInAdvanceZone(parent.state);
     final seekAllowed = slot.photicEnabled && (slot.allowPhaseAdvanceLight || !inAdvanceZone);
     if (!slot.sleepAllowed || slot.anchorBusinessWake) {
       return seekAllowed
@@ -1296,14 +1321,20 @@ class CircadianBeamSolver {
         : const [ActionType.avoidLight, ActionType.sleep, ActionType.neutral];
   }
 
-  List<double> _doseOptions(SolverInput input, _BeamNode parent, _Slot slot, ActionType action) {
+  List<double> _doseOptions(
+    SolverInput input,
+    double targetDeltaPhi,
+    _BeamNode parent,
+    _Slot slot,
+    ActionType action,
+  ) {
     if (!slot.melatoninClinicallyAllowed) {
       return const [0.0];
     }
     if (action == ActionType.sleep || action == ActionType.nap) {
       return const [0.0];
     }
-    if (!_melatoninEligible(parent, slot)) {
+    if (!_melatoninEligible(parent, slot, targetDeltaPhi)) {
       return const [0.0];
     }
     return [0.0, slot.doseMg];
@@ -1317,7 +1348,7 @@ class CircadianBeamSolver {
   /// scans of this model: advance peak Δ≈14.4 h (−0.40 h shift at 3 mg),
   /// advance zone Δ∈[10.5, 17.5]; delay peak Δ≈2.3 h (+0.41 h), delay zone
   /// Δ∈[21.5, 24)∪[0, 6]. Signed error >0 means the phase must advance.
-  bool _melatoninEligible(_BeamNode node, _Slot slot) {
+  bool _melatoninEligible(_BeamNode node, _Slot slot, double targetDeltaPhi) {
     if (ContextMask.melatoninForbidden(slot.env)) {
       return false;
     }
@@ -1337,6 +1368,10 @@ class CircadianBeamSolver {
       // timing; PostPass skips the 0-30 min pre-core gap.
       return deltaH >= 10.0 && deltaH <= 11.0;
     }
+    // An eastward/advance plan must not fall through to the delay branch when
+    // the free-running phase has crossed the target; PostPass would relabel
+    // that dose as chronobiotic outside the DLMO-3.5 h window.
+    if (targetDeltaPhi <= 0) return false;
     // Delay/westward: soporific-only shortly before target bedtime; no morning
     // or pre-wake phase-delay dosing.
     return slot.doseMg >= 3.0;
@@ -1570,6 +1605,11 @@ double _hoursUntilPhase(double phaseRad, double targetPhase) {
   return delta * 24 / (2 * math.pi);
 }
 
+bool _stateInAdvanceZone(EngineState state) {
+  final hUntilCbt = ((state.phaseRad - math.pi) % (2 * math.pi)) * 24.0 / (2 * math.pi);
+  return hUntilCbt >= 18.0;
+}
+
 int _localMinuteOfDay(int utcMs, int offsetMin) {
   final m = ((utcMs + offsetMin * 60000) ~/ 60000) % 1440;
   return m < 0 ? m + 1440 : m;
@@ -1588,21 +1628,51 @@ int _ceilSlot(int ms) {
   return remainder == 0 ? ms : ms + (_slotMs - remainder);
 }
 
+/// Desired (unclamped) horizon start: `floorSlot(firstDep - preDays)`.
+int requestedHorizonStartMs(SolverInput input) {
+  final preDays = input.profile.usePreTravel ? input.preTravelDays : 0;
+  return _floorSlot(input.legs.first.depUtcMs - preDays * _dayMs);
+}
+
 /// First slot of the effective solve horizon, shared by the solver and the
 /// quick-turnaround comparator (design §5.8).
 ///
 /// A fresh generation (including `replanFromNow` without a prior plan) never
 /// emits primary blocks in the past: the horizon starts at
 /// `max(floorSlot(firstDep - preDays), ceilSlot(nowUtcMs))`. A replan carrying
-/// a prior plan keeps the desired pre-travel start so the prior-plan freeze
-/// boundary and mismatch validation still cover the same horizon as before.
+/// a prior plan normally keeps the desired pre-travel start so the prior-plan
+/// freeze boundary and mismatch validation still cover the same horizon as
+/// before — except when the prior plan itself was short-notice-clamped to its
+/// generation wall-clock (`priorActual > priorRequested`); then the prior
+/// actual start is reused instead of demanding past coverage that never
+/// existed.
 int effectiveHorizonStartMs(SolverInput input) {
-  final preDays = input.profile.usePreTravel ? input.preTravelDays : 0;
-  final desired = _floorSlot(input.legs.first.depUtcMs - preDays * _dayMs);
+  final desired = requestedHorizonStartMs(input);
   if (input.replanFromNow && input.priorPlan != null) {
+    final prior = input.priorPlan!;
+    final priorRequested = prior.requestedHorizonStartUtcMs;
+    final priorActual = _priorActualHorizonStartMs(prior);
+    if (priorActual != null &&
+        priorRequested != null &&
+        priorActual > priorRequested &&
+        desired >= priorRequested &&
+        priorActual > desired) {
+      return priorActual;
+    }
     return desired;
   }
   return math.max(desired, _ceilSlot(input.nowUtcMs));
+}
+
+int? _priorActualHorizonStartMs(PlanResult prior) {
+  int? earliest;
+  for (final block in prior.blocks) {
+    if (block.priority != 1) continue;
+    if (earliest == null || block.startUtcMs < earliest) {
+      earliest = block.startUtcMs;
+    }
+  }
+  return earliest;
 }
 
 /// Exclusive end of the effective solve horizon: seven days after the final
@@ -1775,7 +1845,7 @@ class _Prepared {
       avoidLux: gates.photicEntrainmentEnabled
           ? (bounds.avoidLightFloorLux > 0 ? bounds.avoidLightFloorLux : bounds.minLux)
           : 0.0,
-      avoidFloorLux: bounds.avoidLightFloorLux,
+      avoidFloorLux: gates.photicEntrainmentEnabled ? bounds.avoidLightFloorLux : 0.0,
       neutralLux: gates.photicEntrainmentEnabled ? neutralRaw : 0.0,
       targetPhaseStart: targetStart,
       targetPhaseEnd: _targetPhaseAt(target, startMs + _slotMs),
