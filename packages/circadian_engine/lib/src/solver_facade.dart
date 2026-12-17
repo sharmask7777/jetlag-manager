@@ -106,7 +106,7 @@ PlanResult _solveWholeTrip(SolverInput input, QuickTurnaroundEvaluation? evaluat
 
 /// Slices [whole] into per-segment plans. Segment boundaries sit at the
 /// primary-block start nearest each >36 h layover midpoint (floored to a
-/// 30-min slot first): boundaries are block starts, so no primary block is
+/// 15-min slot first): boundaries are block starts, so no primary block is
 /// ever split, segment slices tile the horizon, and overlay markers are
 /// owned by the segment containing their start instant.
 SegmentedPlanResult _sliceSegments(

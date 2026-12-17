@@ -61,7 +61,13 @@ class HierarchicalCircadianSolver {
     final slotCount = (effectiveHorizonEndMs(input) - horizonStartMs) ~/ _slotMs;
     final turnaround = describeTurnaround(input.legs);
     final slots = _compileStage0(input, gates, horizonStartMs, slotCount, mode, turnaround);
-    final frozenOut = _extractFrozen(input, gates, slots, horizonStartMs);
+    final frozenOut = _extractFrozen(
+      input,
+      gates,
+      slots,
+      horizonStartMs,
+      expectSoporific: _expectSoporificFor(input, mode, turnaround),
+    );
     if (frozenOut.data == null) {
       return (mismatchReason: frozenOut.mismatchReason, plan: null);
     }
@@ -98,6 +104,21 @@ class HierarchicalCircadianSolver {
     final plan = best.plan;
     validatePlanResult(plan, input, overrideMode: mode);
     return (mismatchReason: null, plan: plan);
+  }
+
+  bool? _expectSoporificFor(SolverInput input, SolverTargetMode mode, TurnaroundShape? turnaround) {
+    final delta = switch (mode) {
+      SolverTargetMode.homeAnchor => null,
+      SolverTargetMode.shiftExcursion => turnaround?.destinationDeltaPhi,
+      SolverTargetMode.finalDestination => shortestShiftDeltaPhi(
+        input.legs.first.depTzOffsetMin,
+        input.legs.last.arrTzOffsetMin,
+      ),
+    };
+    if (delta == null || delta.abs() < 1e-9) {
+      return null;
+    }
+    return delta > 0;
   }
 
   List<double> _candidateBranches(
@@ -161,8 +182,9 @@ class HierarchicalCircadianSolver {
     SolverInput input,
     ClinicalGateResult gates,
     List<_Stage0Slot> slots,
-    int horizonStartMs,
-  ) {
+    int horizonStartMs, {
+    bool? expectSoporific,
+  }) {
     if (!input.replanFromNow || input.priorPlan == null) {
       return (mismatchReason: null, data: _FrozenData.empty(horizonStartMs));
     }
@@ -186,7 +208,23 @@ class HierarchicalCircadianSolver {
     if (replay.actions == null) {
       return (mismatchReason: replay.mismatchReason, data: null);
     }
-    final overlayErr = _verifyFrozenPointOverlays(input, gates, horizonStartMs, boundaryMs);
+    final primaryErr = _verifyFrozenPrimaryClinical(
+      input,
+      gates,
+      priorPrimaries,
+      horizonStartMs,
+      boundaryMs,
+    );
+    if (primaryErr != null) {
+      return (mismatchReason: primaryErr, data: null);
+    }
+    final overlayErr = _verifyFrozenPointOverlays(
+      input,
+      gates,
+      horizonStartMs,
+      boundaryMs,
+      expectSoporific,
+    );
     if (overlayErr != null) {
       return (mismatchReason: overlayErr, data: null);
     }
@@ -196,12 +234,16 @@ class HierarchicalCircadianSolver {
       slots,
       horizonStartMs,
       boundaryMs,
+      expectSoporific,
     );
     if (intervalErr != null) {
       return (mismatchReason: intervalErr, data: null);
     }
     final doses = [
       for (var i = 0; i < count; i++) _priorDoseAt(input.priorPlan!, slots[i].startMs),
+    ];
+    final caffeineDoses = [
+      for (var i = 0; i < count; i++) _priorCaffeineDoseAt(input.priorPlan!, slots[i].startMs),
     ];
     return (
       mismatchReason: null,
@@ -210,8 +252,73 @@ class HierarchicalCircadianSolver {
         boundaryMs: boundaryMs,
         actions: replay.actions!,
         doses: doses,
+        caffeineDoses: caffeineDoses,
       ),
     );
+  }
+
+  String? _verifyFrozenPrimaryClinical(
+    SolverInput input,
+    ClinicalGateResult gates,
+    List<ActionBlock> priorPrimaries,
+    int horizonStartMs,
+    int boundaryMs,
+  ) {
+    for (final block in priorPrimaries) {
+      if (block.endUtcMs <= horizonStartMs || block.startUtcMs >= boundaryMs) {
+        continue;
+      }
+      final err = _frozenPrimaryBlockError(input, gates, block);
+      if (err != null) {
+        return err;
+      }
+    }
+    return null;
+  }
+
+  String? _frozenPrimaryBlockError(SolverInput input, ClinicalGateResult gates, ActionBlock block) {
+    if (block.type == ActionType.nap && !input.profile.useNaps) {
+      return 'prior frozen NAP at ${block.startUtcMs} conflicts with useNaps=false';
+    }
+    if (block.type != ActionType.seekLight) {
+      return null;
+    }
+    return _seekLightClinicalError(gates, block);
+  }
+
+  String? _seekLightClinicalError(ClinicalGateResult gates, ActionBlock block) {
+    if (!gates.photicEntrainmentEnabled) {
+      return 'prior frozen SEEK_LIGHT at ${block.startUtcMs} conflicts with lightPerception=false';
+    }
+    if (!gates.allowPhaseAdvanceLight) {
+      return 'prior frozen SEEK_LIGHT at ${block.startUtcMs} conflicts with bipolar phase-advance restriction';
+    }
+    if (block.targetLuxMax != null && block.targetLuxMax! > gates.maxPrescribedLux) {
+      return 'prior frozen SEEK_LIGHT lux ${block.targetLuxMax} exceeds clinical cap '
+          '${gates.maxPrescribedLux}';
+    }
+    return null;
+  }
+
+  double _priorCaffeineDoseAt(PlanResult prior, int slotStartMs) {
+    for (final block in prior.blocks) {
+      if (block.type != ActionType.caffeineOk) {
+        continue;
+      }
+      final mg = block.doseMgMax ?? block.doseMgMin;
+      if (mg == null) {
+        continue;
+      }
+      if (block.startUtcMs == slotStartMs && block.endUtcMs > block.startUtcMs) {
+        return mg;
+      }
+      if (slotStartMs > block.startUtcMs &&
+          slotStartMs < block.endUtcMs &&
+          (slotStartMs - block.startUtcMs) % (2 * _hourMs) == 0) {
+        return mg;
+      }
+    }
+    return 0;
   }
 
   String? _verifyFrozenPointOverlays(
@@ -219,12 +326,13 @@ class HierarchicalCircadianSolver {
     ClinicalGateResult gates,
     int horizonStartMs,
     int boundaryMs,
+    bool? expectSoporific,
   ) {
     for (final b in input.priorPlan!.blocks.where((x) => x.priority == 2 && x.isPointInTime)) {
       if (b.startUtcMs < horizonStartMs || b.startUtcMs >= boundaryMs) {
         continue;
       }
-      final gateErr = _frozenOverlayGateError(input, gates, b);
+      final gateErr = _frozenOverlayGateError(input, gates, b, expectSoporific);
       if (gateErr != null) {
         return gateErr;
       }
@@ -248,6 +356,7 @@ class HierarchicalCircadianSolver {
     List<_Stage0Slot> slots,
     int horizonStartMs,
     int boundaryMs,
+    bool? expectSoporific,
   ) {
     for (final block in input.priorPlan!.blocks.where((x) => x.priority == 2 && !x.isPointInTime)) {
       final err = _verifyFrozenIntervalOverlay(
@@ -257,6 +366,7 @@ class HierarchicalCircadianSolver {
         horizonStartMs,
         boundaryMs,
         block,
+        expectSoporific,
       );
       if (err != null) {
         return err;
@@ -272,12 +382,13 @@ class HierarchicalCircadianSolver {
     int horizonStartMs,
     int boundaryMs,
     ActionBlock block,
+    bool? expectSoporific,
   ) {
     if (block.endUtcMs <= horizonStartMs || block.startUtcMs >= boundaryMs) {
       return null;
     }
     final clipStartMs = math.max(block.startUtcMs, horizonStartMs);
-    final gateErr = _frozenOverlayGateError(input, gates, block);
+    final gateErr = _frozenOverlayGateError(input, gates, block, expectSoporific);
     if (gateErr != null || clipStartMs != block.startUtcMs) {
       return gateErr;
     }
@@ -311,22 +422,70 @@ class HierarchicalCircadianSolver {
     );
   }
 
-  String? _frozenOverlayGateError(SolverInput input, ClinicalGateResult gates, ActionBlock block) {
-    if (block.type == ActionType.melatonin &&
-        (!gates.effectiveUseMelatonin || !input.profile.useMelatonin)) {
-      return 'prior frozen MELATONIN at ${block.startUtcMs} conflicts with current melatonin safety gates';
+  String? _frozenOverlayGateError(
+    SolverInput input,
+    ClinicalGateResult gates,
+    ActionBlock block,
+    bool? expectSoporific,
+  ) {
+    final melatonin = _melatoninOverlayGateError(input, gates, block, expectSoporific);
+    if (melatonin != null) {
+      return melatonin;
     }
-    if ((block.type == ActionType.caffeineOk || block.type == ActionType.caffeineCutoff) &&
-        !input.profile.useCaffeine) {
-      return 'prior frozen ${block.type.dbValue} at ${block.startUtcMs} conflicts with useCaffeine=false';
+    final caffeine = _caffeineOverlayGateError(input, block);
+    if (caffeine != null) {
+      return caffeine;
     }
-    if (block.type == ActionType.nap && !input.profile.useNaps) {
-      return 'prior frozen NAP at ${block.startUtcMs} conflicts with useNaps=false';
+    final nap = _napOverlayGateError(input, block);
+    if (nap != null) {
+      return nap;
     }
-    if (block.type == ActionType.seekLight && !gates.photicEntrainmentEnabled) {
-      return 'prior frozen SEEK_LIGHT at ${block.startUtcMs} conflicts with lightPerception=false';
+    if (block.type == ActionType.seekLight) {
+      return _seekLightClinicalError(gates, block);
     }
     return null;
+  }
+
+  String? _melatoninOverlayGateError(
+    SolverInput input,
+    ClinicalGateResult gates,
+    ActionBlock block,
+    bool? expectSoporific,
+  ) {
+    if (block.type != ActionType.melatonin) {
+      return null;
+    }
+    if (!gates.effectiveUseMelatonin || !input.profile.useMelatonin) {
+      return 'prior frozen MELATONIN at ${block.startUtcMs} conflicts with current melatonin safety gates';
+    }
+    final mode = block.melatoninMode;
+    if (mode == null || expectSoporific == null) {
+      return null;
+    }
+    if (expectSoporific && mode != MelatoninMode.soporific) {
+      return 'prior frozen MELATONIN at ${block.startUtcMs} is not soporific for the current westward direction';
+    }
+    if (!expectSoporific && mode == MelatoninMode.soporific) {
+      return 'prior frozen SOPORIFIC MELATONIN at ${block.startUtcMs} conflicts with the current eastward direction';
+    }
+    return null;
+  }
+
+  String? _caffeineOverlayGateError(SolverInput input, ActionBlock block) {
+    if (block.type != ActionType.caffeineOk && block.type != ActionType.caffeineCutoff) {
+      return null;
+    }
+    if (input.profile.useCaffeine) {
+      return null;
+    }
+    return 'prior frozen ${block.type.dbValue} at ${block.startUtcMs} conflicts with useCaffeine=false';
+  }
+
+  String? _napOverlayGateError(SolverInput input, ActionBlock block) {
+    if (block.type != ActionType.nap || input.profile.useNaps) {
+      return null;
+    }
+    return 'prior frozen NAP at ${block.startUtcMs} conflicts with useNaps=false';
   }
 
   int _findBoundary(List<_Stage0Slot> slots, int nowUtcMs, int horizonStartMs) {
@@ -464,16 +623,7 @@ class HierarchicalCircadianSolver {
       ctx.turnaround,
       lit.protected,
     );
-    final fwdPreMel = _forwardSimulate(
-      ctx.osc,
-      ctx.gates,
-      ctx.baseline,
-      ctx.slots,
-      smoothed,
-      ctx.seedDoses,
-      ctx.initState,
-      ctx.sigma0,
-    );
+    final fwdPreMel = _simulateBranch(ctx, smoothed, ctx.seedDoses);
     final doses = _computeMelatoninDoses(
       ctx.gates,
       ctx.slots,
@@ -496,16 +646,7 @@ class HierarchicalCircadianSolver {
     _BranchContext ctx,
     List<ActionType> actions,
   ) {
-    final fwd1 = _forwardSimulate(
-      ctx.osc,
-      ctx.gates,
-      ctx.baseline,
-      ctx.slots,
-      actions,
-      ctx.seedDoses,
-      ctx.initState,
-      ctx.sigma0,
-    );
+    final fwd1 = _simulateBranch(ctx, actions, ctx.seedDoses);
     var protected = _applyAdjointLightPolicy(
       ctx.gates,
       ctx.slots,
@@ -516,16 +657,7 @@ class HierarchicalCircadianSolver {
       ctx.targetAngles,
       ctx.sigma0,
     );
-    final fwd2 = _forwardSimulate(
-      ctx.osc,
-      ctx.gates,
-      ctx.baseline,
-      ctx.slots,
-      actions,
-      ctx.seedDoses,
-      ctx.initState,
-      ctx.sigma0,
-    );
+    final fwd2 = _simulateBranch(ctx, actions, ctx.seedDoses);
     protected = _applyAdjointLightPolicy(
       ctx.gates,
       ctx.slots,
@@ -537,7 +669,16 @@ class HierarchicalCircadianSolver {
       ctx.sigma0,
     );
     _enforceHysteresis(actions, ctx.slots, ctx.frozen, protected, _hysteresisMinSlots);
-    _extendSeekLightForAge(actions, ctx.slots, ctx.frozen, protected, ctx.gates);
+    _extendSeekLightForAge(
+      actions,
+      ctx.slots,
+      ctx.frozen,
+      protected,
+      ctx.gates,
+      fwd2.states,
+      ctx.initState,
+      ctx.sigma0,
+    );
     return (actions: actions, protected: protected);
   }
 
@@ -548,16 +689,7 @@ class HierarchicalCircadianSolver {
     List<bool> protected,
   ) {
     var actions = smoothed;
-    var fwd = _forwardSimulate(
-      ctx.osc,
-      ctx.gates,
-      ctx.baseline,
-      ctx.slots,
-      actions,
-      doses,
-      ctx.initState,
-      ctx.sigma0,
-    );
+    var fwd = _simulateBranch(ctx, actions, doses);
     final changed = _enforcePostDoseGuards(
       ctx.gates,
       ctx.slots,
@@ -580,18 +712,30 @@ class HierarchicalCircadianSolver {
         ctx.turnaround,
         protected,
       );
-      fwd = _forwardSimulate(
-        ctx.osc,
-        ctx.gates,
-        ctx.baseline,
-        ctx.slots,
-        actions,
-        doses,
-        ctx.initState,
-        ctx.sigma0,
-      );
+      fwd = _simulateBranch(ctx, actions, doses);
     }
     return (actions: actions, states: fwd.states);
+  }
+
+  ({List<EngineState> states}) _simulateBranch(
+    _BranchContext ctx,
+    List<ActionType> actions,
+    List<double> doses, {
+    List<double>? caffeineDoses,
+  }) {
+    return _forwardSimulate(
+      ctx.osc,
+      ctx.gates,
+      ctx.baseline,
+      ctx.slots,
+      actions,
+      doses,
+      ctx.initState,
+      ctx.sigma0,
+      caffeineDoses: caffeineDoses ?? ctx.frozen.caffeineDoses,
+      metabolism: ctx.input.profile.caffeineMetabolism,
+      bodyWeightKg: ctx.input.profile.bodyWeightKg,
+    );
   }
 
   ({String? mismatchReason, _SolvedBranch? branch}) _finalizeBranch(
@@ -608,16 +752,7 @@ class HierarchicalCircadianSolver {
       ctx.budget,
     );
     final finalDoses = _dosesWithoutSleep(best.doses, finalActions);
-    final firstSim = _forwardSimulate(
-      ctx.osc,
-      ctx.gates,
-      ctx.baseline,
-      ctx.slots,
-      finalActions,
-      finalDoses,
-      ctx.initState,
-      ctx.sigma0,
-    );
+    final firstSim = _simulateBranch(ctx, finalActions, finalDoses);
     if (_hasAmplitudeAbort(firstSim.states)) {
       return (mismatchReason: _amplitudeAbortReason, branch: null);
     }
@@ -705,19 +840,16 @@ class HierarchicalCircadianSolver {
     if (!scheduled.doses.any((dose) => dose > 0)) {
       return (states: states, blocks: blocks, mismatchReason: null);
     }
-    final sim = _forwardSimulate(
-      ctx.osc,
-      ctx.gates,
-      ctx.baseline,
-      ctx.slots,
-      actions,
-      doses,
-      ctx.initState,
-      ctx.sigma0,
-      caffeineDoses: scheduled.doses,
-      metabolism: ctx.input.profile.caffeineMetabolism,
-      bodyWeightKg: ctx.input.profile.bodyWeightKg,
-    );
+    final combinedDoses = List<double>.filled(ctx.slots.length, 0);
+    for (var i = 0; i < ctx.frozen.caffeineDoses.length && i < combinedDoses.length; i++) {
+      combinedDoses[i] = ctx.frozen.caffeineDoses[i];
+    }
+    for (var i = 0; i < scheduled.doses.length && i < combinedDoses.length; i++) {
+      if (scheduled.doses[i] > 0) {
+        combinedDoses[i] = scheduled.doses[i];
+      }
+    }
+    final sim = _simulateBranch(ctx, actions, doses, caffeineDoses: combinedDoses);
     if (_hasAmplitudeAbort(sim.states)) {
       return (states: states, blocks: blocks, mismatchReason: _amplitudeAbortReason);
     }
@@ -846,6 +978,9 @@ class HierarchicalCircadianSolver {
     }
     if (act == ActionType.seekLight && !gates.photicEntrainmentEnabled) {
       return 'frozen SEEK_LIGHT conflicts with lightPerception=false at ${slot.startMs}';
+    }
+    if (act == ActionType.seekLight && !gates.allowPhaseAdvanceLight) {
+      return 'frozen SEEK_LIGHT conflicts with bipolar phase-advance restriction at ${slot.startMs}';
     }
     if (act == ActionType.sleep &&
         !_frozenSleepSlotOk(input, slot, budget, targetDeltaPhi, mode, turnaround)) {
@@ -1299,9 +1434,12 @@ class HierarchicalCircadianSolver {
     _FrozenData frozen,
     List<bool> protected,
     ClinicalGateResult gates,
+    List<EngineState> states,
+    EngineState initState,
+    double sigma0,
   ) {
     final mult = gates.photicDurationMultiplier;
-    if (mult <= 1.0) {
+    if (mult <= 1.0 || !gates.allowPhaseAdvanceLight) {
       return;
     }
     var i = frozen.count;
@@ -1317,6 +1455,9 @@ class HierarchicalCircadianSolver {
         slots,
         frozen.count,
         protected,
+        states,
+        initState,
+        sigma0,
         start: i,
         end: end,
         extra: extra,
@@ -1337,7 +1478,10 @@ class HierarchicalCircadianSolver {
     List<ActionType> actions,
     List<_Stage0Slot> slots,
     int frozenCount,
-    List<bool> protected, {
+    List<bool> protected,
+    List<EngineState> states,
+    EngineState initState,
+    double sigma0, {
     required int start,
     required int end,
     required int extra,
@@ -1346,13 +1490,24 @@ class HierarchicalCircadianSolver {
     var e = end;
     var remaining = extra;
     while (remaining > 0) {
-      if (_canExtendSeekRight(actions, slots, protected, e)) {
+      if (_canExtendSeekRight(actions, slots, protected, states, initState, sigma0, e)) {
         actions[e] = ActionType.seekLight;
+        protected[e] = true;
         e++;
         remaining--;
-      } else if (_canExtendSeekLeft(actions, slots, frozenCount, protected, s)) {
+      } else if (_canExtendSeekLeft(
+        actions,
+        slots,
+        frozenCount,
+        protected,
+        states,
+        initState,
+        sigma0,
+        s,
+      )) {
         s--;
         actions[s] = ActionType.seekLight;
+        protected[s] = true;
         remaining--;
       } else {
         break;
@@ -1365,24 +1520,45 @@ class HierarchicalCircadianSolver {
     List<ActionType> actions,
     List<_Stage0Slot> slots,
     List<bool> protected,
+    List<EngineState> states,
+    EngineState initState,
+    double sigma0,
     int index,
   ) =>
       index < actions.length &&
       actions[index] == ActionType.neutral &&
       slots[index].feas.canBrightLight &&
-      !protected[index];
+      !protected[index] &&
+      _ageExtensionSlotSafe(index, states, initState, sigma0, slots);
 
   bool _canExtendSeekLeft(
     List<ActionType> actions,
     List<_Stage0Slot> slots,
     int frozenCount,
     List<bool> protected,
+    List<EngineState> states,
+    EngineState initState,
+    double sigma0,
     int index,
   ) =>
       index - 1 >= frozenCount &&
       actions[index - 1] == ActionType.neutral &&
       slots[index - 1].feas.canBrightLight &&
-      !protected[index - 1];
+      !protected[index - 1] &&
+      _ageExtensionSlotSafe(index - 1, states, initState, sigma0, slots);
+
+  bool _ageExtensionSlotSafe(
+    int index,
+    List<EngineState> states,
+    EngineState initState,
+    double sigma0,
+    List<_Stage0Slot> slots,
+  ) {
+    final startSt = index == 0 ? initState : states[index - 1];
+    final endSt = states[index];
+    final daysElapsed = (slots[index].startMs - slots.first.startMs) / _dayMs;
+    return !_slotInDeadbandOrAbort(startSt, endSt, daysElapsed, sigma0);
+  }
 
   void _enforceHysteresis(
     List<ActionType> actions,
@@ -1565,13 +1741,20 @@ class HierarchicalCircadianSolver {
       return 0;
     }
     final nextCore = _nextCoreMs(cores, slot.startMs);
-    final nearSleep = nextCore != null && (nextCore - slot.startMs) <= _hourMs;
+    final untilCoreMs = nextCore == null ? null : nextCore - slot.startMs;
     if (!isAdvanceShift) {
-      // Westward/delay: soporific-only at bedtime; no morning or pre-wake dose.
-      return nearSleep ? 3.0 : 0;
+      return _delayMelatoninDose(untilCoreMs);
     }
-    if (nearSleep) {
-      // Combined mode: 0.5-3 mg 30-60 min pre-bedtime (3 mg when close).
+    return _advanceMelatoninDose(state, untilCoreMs);
+  }
+
+  double _delayMelatoninDose(int? untilCoreMs) {
+    // Westward/delay: soporific-only at bedtime; no morning or pre-wake dose.
+    return untilCoreMs != null && untilCoreMs <= _hourMs ? 3.0 : 0;
+  }
+
+  double _advanceMelatoninDose(EngineState state, int? untilCoreMs) {
+    if (untilCoreMs != null && untilCoreMs >= 30 * 60000 && untilCoreMs <= _hourMs) {
       return 3;
     }
     final hUntilCbt = ((state.phaseRad - math.pi) % (2 * math.pi)) * 24 / (2 * math.pi);
@@ -1623,7 +1806,7 @@ class HierarchicalCircadianSolver {
           j != frozen.count) {
         j++;
       }
-      blocks.add(_buildPrimaryBlock(actions[i], i, j, slots, gates));
+      blocks.add(_buildPrimaryBlock(actions[i], i, j, slots, gates, actions));
       i = j;
     }
     if (frozen.count > 0) {
@@ -1655,6 +1838,7 @@ class HierarchicalCircadianSolver {
     int endIdx,
     List<_Stage0Slot> slots,
     ClinicalGateResult gates,
+    List<ActionType> actions,
   ) {
     final env = slots[startIdx].feas.env;
     var luxMin = 1 << 30;
@@ -1671,7 +1855,11 @@ class HierarchicalCircadianSolver {
       luxMin = math.min(luxMin, lo);
       luxMax = math.max(luxMax, hi);
     }
-    final slotCount = endIdx - startIdx;
+    final napTier = act == ActionType.nap
+        ? (_napRunLength(actions, startIdx) >= PostPass.recoveryNapSlots
+              ? NapTier.recovery75Min
+              : NapTier.power15Min)
+        : null;
     return ActionBlock(
       startUtcMs: slots[startIdx].startMs,
       endUtcMs: slots[endIdx - 1].startMs + _slotMs,
@@ -1681,10 +1869,20 @@ class HierarchicalCircadianSolver {
       targetLuxMin: luxMin,
       targetLuxMax: luxMax,
       eyewearMode: _eyewearFor(act, env),
-      napTier: act == ActionType.nap
-          ? (slotCount >= PostPass.recoveryNapSlots ? NapTier.recovery75Min : NapTier.power15Min)
-          : null,
+      napTier: napTier,
     );
+  }
+
+  int _napRunLength(List<ActionType> actions, int index) {
+    var start = index;
+    while (start > 0 && actions[start - 1] == ActionType.nap) {
+      start--;
+    }
+    var end = index + 1;
+    while (end < actions.length && actions[end] == ActionType.nap) {
+      end++;
+    }
+    return end - start;
   }
 
   void _addFrozenOverlays(List<ActionBlock> blocks, SolverInput input, int boundaryMs) {
@@ -1817,11 +2015,12 @@ class HierarchicalCircadianSolver {
     bool isAdvanceShift,
   ) {
     final nextCore = _nextCoreMs(cores, slot.startMs);
-    final nearSleep = nextCore != null && (nextCore - slot.startMs) <= _hourMs;
+    final untilCoreMs = nextCore == null ? null : nextCore - slot.startMs;
+    final nearSleep = untilCoreMs != null && untilCoreMs >= 30 * 60000 && untilCoreMs <= _hourMs;
     final mode = isAdvanceShift
         ? (nearSleep ? MelatoninMode.combined : MelatoninMode.chronobiotic)
         : MelatoninMode.soporific;
-    final effDose = nearSleep ? doseMg.clamp(0.5, 3.0) : 0.5;
+    final effDose = mode == MelatoninMode.chronobiotic ? 0.5 : doseMg.clamp(0.5, 3.0);
     return ActionBlock(
       startUtcMs: slot.startMs,
       endUtcMs: slot.startMs,
@@ -2128,7 +2327,10 @@ class HierarchicalCircadianSolver {
       return env == ContextEnv.inFlight ? EyewearMode.blackoutMask : EyewearMode.none;
     }
     if (act == ActionType.avoidLight) {
-      return env == ContextEnv.groundDay ? EyewearMode.cat3Driving : EyewearMode.amberIndoor530nm;
+      // Ground-day avoid-light defaults to amber indoor lenses (<530 nm);
+      // Category 3 driving lenses are reserved for explicit daytime-driving
+      // guidance and must never be recommended indoors or as Cat 4.
+      return EyewearMode.amberIndoor530nm;
     }
     return EyewearMode.none;
   }
@@ -2240,15 +2442,22 @@ class _FrozenData {
     required this.boundaryMs,
     required this.actions,
     required this.doses,
+    required this.caffeineDoses,
   });
 
-  factory empty(int horizonStartMs) =>
-      _FrozenData(count: 0, boundaryMs: horizonStartMs, actions: const [], doses: const []);
+  factory empty(int horizonStartMs) => _FrozenData(
+    count: 0,
+    boundaryMs: horizonStartMs,
+    actions: const [],
+    doses: const [],
+    caffeineDoses: const [],
+  );
 
   final int count;
   final int boundaryMs;
   final List<ActionType> actions;
   final List<double> doses;
+  final List<double> caffeineDoses;
 }
 
 class _SolvedBranch {

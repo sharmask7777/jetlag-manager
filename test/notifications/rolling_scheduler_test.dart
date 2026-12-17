@@ -370,6 +370,46 @@ void main() {
     expect(gateway.scheduled.single.exact, isFalse);
   });
 
+  test('pregnancy profile suppresses melatonin notifications from an existing plan', () async {
+    await seedPlan('plan-1', [
+      blk('m', t0 + _hourMs, t0 + _hourMs, 'MELATONIN', priority: 2),
+      blk('s', t0 + 2 * _hourMs, t0 + 2 * _hourMs + 30 * _minuteMs, 'SEEK_LIGHT'),
+    ]);
+    await ProfileRepository(db).upsert(
+      const ProfileUpsert(
+        id: 'profile-1',
+        sleepStartMin: 1380,
+        sleepEndMin: 420,
+        chronotype: 'INTERMEDIATE',
+        ageYears: 30,
+        sex: 'FEMALE',
+        pregnantOrNursing: true,
+      ),
+    );
+    await scheduler.reconcileQueue();
+    expect(gateway.scheduled.any((entry) => entry.title == 'Melatonin'), isFalse);
+    expect(gateway.scheduled, isNotEmpty);
+  });
+
+  test('caregiver warning for retinal/photosensitive profile rewrites seek-light copy', () async {
+    await seedPlan('plan-1', [blk('s', t0 + _hourMs, t0 + _hourMs + 30 * _minuteMs, 'SEEK_LIGHT')]);
+    await ProfileRepository(db).upsert(
+      const ProfileUpsert(
+        id: 'profile-1',
+        sleepStartMin: 1380,
+        sleepEndMin: 420,
+        chronotype: 'INTERMEDIATE',
+        ageYears: 30,
+        sex: 'FEMALE',
+        retinalDisease: true,
+      ),
+    );
+    await scheduler.reconcileQueue();
+    final notification = gateway.scheduled.single;
+    expect(notification.title, 'Capped light only');
+    expect(notification.body, contains('avoid direct outdoor sun'));
+  });
+
   test('reconcile is idempotent: identical desired set cancels/schedules nothing', () async {
     await seedPlan('plan-1', [
       blk('b0', t0 + _hourMs, t0 + _hourMs + 30 * _minuteMs, 'SLEEP'),

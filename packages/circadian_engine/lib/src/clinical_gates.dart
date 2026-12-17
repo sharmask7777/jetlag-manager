@@ -25,6 +25,8 @@ class ClinicalGateResult {
 ClinicalGateResult evaluateClinicalGates(ProfileSnapshot profile) {
   final screen = profile.clinicalScreen;
   final warnings = <String>[];
+  final pregnantOrNursing =
+      screen.pregnantOrNursing || profile.caffeineMetabolism == CaffeineMetabolism.pregnancy;
   var photicEnabled = true;
   var allowAdvanceLight = true;
   var effectiveMelatonin = profile.useMelatonin;
@@ -44,13 +46,13 @@ ClinicalGateResult evaluateClinicalGates(ProfileSnapshot profile) {
     maxLux = 500.0;
     warnings.add('OCULAR_PHOTOSENSITIVITY_LUX_CAP');
   }
-  if (screen.melatoninContraindications || screen.pregnantOrNursing) {
+  if (screen.melatoninContraindications || pregnantOrNursing) {
     effectiveMelatonin = false;
     if (profile.useMelatonin) {
       warnings.add('MELATONIN_CONTRAINDICATED');
     }
   }
-  if (screen.pregnantOrNursing || screen.caffeineSensitive) {
+  if (pregnantOrNursing || screen.caffeineSensitive) {
     caffeineCap = 200.0;
   }
   if (profile.ageYears >= 60) {

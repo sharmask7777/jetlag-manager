@@ -244,7 +244,7 @@ int _sameActionContextSplits(PlanResult plan) {
 }
 
 /// Fragment invariant (I2): no priority-1 action run shorter than 60 min
-/// except NAP (30 or 90 min), coalescing adjacent same-action blocks split
+/// except NAP (15-min power or 75-min recovery), coalescing adjacent same-action blocks split
 /// only by a context change.
 void _expectNoShortPrimaryFragments(PlanResult plan) {
   final prim = _primary(plan);
@@ -1076,6 +1076,7 @@ void main() {
       int priority = 2,
       double? doseMgMin,
       double? doseMgMax,
+      MelatoninMode? mode,
     }) => ActionBlock(
       startUtcMs: startMs,
       endUtcMs: endMs ?? startMs,
@@ -1085,6 +1086,7 @@ void main() {
       priority: priority,
       doseMgMin: doseMgMin,
       doseMgMax: doseMgMax,
+      melatoninMode: mode,
     );
 
     PlanResult withBlocks(PlanResult base, List<ActionBlock> changes, {int? dropIndex}) {
@@ -1396,6 +1398,126 @@ void main() {
       expect(
         () => validatePlanResult(withOverlays(sleeping, [caffeineOverSleep]), input),
         throwsA(isA<PlanInvariantError>()),
+      );
+    });
+
+    test('rejects melatonin mode windows, NAP tier/duration, and rolling caffeine cap', () {
+      final input = _dayInput();
+      final base = _syntheticNeutralPlan(input);
+      final start = effectiveHorizonStartMs(input);
+      ContextEnv envAt(int t) => _slotEnv(input, t);
+      PlanResult withStrategy(Strategy strategy, List<ActionBlock> overlays) => PlanResult(
+        blocks: [...base.blocks, ...overlays],
+        checkpoints: const [],
+        strategy: strategy,
+      );
+
+      final missingMode = overlayBlock(
+        type: ActionType.melatonin,
+        startMs: start + 16 * _slotMs,
+        env: envAt(start + 16 * _slotMs),
+        doseMgMin: 0.5,
+        doseMgMax: 0.5,
+      );
+      expect(
+        () => validatePlanResult(withStrategy(Strategy.shiftAdvance, [missingMode]), input),
+        throwsA(isA<PlanInvariantError>().having((e) => e.message, 'message', contains('mode'))),
+      );
+
+      final soporificAdvance = overlayBlock(
+        type: ActionType.melatonin,
+        startMs: start + 16 * _slotMs,
+        env: envAt(start + 16 * _slotMs),
+        doseMgMin: 0.5,
+        doseMgMax: 0.5,
+        mode: MelatoninMode.soporific,
+      );
+      expect(
+        () => validatePlanResult(withStrategy(Strategy.shiftAdvance, [soporificAdvance]), input),
+        throwsA(
+          isA<PlanInvariantError>().having((e) => e.message, 'message', contains('soporific')),
+        ),
+      );
+
+      final combinedNoCore = overlayBlock(
+        type: ActionType.melatonin,
+        startMs: start + 16 * _slotMs,
+        env: envAt(start + 16 * _slotMs),
+        doseMgMin: 0.5,
+        doseMgMax: 0.5,
+        mode: MelatoninMode.combined,
+      );
+      expect(
+        () => validatePlanResult(withStrategy(Strategy.shiftAdvance, [combinedNoCore]), input),
+        throwsA(
+          isA<PlanInvariantError>().having((e) => e.message, 'message', contains('core SLEEP')),
+        ),
+      );
+
+      final spaced1 = overlayBlock(
+        type: ActionType.melatonin,
+        startMs: start + 16 * _slotMs,
+        env: envAt(start + 16 * _slotMs),
+        doseMgMin: 0.5,
+        doseMgMax: 0.5,
+        mode: MelatoninMode.chronobiotic,
+      );
+      final spaced2 = overlayBlock(
+        type: ActionType.melatonin,
+        startMs: start + 17 * _slotMs,
+        env: envAt(start + 17 * _slotMs),
+        doseMgMin: 0.5,
+        doseMgMax: 0.5,
+        mode: MelatoninMode.chronobiotic,
+      );
+      expect(
+        () => validatePlanResult(withStrategy(Strategy.shiftAdvance, [spaced1, spaced2]), input),
+        throwsA(isA<PlanInvariantError>().having((e) => e.message, 'message', contains('24 h'))),
+      );
+
+      // 45-minute NAP run is invalid; 5-slot run must carry recovery tier.
+      final shortNap = _replaceSlots(input, base, [16, 17, 18], ActionType.nap);
+      expect(() => validatePlanResult(shortNap, input), throwsA(isA<PlanInvariantError>()));
+      final recovery = _replaceSlots(input, base, [16, 17, 18, 19, 20], ActionType.nap);
+      validatePlanResult(recovery, input);
+      final misTieredBlocks = List<ActionBlock>.of(recovery.blocks);
+      final firstNap = misTieredBlocks.firstWhere((b) => b.type == ActionType.nap);
+      final index = misTieredBlocks.indexOf(firstNap);
+      misTieredBlocks[index] = ActionBlock(
+        startUtcMs: firstNap.startUtcMs,
+        endUtcMs: firstNap.endUtcMs,
+        type: ActionType.nap,
+        contextEnv: firstNap.contextEnv,
+        guidanceCode: firstNap.guidanceCode,
+        targetLuxMin: firstNap.targetLuxMin,
+        targetLuxMax: firstNap.targetLuxMax,
+        napTier: NapTier.power15Min,
+      );
+      expect(
+        () => validatePlanResult(
+          PlanResult(blocks: misTieredBlocks, checkpoints: const [], strategy: recovery.strategy),
+          input,
+        ),
+        throwsA(isA<PlanInvariantError>()),
+      );
+
+      // Five 100 mg CAFFEINE_OK markers exceed the 400 mg rolling cap.
+      final caffeineOverlays = [
+        for (var i = 0; i < 5; i++)
+          overlayBlock(
+            type: ActionType.caffeineOk,
+            startMs: start + (16 + i) * _slotMs,
+            endMs: start + (17 + i) * _slotMs,
+            env: envAt(start + (16 + i) * _slotMs),
+            doseMgMin: 100,
+            doseMgMax: 100,
+          ),
+      ];
+      expect(
+        () => validatePlanResult(withOverlays(base, caffeineOverlays), input),
+        throwsA(
+          isA<PlanInvariantError>().having((e) => e.message, 'message', contains('rolling 24h')),
+        ),
       );
     });
 

@@ -79,7 +79,7 @@ void main() {
   const solver = HierarchicalCircadianSolver();
 
   group('Module 1 phase estimator remediation', () {
-    test('DLMO is continuous across midnight and 02:00 (no 4.8 h jump)', () {
+    test('DLMO is circularly continuous across midnight and 02:00', () {
       ProfileSnapshot atWakeEnd(int endMin) => ProfileSnapshot(
         sleepStartMin: (endMin - 8 * 60) % 1440,
         sleepEndMin: endMin,
@@ -87,18 +87,24 @@ void main() {
         ageYears: 35,
         sex: Sex.female,
       );
-      final before = estimateBaselinePhase(atWakeEnd(119)).dlmo0H;
-      final after = estimateBaselinePhase(atWakeEnd(120)).dlmo0H;
-      var diff = (after - before) % 24.0;
-      if (diff > 12) diff -= 24;
-      if (diff < -12) diff += 24;
-      expect(diff.abs(), lessThan(0.05));
+      double circularDiff(double a, double b) {
+        var d = (a - b) % 24.0;
+        if (d > 12) d -= 24;
+        if (d < -12) d += 24;
+        return d.abs();
+      }
 
-      final late = estimateBaselinePhase(atWakeEnd(121)).dlmo0H;
-      var diff2 = (late - after) % 24.0;
-      if (diff2 > 12) diff2 -= 24;
-      if (diff2 < -12) diff2 += 24;
-      expect(diff2.abs(), lessThan(0.05));
+      // Midnight wrap 23:59 -> 00:01 must be continuous.
+      final beforeMidnight = estimateBaselinePhase(atWakeEnd(1439)).dlmo0H;
+      final afterMidnight = estimateBaselinePhase(atWakeEnd(1)).dlmo0H;
+      expect(circularDiff(afterMidnight, beforeMidnight), lessThan(0.05));
+
+      // 02:00 wrap 01:59 -> 02:01 must be continuous.
+      final beforeTwo = estimateBaselinePhase(atWakeEnd(119)).dlmo0H;
+      final afterTwo = estimateBaselinePhase(atWakeEnd(120)).dlmo0H;
+      final afterTwoPlus = estimateBaselinePhase(atWakeEnd(121)).dlmo0H;
+      expect(circularDiff(afterTwo, beforeTwo), lessThan(0.05));
+      expect(circularDiff(afterTwoPlus, afterTwo), lessThan(0.05));
     });
 
     test('DLMO matches the explicit mod-24 regression formula for a free wake time', () {
@@ -204,24 +210,70 @@ void main() {
       expect(powerSlots, [20]);
     });
 
-    test(
-      'solver-emitted NAP blocks carry a matching NapTier and never exceed their tier duration',
-      () {
-        final plan = solver.solve(_blrSfo());
-        final naps = plan.blocks.where((b) => b.type == ActionType.nap).toList();
-        for (final nap in naps) {
-          final durMin = (nap.endUtcMs - nap.startUtcMs) ~/ 60000;
-          expect(nap.napTier, isNotNull);
-          if (durMin <= 20) {
-            expect(nap.napTier, NapTier.power15Min);
-            expect(durMin, 15);
-          } else {
-            expect(nap.napTier, NapTier.recovery75Min);
-            expect(durMin, inInclusiveRange(60, 90));
-          }
-        }
-      },
-    );
+    test('insertNaps counts previously inserted naps toward the rolling 24 h cap', () {
+      const t0 = 0;
+      const count = 140;
+      final starts = [for (var i = 0; i < count; i++) t0 + i * _slotMs];
+      final actions = <ActionType>[
+        for (var i = 0; i < count; i++)
+          if (i < 39) ActionType.sleep else ActionType.neutral,
+      ];
+      const budget = SleepBudget(
+        targetSleepMin: 480,
+        maxContinuousSleepSlots: 38,
+        maxRolling24hSleepSlots: 40,
+      );
+      final result = PostPass.insertNaps(
+        actions: actions,
+        contexts: List.filled(count, ContextEnv.groundDay),
+        slotStartsMs: starts,
+        sleepPressureAtSlotStart: List.filled(count, 0.7),
+        sleepAllowed: List.filled(count, true),
+        inSleepOpportunity: List.filled(count, true),
+        sleepBudget: budget,
+      );
+      for (var start = 0; start < count; start++) {
+        final end = (start + 96).clamp(0, count);
+        final sleeping = result
+            .sublist(start, end)
+            .where((a) => a == ActionType.sleep || a == ActionType.nap)
+            .length;
+        expect(sleeping, lessThanOrEqualTo(budget.maxRolling24hSleepSlots));
+      }
+      expect(result.where((a) => a == ActionType.nap), isNotEmpty);
+    });
+
+    test('validator rejects invalid NAP durations and mismatched tier metadata', () {
+      final input = _blrSfo();
+      final base = solver.solve(input);
+      final prim = base.blocks.where((b) => b.priority == 1).toList()
+        ..sort((a, b) => a.startUtcMs.compareTo(b.startUtcMs));
+      final first = prim.first;
+      ActionBlock napBlock(int slots, NapTier tier, {int offsetSlots = 0}) => ActionBlock(
+        startUtcMs: first.startUtcMs + offsetSlots * _slotMs,
+        endUtcMs: first.startUtcMs + (offsetSlots + slots) * _slotMs,
+        type: ActionType.nap,
+        contextEnv: first.contextEnv,
+        guidanceCode: napGuidance,
+        napTier: tier,
+      );
+      PlanResult withNap(List<ActionBlock> naps) => PlanResult(
+        blocks: [
+          ...base.blocks.where((b) => b.priority != 1),
+          ...prim.where((b) => b.startUtcMs >= first.startUtcMs + 6 * _slotMs),
+          ...naps,
+          ...prim.where((b) => b.startUtcMs < first.startUtcMs),
+        ],
+        checkpoints: base.checkpoints,
+        strategy: base.strategy,
+        solvedDeltaPhiRad: base.solvedDeltaPhiRad,
+      );
+      // 3 slots = 45 min is neither power nor recovery; reject.
+      expect(
+        () => validatePlanResult(withNap([napBlock(3, NapTier.recovery75Min)]), input),
+        throwsA(isA<PlanInvariantError>()),
+      );
+    });
   });
 
   group('Module 4/5 shift-rate and anti-phase remediation', () {
@@ -392,25 +444,43 @@ void main() {
   });
 
   group('Module 2/4 caffeine PK and cutoff remediation', () {
-    test('solver checkpoints carry modeled plasma caffeine when CAFFEINE_OK is emitted', () {
+    test('solver checkpoints carry modeled plasma caffeine matching emitted doses', () {
       final input = _blrSfo(
         profile: const ProfileSnapshot(
           sleepStartMin: 1380,
-          sleepEndMin: 420,
+          sleepEndMin: 180,
           chronotype: Chronotype.extremeMorning,
           ageYears: 35,
           sex: Sex.female,
           useMelatonin: true,
+          usePreTravel: false,
         ),
       );
       final plan = solver.solve(input);
-      final hasDose = plan.blocks.any((b) => b.type == ActionType.caffeineOk);
-      if (hasDose) {
-        expect(plan.checkpoints.any((cp) => cp.state.caffeineMgL > 0), isTrue);
-      }
+      final caffeineBlocks = plan.blocks.where((b) => b.type == ActionType.caffeineOk).toList();
+      expect(caffeineBlocks, isNotEmpty);
+      expect(plan.checkpoints.any((cp) => cp.state.caffeineMgL > 0), isTrue);
+      final primaries = plan.blocks.where((b) => b.priority == 1).toList()
+        ..sort((a, b) => a.startUtcMs.compareTo(b.startUtcMs));
+      final originMs = primaries.first.startUtcMs;
+      final doses = [
+        for (final block in caffeineBlocks)
+          CaffeineDose(
+            atH: (block.startUtcMs - originMs) / _hourMs,
+            mg: block.doseMgMax ?? block.doseMgMin ?? 0,
+          ),
+      ];
+      final cp = plan.checkpoints.firstWhere((c) => c.state.caffeineMgL > 0);
+      final expected = SleepCaffeine.concentrationAt(
+        doses: doses,
+        atH: (cp.timestampUtcMs - originMs) / _hourMs,
+        metabolism: CaffeineMetabolism.normal,
+        bodyWeightKg: 70,
+      );
+      expect(cp.state.caffeineMgL, closeTo(expected, 1e-6));
     });
 
-    test('CYP1A2/pregnancy cutoff is at least 12 h before the core sleep', () {
+    test('fast-metabolism pregnancy profile enforces the 12 h cutoff floor', () {
       final input = _lhrJfk(
         profile: const ProfileSnapshot(
           sleepStartMin: 1380,
@@ -418,7 +488,8 @@ void main() {
           chronotype: Chronotype.intermediate,
           ageYears: 35,
           sex: Sex.female,
-          caffeineMetabolism: CaffeineMetabolism.cyp1a2Inhibited,
+          caffeineMetabolism: CaffeineMetabolism.fast,
+          clinicalScreen: ClinicalScreen(pregnantOrNursing: true),
         ),
       );
       final plan = solver.solve(input);
@@ -439,8 +510,19 @@ void main() {
       final lastCore = cores.last;
       final relevant = cutoffs.where((t) => t < lastCore).toList();
       expect(relevant, isNotEmpty);
-      final lastCutoff = relevant.last;
-      expect((lastCore - lastCutoff) / _hourMs, greaterThanOrEqualTo(12.0 - 1e-9));
+      expect((lastCore - relevant.last) / _hourMs, greaterThanOrEqualTo(12.0 - 1e-9));
+      const pregnantPhenotype = ProfileSnapshot(
+        sleepStartMin: 1380,
+        sleepEndMin: 420,
+        chronotype: Chronotype.intermediate,
+        ageYears: 35,
+        sex: Sex.female,
+        useMelatonin: true,
+        caffeineMetabolism: CaffeineMetabolism.pregnancy,
+      );
+      final gates = evaluateClinicalGates(pregnantPhenotype);
+      expect(gates.effectiveUseMelatonin, isFalse);
+      expect(gates.dailyCaffeineCapMg, 200.0);
     });
   });
 
@@ -587,6 +669,201 @@ void main() {
           airportLocations: _locs,
         ),
         throwsArgumentError,
+      );
+    });
+
+    test('frozen prior caffeine state is replayed across replan prefix checkpoints', () {
+      final baseInput = _blrSfo(
+        profile: const ProfileSnapshot(
+          sleepStartMin: 1380,
+          sleepEndMin: 180,
+          chronotype: Chronotype.extremeMorning,
+          ageYears: 35,
+          sex: Sex.female,
+          useMelatonin: true,
+          usePreTravel: false,
+        ),
+      );
+      final base = solver.solve(baseInput);
+      final prim = base.blocks.where((b) => b.priority == 1).toList()
+        ..sort((a, b) => a.startUtcMs.compareTo(b.startUtcMs));
+      final caffeinated = base.checkpoints.firstWhere((cp) => cp.state.caffeineMgL > 0);
+      final nowMs = caffeinated.timestampUtcMs + _hourMs;
+      final replan = SolverInput(
+        profile: baseInput.profile,
+        legs: baseInput.legs,
+        nowUtcMs: nowMs,
+        replanFromNow: true,
+        priorPlan: PlanResult(
+          blocks: base.blocks,
+          checkpoints: base.checkpoints,
+          strategy: base.strategy,
+          solvedDeltaPhiRad: base.solvedDeltaPhiRad,
+        ),
+        airportLocations: _locs,
+      );
+      final next = solver.solve(replan);
+      final priorCp = base.checkpoints.firstWhere(
+        (cp) => cp.timestampUtcMs == caffeinated.timestampUtcMs,
+      );
+      final nextCp = next.checkpoints.firstWhere(
+        (cp) => cp.timestampUtcMs == caffeinated.timestampUtcMs,
+      );
+      expect(nextCp.state.caffeineMgL, closeTo(priorCp.state.caffeineMgL, 1e-6));
+      expect(nextCp.state.s, closeTo(priorCp.state.s, 1e-6));
+      expect(prim.first.startUtcMs, isNonNegative);
+    });
+
+    test('frozen bipolar/retinal and melatonin-direction conflicts map to typed mismatch', () {
+      final baseInput = _blrSfo();
+      final base = solver.solve(baseInput);
+      final prim = base.blocks.where((b) => b.priority == 1).toList()
+        ..sort((a, b) => a.startUtcMs.compareTo(b.startUtcMs));
+      final start = prim.first.startUtcMs;
+      final nowMs = start + 2 * _hourMs;
+
+      PlanResult withFirstSeek(int? luxMax) => PlanResult(
+        blocks: [
+          ActionBlock(
+            startUtcMs: prim.first.startUtcMs,
+            endUtcMs: prim.first.endUtcMs,
+            type: ActionType.seekLight,
+            contextEnv: prim.first.contextEnv,
+            guidanceCode: 'seek_light',
+            targetLuxMin: 250,
+            targetLuxMax: luxMax,
+          ),
+          ...base.blocks.where((b) => b != prim.first),
+        ],
+        checkpoints: base.checkpoints,
+        strategy: base.strategy,
+        solvedDeltaPhiRad: base.solvedDeltaPhiRad,
+      );
+      SolverInput replan(ProfileSnapshot profile, PlanResult prior) => SolverInput(
+        profile: profile,
+        legs: baseInput.legs,
+        nowUtcMs: nowMs,
+        replanFromNow: true,
+        priorPlan: prior,
+        airportLocations: _locs,
+      );
+      const bipolar = ProfileSnapshot(
+        sleepStartMin: 1380,
+        sleepEndMin: 420,
+        chronotype: Chronotype.intermediate,
+        ageYears: 35,
+        sex: Sex.female,
+        clinicalScreen: ClinicalScreen(bipolarHistory: true),
+      );
+      expect(
+        () => solver.solve(replan(bipolar, withFirstSeek(500))),
+        throwsA(isA<PriorPlanMismatchError>()),
+      );
+      expect(
+        () => const CircadianBeamSolver().solve(replan(bipolar, withFirstSeek(500))),
+        throwsA(isA<PriorPlanMismatchError>()),
+      );
+      const retinal = ProfileSnapshot(
+        sleepStartMin: 1380,
+        sleepEndMin: 420,
+        chronotype: Chronotype.intermediate,
+        ageYears: 35,
+        sex: Sex.female,
+        clinicalScreen: ClinicalScreen(retinalDisease: true),
+      );
+      expect(
+        () => solver.solve(replan(retinal, withFirstSeek(1000))),
+        throwsA(isA<PriorPlanMismatchError>()),
+      );
+      expect(
+        () => const CircadianBeamSolver().solve(replan(retinal, withFirstSeek(1000))),
+        throwsA(isA<PriorPlanMismatchError>()),
+      );
+
+      // Westward prior soporific melatonin replayed into eastward trip -> typed mismatch.
+      final westInput = _lhrJfk();
+      final west = solver.solve(westInput);
+      final mel = west.blocks.where((b) => b.type == ActionType.melatonin).toList();
+      expect(mel, isNotEmpty);
+      final melMs = mel.first.startUtcMs;
+      final westNow = melMs + _hourMs;
+      final priorWest = PlanResult(
+        blocks: west.blocks,
+        checkpoints: west.checkpoints,
+        strategy: west.strategy,
+        solvedDeltaPhiRad: west.solvedDeltaPhiRad,
+      );
+      final eastReplan = SolverInput(
+        profile: const ProfileSnapshot(
+          sleepStartMin: 1380,
+          sleepEndMin: 420,
+          chronotype: Chronotype.intermediate,
+          ageYears: 35,
+          sex: Sex.female,
+          useMelatonin: true,
+        ),
+        legs: [
+          _leg(
+            'JFK',
+            'LHR',
+            DateTime.utc(2026, 12, 20, 8),
+            DateTime.utc(2026, 12, 20, 20),
+            -300,
+            0,
+          ),
+        ],
+        nowUtcMs: westNow,
+        replanFromNow: true,
+        priorPlan: priorWest,
+        airportLocations: _locs,
+      );
+      expect(() => solver.solve(eastReplan), throwsA(isA<PriorPlanMismatchError>()));
+    });
+
+    test('age >= 60 non-bipolar plan extends its seek-light runs and validates', () {
+      final input = _blrSfo(
+        profile: const ProfileSnapshot(
+          sleepStartMin: 1380,
+          sleepEndMin: 420,
+          chronotype: Chronotype.intermediate,
+          ageYears: 65,
+          sex: Sex.female,
+          useMelatonin: true,
+        ),
+      );
+      final plan = solver.solve(input);
+      expect(plan.blocks.where((b) => b.type == ActionType.seekLight), isNotEmpty);
+      validatePlanResult(plan, input);
+    });
+
+    test('age >= 60 with bipolar history still produces a validated safe plan', () {
+      final plan = solver.solve(
+        _blrSfo(
+          profile: const ProfileSnapshot(
+            sleepStartMin: 1380,
+            sleepEndMin: 420,
+            chronotype: Chronotype.intermediate,
+            ageYears: 65,
+            sex: Sex.female,
+            useMelatonin: true,
+            clinicalScreen: ClinicalScreen(bipolarHistory: true),
+          ),
+        ),
+      );
+      expect(plan.blocks, isNotEmpty);
+      validatePlanResult(
+        plan,
+        _blrSfo(
+          profile: const ProfileSnapshot(
+            sleepStartMin: 1380,
+            sleepEndMin: 420,
+            chronotype: Chronotype.intermediate,
+            ageYears: 65,
+            sex: Sex.female,
+            useMelatonin: true,
+            clinicalScreen: ClinicalScreen(bipolarHistory: true),
+          ),
+        ),
       );
     });
 

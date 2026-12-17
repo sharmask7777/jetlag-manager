@@ -91,14 +91,14 @@ Use **Borbély's Two-Process Model** coupled with a 1-compartment oral caffeine 
   $$C(t) = \sum_{t_i \le t} \frac{d_i \, k_a}{V_d (k_a - k_e)} \left( e^{-k_e(t - t_i)} - e^{-k_a(t - t_i)} \right)$$
   with $k_a \approx 2.0\text{ h}^{-1}$ and $k_e = \ln(2) / 4.5 \approx 0.1540\text{ h}^{-1}$ (v0.3.0 default half-life 4.5 h; 3.5 h for `FAST`, 7.0 h for `SLOW`, 8 h for `CYP1A2_INHIBITED`, 12 h for `PREGNANCY`).
 * **Effective Sleep Pressure**: $S_{\text{eff}}(t) = S(t) \left( 1 - \frac{g_{\max} C(t)}{C(t) + IC_{50}} \right)$ (modeled adenosine receptor antagonism).
-* **Caffeine Cutoff Rule**: Place `CAFFEINE_CUTOFF` at the latest 30-min slot before each scheduled core `SLEEP` block where a standard 80 mg dose would decay to $\le 15\%$ remaining plasma concentration by sleep onset (~6–7 hours prior).
+* **Caffeine Cutoff Rule**: Place `CAFFEINE_CUTOFF` at the latest 15-min slot before each scheduled core `SLEEP` block where the actual 0.6 mg/kg dose decays to $\le 15\%$ of peak (4.5 h NORMAL half-life; minimum 6 h; CYP1A2/pregnancy minimum 12 h; eastward trips no later than DLMO − 5 h).
 
 ### 2.4 Open-Source Equivalent of the "Practicality Filter" (Constrained Trajectory Optimizer)
 Pure Pontryagin optimal control on the JFK model (Serkh & Forger, 2014) yields **bang-bang** schedules—alternating between maximum bright light and complete darkness. Those schedules are physically unfollowable during travel.
 
 Replace unconstrained optimal control with a **Context-Constrained Receding-Horizon Beam Search**:
 
-1. **Build Context Mask** for every 30-min slot $k$ across the trip horizon:
+1. **Build Context Mask** for every 15-min slot $k$ across the trip horizon:
    * **Polar-Safe Solar Elevation**: Compute instantaneous solar elevation angle $\theta_e(t)$ directly from `(lat, lon, utc_ms)` using NOAA solar declination and hour-angle equations (avoiding `acos` sunrise/sunset formulas that fail with `NaN` during Arctic Midnight Sun or Polar Night).
    * `GROUND_DAY` ($\theta_e(t) > 0^\circ$): $I_{\max} = \text{clamp}(10000 \cdot \sin(\theta_e), 500, 10000)\text{ lux}$; $I_{\min} = 5\text{ lux}$.
    * `GROUND_NIGHT` ($\theta_e(t) \le 0^\circ$): $I \in [0, 500]\text{ lux}$ (indoor lighting cap).
@@ -113,7 +113,7 @@ Replace unconstrained optimal control with a **Context-Constrained Receding-Hori
    * Daily target: `targetSleepMin = clamp(habitualSleepMin, 6 h, 9.5 h)`.
    * Baseline home local window `[sleepStartMin, sleepEndMin)` has width `targetSleepMin` (short baselines extend from the same start; long baselines shorten from the end). At time `t`, let `deltaH(t)` be the signed target shift in hours from the same `φ_target` ramp used by the active `SolverTargetMode` (`finalDestination`, `homeAnchor`, `shiftExcursion`). Target local clock minute is `(homeLocalMinute(t) - deltaH(t) * 60) mod 1440`; the slot is inside the sleep opportunity iff it lies in `[sleepStartMin, sleepStartMin + targetSleepMin)` at the slot midpoint in continuous UTC, so pre-travel starts at home, stays shift to destination, and excursion leaves/returns on its ramp.
    * Eligibility policy (beam and post-pass): inside the opportunity, `SLEEP` is allowed where `ContextMask` permits sleep; outside the opportunity, core `SLEEP` is **hard-forbidden** except in `IN_FLIGHT` slots. `AIRPORT_TRANSIT`/`TAKEOFF_LANDING` prohibitions are unchanged. `NAP` rules remain (§FR-11) and count toward the rolling budget.
-   * Hard bounds: `maxContinuousSleepMs = min(10 h, targetSleepMin + 1.5 h)` measured across adjacent core `SLEEP` slots; `maxRolling24hSleepMs = min(11 h, targetSleepMin + 2 h)` counting all `SLEEP`/`NAP` slots in the trailing 48 slots (24 h at 30-min steps). Caps floor to whole 30-min slots toward the stricter bound; a slot is never split.
+   * Hard bounds: `maxContinuousSleepMs = min(10 h, targetSleepMin + 1.5 h)` measured across adjacent core `SLEEP` slots; `maxRolling24hSleepMs = min(11 h, targetSleepMin + 2 h)` counting all `SLEEP`/`NAP` slots in the trailing 96 slots (24 h at 15-min steps). Caps floor to whole 15-min slots toward the stricter bound; a slot is never split.
    * Transitions are hard rejections (not weights): sleep outside opportunity/context forbids it, continuous cap overrun, rolling 24 h cap overrun, and Home-Anchor destination business-hours `SLEEP`/`NAP` (§2.5).
 
 3. **Initialize Baseline State**: Spin up the JFK oscillator for 14 simulated habitual days (16 h light / 8 h dark anchored to user's baseline sleep + chronotype) until it settles cleanly on the limit cycle.
@@ -138,7 +138,7 @@ Replace unconstrained optimal control with a **Context-Constrained Receding-Hori
 6. **Post-Pass Smoothing & Boosters**: Merge tiny fragments (`< 60 min`) with sleep-policy-aware smoothing — a flip never assigns `SLEEP` outside the opportunity, in a sleep-forbidden/anchor-blocked slot, or past the continuous/rolling caps; if the preferred neighbour is infeasible use the next neighbour or `NEUTRAL`. Layer `NAP` blocks where $S(t) > 0.65$, at least 4 h before next core sleep, and within the rolling budget; place `CAFFEINE_OK` / `CAFFEINE_CUTOFF` markers. Locked replan prefix slots are never rewritten.
 
 7. **Context-Uniform Blocks & Invariant Validator**:
-   * Emitted primary blocks split whenever action type or `ContextEnv` changes (in addition to the frozen-boundary split) so every block has the single context it is labelled with; lux bounds aggregate over the block's own slots and the 30-minute contiguous tiling is preserved.
+   * Emitted primary blocks split whenever action type or `ContextEnv` changes (in addition to the frozen-boundary split) so every block has the single context it is labelled with; lux bounds aggregate over the block's own slots and the 15-minute contiguous tiling is preserved.
    * `validatePlanResult(plan, input)` is exported for tests/CLI/app and called by the solver facade before returning; it throws typed `PlanInvariantError` on any violation: primary tiling gaps/overlaps over the effective horizon, sleep/NAP context or opportunity policy, Home-Anchor business-hours exclusion, continuous/rolling caps, missing/single-context or invalid lux/dose fields, fresh blocks before the horizon/now clamp, and overlay legality. A fresh solve fails closed (no unsafe plan persisted; CLI exits non-zero); a replan whose prior prefix violates the sleep policy takes the legacy/fresh path (§9.1). Every golden fixture and CLI golden scenario asserts the validator passes.
 
 ### 2.5 Open-Source Equivalent of "Quick Turnaround"
@@ -357,7 +357,7 @@ The production engine is `packages/circadian_engine` 0.3.0 (15-minute control gr
 `δ=0.05 h`, exact closed-form photoreceptor `n` update). Key v1 rules superseding earlier text:
 
 - **Phase estimation (Module 1)**: MCTQ `MSF`, `MSF_sc`, social jetlag; `DLMO_0 = (0.80·W_free +
-  15.17) mod 24` applied directly on circular wake time (no 02:00 discontinuity); `CBTmin_0 =
+  15.17) mod 24` with a canonical 15:00 branch cut (continuous across midnight and 02:00); `CBTmin_0 =
   (DLMO_0 + 7) mod 24`; `sigma_phi_0 = 2.0 h` if social jetlag >2 h else 1.5 h; `tau_c` mapped
   from MEQ/chronotype with female −0.09 h prior; age ocular transmittance; onboarding exposes
   work/free sleep windows, optional MEQ, and validates 4–12 h windows.
@@ -589,7 +589,7 @@ timeshifter_offline/
 ## 6. Iterative Design Review & Adversarial Critique Log (Iterations 1–4)
 
 ### Iteration 1: Circadian Math & Optimization
-* **Pontryagin Bang-Bang Control -> Constrained Beam Search**: Pure optimal control prescribes unfollowable 10,000 lux in dark cabins and drives large shifts through the Winfree amplitude singularity ($r \to 0$). Replaced with Context-Constrained Beam Search + amplitude floor ($r \ge 0.75$) + switch hysteresis.
+* **Pontryagin Bang-Bang Control -> Constrained Beam Search**: Pure optimal control prescribes unfollowable 10,000 lux in dark cabins and drives large shifts through the Winfree amplitude singularity ($r \to 0$). Replaced with Context-Constrained Beam Search + amplitude barrier ($r_{safe} = 0.6$, hard abort $r_{min} = 0.45$) + switch hysteresis.
 * **Mid-Trip Replanning -> Physiological Checkpoints**: Recomputing from Day -3 retroactively rewrites past light exposure. Added `circadian_state_checkpoints` to resume strictly from `now_utc`.
 * **Fixed Melatonin Shift -> St. Hilaire PK/PD**: Melatonin has a full PRC (advances in evening, delays in morning). Coupled 3-compartment PK/PD directly to $(x, x_c)$.
 * **Hardcoded 72 h Quick Turnaround -> Dual-Simulation Comparator**: Replaced fixed rule with 7-day integrated misalignment comparison between Shift and Home-Anchor trajectories.
@@ -609,7 +609,7 @@ timeshifter_offline/
 ### Iteration 4: Polar Edge Cases, Driving Safety & DB Isolation (Latest Review)
 | V3 Assumption | Adversarial Critique / Failure Mode | V4 Fix Applied |
 | :--- | :--- | :--- |
-| *"Use NOAA sunrise/sunset equations to classify `GROUND_DAY` vs `GROUND_NIGHT`."* | **Polar `NaN` Crash:** At high-latitude airports (e.g., Reykjavik, Tromsø, Anchorage) during Midnight Sun or Polar Night, the sun never crosses the horizon; standard sunrise/sunset `acos(x)` formulas receive $|x| > 1$ and throw `NaN`. | Replaced sunrise/sunset equations with **instantaneous solar elevation angle $\theta_e(t)$** per 30-min slot (Section 2.4) and smoothly clamped daylight lux to `sin(theta_e)`. |
+| *"Use NOAA sunrise/sunset equations to classify `GROUND_DAY` vs `GROUND_NIGHT`."* | **Polar `NaN` Crash:** At high-latitude airports (e.g., Reykjavik, Tromsø, Anchorage) during Midnight Sun or Polar Night, the sun never crosses the horizon; standard sunrise/sunset `acos(x)` formulas receive $|x| > 1$ and throw `NaN`. | Replaced sunrise/sunset equations with **instantaneous solar elevation angle $\theta_e(t)$** per 15-min slot (Section 2.4) and smoothly clamped daylight lux to `sin(theta_e)`. |
 | *"Schedule melatonin whenever it falls in the productive phase-advance/delay window."* | **Soporific Driving Hazard:** A phase-advance dose (~5 h before habitual bedtime) can land while the traveler is driving to/from the airport (`AIRPORT_TRANSIT`), violating the 8-hour no-driving safety rule. | Added hard mask forbidding `MELATONIN` during `AIRPORT_TRANSIT` and `TAKEOFF_LANDING`, and capped doses to 0.5 mg (minimal soporific effect) when scheduled $> 2$ h before `SLEEP` (FR-12). |
 | *"Store `airports` in the same SQLite DB as `user_profiles` and `trips`."* | **Delta-Patching & Migration Risk:** Bundled Flutter assets are read-only; merging reference tables into the user DB complicates atomic airport updates (Section 4.3) and risks corrupting user data. | Split into **two SQLite databases** (`airports_ref.sqlite` read-only + `user_app.sqlite` read-write) with app-level IATA validation so airport patches swap atomically (Section 3). |
 | *"Track local alerts only by `block_id` and `is_sentinel`."* | **Missing Pre-Alerts:** Travelers need a 15-minute warning before `AVOID_LIGHT` or `SLEEP` (to put on sunglasses or wind down), which collides if `scheduled_notifications` cannot distinguish pre-alerts from start alerts. | Replaced `is_sentinel` with `notif_kind` (`PRE_ALERT`, `START`, `SENTINEL`) and documented interval vs. point-in-time semantics in `action_blocks` (Section 3.2). |

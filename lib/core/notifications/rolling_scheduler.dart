@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:drift/drift.dart' show OrderingTerm, Value;
+import 'package:jetlag_manager/core/clinical_guard.dart';
 import 'package:jetlag_manager/core/notifications/notification_gateway.dart';
 import 'package:jetlag_manager/core/notifications/notification_tap_router.dart';
 import 'package:jetlag_manager/data/db/app_database.dart';
@@ -92,6 +93,7 @@ typedef _Candidate = ({
   String actionType,
   String kind,
   int triggerUtcMs,
+  bool lightRestricted,
 });
 
 /// Identity of a pending row: (plan, block, kind, trigger) — exactness is
@@ -424,10 +426,24 @@ final class RollingScheduler {
         records.add((planId: entry.plan.id, block: block));
       }
     }
+    final trips = await db.select(db.trips).get();
+    final profiles = await db.select(db.userProfiles).get();
+    final tripById = {for (final trip in trips) trip.id: trip};
+    final profileById = {for (final profile in profiles) profile.id: profile};
     final candidates = <_Candidate>[];
-    for (final records in byTrip.values) {
-      records.sort(_comparePlanRecords);
-      _collectTripCandidates(records, now, candidates);
+    for (final entry in byTrip.entries) {
+      final trip = tripById[entry.key];
+      final profile = trip == null ? null : profileById[trip.profileId];
+      final melatoninBlocked = profile != null && isMelatoninContraindicatedProfile(profile);
+      final lightRestricted = isLightRestrictedProfile(profile);
+      final records = entry.value..sort(_comparePlanRecords);
+      _collectTripCandidates(
+        records,
+        now,
+        candidates,
+        melatoninBlocked: melatoninBlocked,
+        lightRestricted: lightRestricted,
+      );
     }
     candidates.sort(_compareCandidates);
     return candidates;
@@ -448,8 +464,10 @@ final class RollingScheduler {
   void _collectTripCandidates(
     List<({String planId, ActionBlock block})> records,
     int now,
-    List<_Candidate> out,
-  ) {
+    List<_Candidate> out, {
+    required bool melatoninBlocked,
+    required bool lightRestricted,
+  }) {
     String? runPlanId;
     ActionBlock? runFirst;
     var runEnd = 0;
@@ -461,7 +479,7 @@ final class RollingScheduler {
           continue;
         }
         if (runFirst != null) {
-          _addSleepRunCandidates(runPlanId!, runFirst, runEnd, now, out);
+          _addSleepRunCandidates(runPlanId!, runFirst, runEnd, now, out, lightRestricted);
         }
         runPlanId = record.planId;
         runFirst = block;
@@ -469,13 +487,16 @@ final class RollingScheduler {
         continue;
       }
       if (block.priority == 1 && runFirst != null) {
-        _addSleepRunCandidates(runPlanId!, runFirst, runEnd, now, out);
+        _addSleepRunCandidates(runPlanId!, runFirst, runEnd, now, out, lightRestricted);
         runFirst = null;
       }
-      _addBlockCandidates(record.planId, block, now, out);
+      if (melatoninBlocked && block.actionType == 'MELATONIN') {
+        continue;
+      }
+      _addBlockCandidates(record.planId, block, now, out, lightRestricted);
     }
     if (runFirst != null) {
-      _addSleepRunCandidates(runPlanId!, runFirst, runEnd, now, out);
+      _addSleepRunCandidates(runPlanId!, runFirst, runEnd, now, out, lightRestricted);
     }
   }
 
@@ -487,6 +508,7 @@ final class RollingScheduler {
     int runEndUtcMs,
     int now,
     List<_Candidate> out,
+    bool lightRestricted,
   ) {
     if (firstBlock.startUtcMs > now) {
       out.add((
@@ -495,6 +517,7 @@ final class RollingScheduler {
         actionType: 'SLEEP',
         kind: 'START',
         triggerUtcMs: firstBlock.startUtcMs,
+        lightRestricted: lightRestricted,
       ));
     }
     final preAlertTrigger = firstBlock.startUtcMs - _preAlertLeadMs;
@@ -505,6 +528,7 @@ final class RollingScheduler {
         actionType: 'SLEEP',
         kind: 'PRE_ALERT',
         triggerUtcMs: preAlertTrigger,
+        lightRestricted: lightRestricted,
       ));
     }
     if (runEndUtcMs > now) {
@@ -514,11 +538,18 @@ final class RollingScheduler {
         actionType: 'SLEEP',
         kind: 'WAKE',
         triggerUtcMs: runEndUtcMs,
+        lightRestricted: lightRestricted,
       ));
     }
   }
 
-  void _addBlockCandidates(String planId, ActionBlock block, int now, List<_Candidate> out) {
+  void _addBlockCandidates(
+    String planId,
+    ActionBlock block,
+    int now,
+    List<_Candidate> out,
+    bool lightRestricted,
+  ) {
     if (!_notifiedTypes.contains(block.actionType)) {
       return;
     }
@@ -529,6 +560,7 @@ final class RollingScheduler {
         actionType: block.actionType,
         kind: 'START',
         triggerUtcMs: block.startUtcMs,
+        lightRestricted: lightRestricted,
       ));
     }
     final preAlertTrigger = block.startUtcMs - _preAlertLeadMs;
@@ -539,6 +571,7 @@ final class RollingScheduler {
         actionType: block.actionType,
         kind: 'PRE_ALERT',
         triggerUtcMs: preAlertTrigger,
+        lightRestricted: lightRestricted,
       ));
     }
   }
@@ -563,7 +596,11 @@ final class RollingScheduler {
     _ => 3,
   };
 
-  ({String title, String body}) _copyFor(String actionType, String kind) {
+  ({String title, String body}) _copyFor(
+    String actionType,
+    String kind, {
+    bool lightRestricted = false,
+  }) {
     if (kind == 'WAKE') {
       return (
         title: 'Time to wake',
@@ -580,7 +617,15 @@ final class RollingScheduler {
       };
     }
     return switch (actionType) {
-      'SEEK_LIGHT' => (title: 'Seek light', body: 'Bright light now helps shift your body clock.'),
+      'SEEK_LIGHT' =>
+        lightRestricted
+            ? (
+                title: 'Capped light only',
+                body:
+                    'Follow your clinician-safe capped-light instructions; '
+                    'avoid direct outdoor sun and bright light.',
+              )
+            : (title: 'Seek light', body: 'Bright light now helps shift your body clock.'),
       'AVOID_LIGHT' => (
         title: 'Avoid bright light',
         body: 'Dim the lights or wear sunglasses now.',
@@ -611,7 +656,11 @@ final class RollingScheduler {
   }
 
   _Desired _entryFor(_Candidate candidate) {
-    final copy = _copyFor(candidate.actionType, candidate.kind);
+    final copy = _copyFor(
+      candidate.actionType,
+      candidate.kind,
+      lightRestricted: candidate.lightRestricted,
+    );
     return (
       planId: candidate.planId,
       blockId: candidate.blockId,

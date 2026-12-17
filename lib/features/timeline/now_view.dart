@@ -90,6 +90,7 @@ class NowView extends StatelessWidget {
     required this.nowMs,
     required this.labelFor,
     required this.onTapBlock,
+    this.lightRestricted = false,
     super.key,
   });
 
@@ -97,6 +98,7 @@ class NowView extends StatelessWidget {
   final int nowMs;
   final String Function(ActionBlock) labelFor;
   final void Function(ActionBlock) onTapBlock;
+  final bool lightRestricted;
 
   Color _cardColor(BuildContext context, ActionBlock? block) {
     if (block == null) {
@@ -170,7 +172,12 @@ class NowView extends StatelessWidget {
                                 ?.copyWith(color: foreground.withValues(alpha: 0.8)),
                           ),
                           Text(
-                            block == null ? emptyText : planActionLabel(block.actionType),
+                            block == null
+                                ? emptyText
+                                : planActionLabel(
+                                    block.actionType,
+                                    lightRestricted: lightRestricted,
+                                  ),
                             style: Theme.of(context).textTheme.titleLarge
                                 ?.copyWith(color: foreground),
                           ),

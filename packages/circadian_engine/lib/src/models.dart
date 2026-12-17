@@ -345,7 +345,7 @@ class PlanResult {
 /// The JFK oscillator (`x`, `xc`) and Process L (`n`) are advanced by
 /// `JfkOscillator`; Process S, plasma caffeine and the melatonin compartments
 /// are advanced by their respective models. Keeping them in one immutable
-/// value lets the solver chain states across 30-minute decision slots without
+/// value lets the solver chain states across 15-minute decision slots without
 /// hidden mutable caches (NFR-07 determinism).
 class EngineState {
   const new({

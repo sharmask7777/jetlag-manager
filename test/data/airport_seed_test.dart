@@ -110,6 +110,16 @@ void main() {
       }
     });
 
+    test('generic seek-light/neutral cards stay safe for light-restricted users', () {
+      final seek = cards['seek_light'] as Map<String, dynamic>;
+      expect(seek['instruction'] as String, contains('retinal disease'));
+      expect(seek['instruction'] as String, contains('do not seek outdoor daylight'));
+      final groundSeek = cards['SEEK_LIGHT_GROUND_DAY'] as Map<String, dynamic>;
+      expect(jsonEncode(groundSeek), contains('capped-light'));
+      final neutral = cards['NEUTRAL_GROUND_DAY'] as Map<String, dynamic>;
+      expect(neutral['instruction'] as String, contains('photosensitizing'));
+    });
+
     test('every card has instruction, why-now rationale and tips', () {
       for (final entry in cards.entries) {
         final card = entry.value as Map<String, dynamic>;

@@ -74,7 +74,7 @@ class SleepBudget {
 /// Throws [ArgumentError] unless [isValidSleepWindow] accepts the endpoints.
 /// The target clamps habitual duration to 6–9.5 h. Hard caps follow design
 /// §5.1: continuous `min(10 h, target + 1.5 h)` and rolling 24 h
-/// `min(11 h, target + 2 h)`, each floored to whole 30-minute slots toward
+/// `min(11 h, target + 2 h)`, each floored to whole 15-minute slots toward
 /// the stricter bound.
 SleepBudget sleepBudgetForWindow({required int sleepStartMin, required int sleepEndMin}) {
   if (!isValidSleepWindow(sleepStartMin, sleepEndMin)) {

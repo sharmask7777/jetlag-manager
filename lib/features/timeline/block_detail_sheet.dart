@@ -193,8 +193,9 @@ class _BlockDetailSheetState extends ConsumerState<BlockDetailSheet> {
         );
       case 'AMBER_INDOOR_530NM':
         lines.add(
-          'Eyewear: Amber indoor lenses (<530 nm) — for indoors/bright spaces, '
-          'remove before walking and never use while driving.',
+          'Eyewear: Amber indoor lenses (<530 nm) — indoors/bright spaces only; '
+          'remove before walking or driving. For daytime driving use Category 3 '
+          '(8-18% VLT), never Category 4.',
         );
       case 'BLACKOUT_MASK':
         lines.add('Eyewear: Opaque blackout eye mask');

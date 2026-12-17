@@ -1,9 +1,9 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:circadian_engine/circadian_engine.dart' as eng;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:jetlag_manager/core/clinical_guard.dart';
 import 'package:jetlag_manager/core/providers.dart';
 import 'package:jetlag_manager/data/db/app_database.dart';
 import 'package:jetlag_manager/data/repositories/profile_repository.dart';
@@ -146,15 +146,6 @@ String? _validateMeq(String? value) {
   return null;
 }
 
-bool _hasContraindicationsJson(String jsonStr) {
-  try {
-    final decoded = jsonDecode(jsonStr);
-    return decoded is List && decoded.isNotEmpty;
-  } on Object {
-    return false;
-  }
-}
-
 bool _isUnder18Text(String text) {
   final age = int.tryParse(text.trim());
   return age != null && age < 18;
@@ -228,6 +219,8 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   bool _pregnantOrNursing = false;
   bool _lightPerception = true;
   bool _caffeineSensitive = false;
+  bool _workTouched = false;
+  bool _freeTouched = false;
   bool _chronotypeError = false;
   bool _sexError = false;
   bool _sleepWindowError = false;
@@ -294,6 +287,12 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
           profile.freeSleepEndMin ?? profile.sleepEndMin,
         );
         _meqController.text = profile.meqScore == null ? '' : '${profile.meqScore}';
+        _workTouched =
+            (profile.workSleepStartMin ?? profile.sleepStartMin) != profile.sleepStartMin ||
+            (profile.workSleepEndMin ?? profile.sleepEndMin) != profile.sleepEndMin;
+        _freeTouched =
+            (profile.freeSleepStartMin ?? profile.sleepStartMin) != profile.sleepStartMin ||
+            (profile.freeSleepEndMin ?? profile.sleepEndMin) != profile.sleepEndMin;
         _chronotype = ChronotypeChoice.values.firstWhere((c) => c.dbValue == profile.chronotype);
         _sex = SexChoice.values.firstWhere((s) => s.dbValue == profile.sex);
         _ageController.text = '${profile.ageYears}';
@@ -306,10 +305,11 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
         _photosensitizingMeds = profile.photosensitizingMeds == 1;
         _lightPerception = profile.lightPerception == 1;
         _caffeineSensitive = profile.caffeineSensitive == 1;
-        _melatoninContraindications = _hasContraindicationsJson(
+        _melatoninContraindications = hasMelatoninContraindications(
           profile.melatoninContraindicationsJson,
         );
-        _pregnantOrNursing = profile.pregnantOrNursing == 1;
+        _pregnantOrNursing =
+            profile.pregnantOrNursing == 1 || profile.caffeineMetabolism == 'PREGNANCY';
         _weightController.text = '${profile.bodyWeightKg.round()}';
         _caffeineController.text = '${profile.habitualCaffeineMg.round()}';
         _useMelatonin = profile.defaultUseMelatonin == 1;
@@ -350,20 +350,65 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     );
     if (picked != null && mounted) {
       setState(() => controller.text = _formatMinutes(picked.hour * 60 + picked.minute));
-      _onSleepFieldChanged();
+      _onSleepChanged(controller);
     }
   }
 
-  /// Clears the inline window error once both fields parse to a valid 4-12 h
-  /// window; typed/picked changes never silently save an invalid window.
-  void _onSleepFieldChanged() {
-    if (!_sleepWindowError) {
+  void _onSleepChanged(TextEditingController controller) {
+    if (controller == _workSleepStartController || controller == _workSleepEndController) {
+      _workTouched = true;
+    } else if (controller == _freeSleepStartController || controller == _freeSleepEndController) {
+      _freeTouched = true;
+    } else {
+      _syncUntouchedMctq();
+    }
+    _onSleepFieldChanged();
+  }
+
+  void _syncUntouchedMctq() {
+    if (_parseMinutes(_sleepStartController.text) == null ||
+        _parseMinutes(_sleepEndController.text) == null) {
       return;
     }
-    final start = _parseMinutes(_sleepStartController.text);
-    final end = _parseMinutes(_sleepEndController.text);
-    if (start != null && end != null && eng.isValidSleepWindow(start, end)) {
-      setState(() => _sleepWindowError = false);
+    if (!_workTouched) {
+      _workSleepStartController.text = _sleepStartController.text;
+      _workSleepEndController.text = _sleepEndController.text;
+    }
+    if (!_freeTouched) {
+      _freeSleepStartController.text = _sleepStartController.text;
+      _freeSleepEndController.text = _sleepEndController.text;
+    }
+  }
+
+  /// Clears inline window errors once fields parse to valid 4-12 h windows;
+  /// typed/picked changes never silently save an invalid window.
+  void _onSleepFieldChanged() {
+    var cleared = false;
+    if (_sleepWindowError) {
+      final start = _parseMinutes(_sleepStartController.text);
+      final end = _parseMinutes(_sleepEndController.text);
+      if (start != null && end != null && eng.isValidSleepWindow(start, end)) {
+        _sleepWindowError = false;
+        cleared = true;
+      }
+    }
+    if (_mctqWindowError) {
+      final ws = _parseMinutes(_workSleepStartController.text);
+      final we = _parseMinutes(_workSleepEndController.text);
+      final fs = _parseMinutes(_freeSleepStartController.text);
+      final fe = _parseMinutes(_freeSleepEndController.text);
+      if (ws != null &&
+          we != null &&
+          fs != null &&
+          fe != null &&
+          eng.isValidSleepWindow(ws, we) &&
+          eng.isValidSleepWindow(fs, fe)) {
+        _mctqWindowError = false;
+        cleared = true;
+      }
+    }
+    if (cleared) {
+      setState(() {});
     }
   }
 
@@ -405,6 +450,9 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
       _pregnantOrNursing = value;
       if (value) {
         _useMelatonin = false;
+        _caffeineMetabolism = CaffeineMetabolismChoice.pregnancy;
+      } else if (_caffeineMetabolism == CaffeineMetabolismChoice.pregnancy) {
+        _caffeineMetabolism = CaffeineMetabolismChoice.normal;
       }
     });
   }
@@ -524,7 +572,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
               controller: controller,
               decoration: InputDecoration(labelText: label),
               validator: _validateSleepTime,
-              onChanged: (_) => _onSleepFieldChanged(),
+              onChanged: (_) => _onSleepChanged(controller),
             ),
           ),
         ),

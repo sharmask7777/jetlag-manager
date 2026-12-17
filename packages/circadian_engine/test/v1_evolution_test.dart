@@ -148,7 +148,8 @@ void main() {
       final startMs = prim.first.startUtcMs;
       final nowMs = prim.firstWhere((b) => b.endUtcMs > startMs + 3600000).endUtcMs;
 
-      // Include a spanning priority-2 interval and a melatonin point in the frozen prefix.
+      // Include a spanning priority-2 interval; base already carries a real
+      // melatonin point in the frozen prefix.
       final priorWithOverlay = PlanResult(
         blocks: [
           ...base.blocks,
@@ -159,16 +160,6 @@ void main() {
             contextEnv: prim.first.contextEnv,
             guidanceCode: 'caffeine_ok',
             priority: 2,
-          ),
-          ActionBlock(
-            startUtcMs: startMs + 900000,
-            endUtcMs: startMs + 900000,
-            type: ActionType.melatonin,
-            contextEnv: prim.first.contextEnv,
-            guidanceCode: 'melatonin',
-            priority: 2,
-            doseMgMin: 0.5,
-            doseMgMax: 0.5,
           ),
         ],
         checkpoints: base.checkpoints,

@@ -68,7 +68,7 @@ class AirportLocation {
 }
 
 /// Cost weights for the beam-search objective
-/// `J = wφ·angdist² + wr·max(0, 0.75−r)² + ws·SleepDebt² + wc·ContextPenalty
+/// `J = wφ·angdist² + wr·max(0, 0.6−r)² + ws·SleepDebt² + wc·ContextPenalty
 /// + wsw·SwitchPenalty` (spec §2.4).
 ///
 /// The spec fixes the five terms but not the weights (design §9a gap-filler).
@@ -76,14 +76,14 @@ class AirportLocation {
 /// * [phase] = 1.0 is the reference scale: a 1 h phase error costs
 ///   (2π/24)² ≈ 0.069/slot, a 12 h error ≈ 9.9/slot, so misalignment
 ///   dominates switch/context costs whenever it exceeds ~2 h.
-/// * [amplitude] = 1000: soft quadratic guard, exactly 0 for r ≥ 0.75. At
+/// * [amplitude] = 1000: soft quadratic guard, exactly 0 for r ≥ 0.6. At
 ///   r = 0.65 the shortfall is 0.10 and the cost is 1000·0.01 = 10/slot —
 ///   above the maximum possible phase term (~9.9/slot) — and at r = 0.5 it
 ///   is 62.5/slot, so deep amplitude collapse is never worth a phase gain.
 ///   (The Task 4 original weight of 25 cost only ~0.055/slot at the flagship
 ///   fixture's measured r = 0.703 dip — negligible steering; 1000 was
 ///   calibrated against that measurement: BLR→SFO hourly-checkpoint min
-///   r = 0.771 ≥ the 0.75 spec floor, with adaptation −10.33 h vs the
+///   r = 0.771 ≥ the 0.6 safety barrier, with adaptation −10.33 h vs the
 ///   −10.5 h target, inside the tested band. The guard remains a penalty,
 ///   not a hard constraint: per-slot states between hourly checkpoints can
 ///   dip modestly below checkpoint minima.)
@@ -103,7 +103,7 @@ class AirportLocation {
 ///   and the optimizer actively schedules bounded sleep in the shifted
 ///   window instead of relying on ties. Zero where sleep is forbidden.
 /// * [oversleep] = 4.0 per hour of rolling 24 h sleep above the target:
-///   at an 8 h target each extra 30-min slot costs 2.0, dwarfing the 0.5
+///   at an 8 h target each extra 15-min slot costs 2.0, dwarfing the 0.5
 ///   wake-in-opportunity saving, so the objective never prefers sleeping
 ///   past target even before the hard caps bind.
 class SolverWeights {
@@ -749,19 +749,20 @@ class CircadianBeamSolver {
       if (clipped == null) {
         continue;
       }
-      _ensurePriorOverlayLegal(input, gates, block);
+      _ensurePriorOverlayLegal(input, gates, specs.target, block);
       overlays.add(_resolvePriorOverlayContext(input, block, clipped));
     }
     return overlays;
   }
 
-  void _ensurePriorOverlayLegal(SolverInput input, ClinicalGateResult gates, ActionBlock block) {
-    if (block.type == ActionType.melatonin &&
-        (!gates.effectiveUseMelatonin || !input.profile.useMelatonin)) {
-      throw PriorPlanMismatchError(
-        'prior frozen MELATONIN at ${block.startUtcMs} conflicts with current melatonin '
-        'safety gates; regenerate the plan from scratch',
-      );
+  void _ensurePriorOverlayLegal(
+    SolverInput input,
+    ClinicalGateResult gates,
+    _TargetSpec target,
+    ActionBlock block,
+  ) {
+    if (block.type == ActionType.melatonin) {
+      _ensurePriorMelatoninLegal(input, gates, target, block);
     }
     if ((block.type == ActionType.caffeineOk || block.type == ActionType.caffeineCutoff) &&
         !input.profile.useCaffeine) {
@@ -776,10 +777,61 @@ class CircadianBeamSolver {
         'regenerate the plan from scratch',
       );
     }
-    if (block.type == ActionType.seekLight && !gates.photicEntrainmentEnabled) {
+    if (block.type == ActionType.seekLight) {
+      _ensurePriorSeekLightLegal(gates, block);
+    }
+  }
+
+  void _ensurePriorMelatoninLegal(
+    SolverInput input,
+    ClinicalGateResult gates,
+    _TargetSpec target,
+    ActionBlock block,
+  ) {
+    if (!gates.effectiveUseMelatonin || !input.profile.useMelatonin) {
+      throw PriorPlanMismatchError(
+        'prior frozen MELATONIN at ${block.startUtcMs} conflicts with current melatonin '
+        'safety gates; regenerate the plan from scratch',
+      );
+    }
+    final mode = block.melatoninMode;
+    if (mode == null ||
+        target.mode == SolverTargetMode.homeAnchor ||
+        target.deltaPhi.abs() < 1e-9) {
+      return;
+    }
+    final expectSoporific = target.deltaPhi > 0;
+    if (expectSoporific && mode != MelatoninMode.soporific) {
+      throw PriorPlanMismatchError(
+        'prior frozen MELATONIN at ${block.startUtcMs} is not soporific for the current '
+        'westward direction; regenerate the plan from scratch',
+      );
+    }
+    if (!expectSoporific && mode == MelatoninMode.soporific) {
+      throw PriorPlanMismatchError(
+        'prior frozen SOPORIFIC MELATONIN at ${block.startUtcMs} conflicts with the '
+        'current eastward direction; regenerate the plan from scratch',
+      );
+    }
+  }
+
+  void _ensurePriorSeekLightLegal(ClinicalGateResult gates, ActionBlock block) {
+    if (!gates.photicEntrainmentEnabled) {
       throw PriorPlanMismatchError(
         'prior frozen SEEK_LIGHT at ${block.startUtcMs} conflicts with '
         'lightPerception=false; regenerate the plan from scratch',
+      );
+    }
+    if (!gates.allowPhaseAdvanceLight) {
+      throw PriorPlanMismatchError(
+        'prior frozen SEEK_LIGHT at ${block.startUtcMs} conflicts with bipolar '
+        'phase-advance restriction; regenerate the plan from scratch',
+      );
+    }
+    if (block.targetLuxMax != null && block.targetLuxMax! > gates.maxPrescribedLux) {
+      throw PriorPlanMismatchError(
+        'prior frozen SEEK_LIGHT lux ${block.targetLuxMax} exceeds clinical cap '
+        '${gates.maxPrescribedLux}; regenerate the plan from scratch',
       );
     }
   }
@@ -894,7 +946,7 @@ class CircadianBeamSolver {
           j != specs.frozen.count) {
         j++;
       }
-      blocks.add(_primaryBlock(actions[i], i, j, specs));
+      blocks.add(_primaryBlock(actions[i], i, j, specs, actions));
       i = j;
     }
     return blocks;
@@ -905,6 +957,7 @@ class CircadianBeamSolver {
     int startSlot,
     int endSlotExclusive,
     _Prepared specs,
+    List<ActionType> actions,
   ) {
     var luxMin = 1 << 30;
     var luxMax = 0;
@@ -914,7 +967,6 @@ class CircadianBeamSolver {
       luxMax = math.max(luxMax, hi);
     }
     final env = specs.slots[startSlot].env;
-    final slotCount = endSlotExclusive - startSlot;
     return ActionBlock(
       startUtcMs: specs.slots[startSlot].startMs,
       endUtcMs: specs.slots[endSlotExclusive - 1].startMs + _slotMs,
@@ -925,9 +977,23 @@ class CircadianBeamSolver {
       targetLuxMax: luxMax,
       eyewearMode: _eyewearFor(action, env),
       napTier: action == ActionType.nap
-          ? (slotCount >= PostPass.recoveryNapSlots ? NapTier.recovery75Min : NapTier.power15Min)
+          ? (_napRunLength(actions, startSlot) >= PostPass.recoveryNapSlots
+                ? NapTier.recovery75Min
+                : NapTier.power15Min)
           : null,
     );
+  }
+
+  int _napRunLength(List<ActionType> actions, int index) {
+    var start = index;
+    while (start > 0 && actions[start - 1] == ActionType.nap) {
+      start--;
+    }
+    var end = index + 1;
+    while (end < actions.length && actions[end] == ActionType.nap) {
+      end++;
+    }
+    return end - start;
   }
 
   EyewearMode _eyewearFor(ActionType act, ContextEnv env) {
@@ -935,7 +1001,7 @@ class CircadianBeamSolver {
       return env == ContextEnv.inFlight ? EyewearMode.blackoutMask : EyewearMode.none;
     }
     if (act == ActionType.avoidLight) {
-      return env == ContextEnv.groundDay ? EyewearMode.cat3Driving : EyewearMode.amberIndoor530nm;
+      return EyewearMode.amberIndoor530nm;
     }
     return EyewearMode.none;
   }
@@ -1239,8 +1305,9 @@ class CircadianBeamSolver {
     }
     final deltaH = _hoursUntilPhase(node.state.phaseRad, math.pi);
     if (signedError > 0) {
-      // Advance: chronobiotic DLMO-3.5h window; near bedtime is combined.
-      return (deltaH >= 10.5 && deltaH <= 17.5) || slot.doseMg >= 3.0;
+      // Advance: chronobiotic DLMO-3.5h window; combined/near-bedtime is
+      // emitted by the hierarchical production solver with exact core timing.
+      return deltaH >= 10.5 && deltaH <= 17.5;
     }
     // Delay/westward: soporific-only shortly before target bedtime; no morning
     // or pre-wake phase-delay dosing.
@@ -1511,7 +1578,7 @@ int effectiveHorizonStartMs(SolverInput input) {
 }
 
 /// Exclusive end of the effective solve horizon: seven days after the final
-/// arrival, rounded up to the 30-minute slot grid (design §5.8).
+/// arrival, rounded up to the 15-minute slot grid (design §5.8).
 ///
 /// An input whose `nowUtcMs` is at or after this end has no planning horizon
 /// left (a fresh clamp would produce zero slots) and is rejected with
@@ -1538,11 +1605,13 @@ class _Prepared {
       homeOffsetMin: homeOffsetMin,
       horizonStartMs: horizonStartMs,
     );
+    final rotation = _wrapPi(baselineInit.state.phaseRad - spin.state.phaseRad);
+    final rotatedBedPhase = _wrapPi(spin.bedPhase + rotation);
     final target = _targetSpec(
       input,
       horizonStartMs,
       shiftStartMs,
-      spin.bedPhase,
+      rotatedBedPhase,
       baselineInit.state.phaseRad,
     );
     final budget = sleepBudgetForWindow(
@@ -1851,8 +1920,9 @@ class _Prepared {
         p++;
       }
       _ensurePriorCoverage(priorPrimaries, p, slotStart);
-      final action = priorPrimaries[p].type;
-      _ensureFrozenPrimaryLegal(input, gates, action, slotStart);
+      final priorBlock = priorPrimaries[p];
+      final action = priorBlock.type;
+      _ensureFrozenPrimaryLegal(input, gates, action, priorBlock, slotStart);
       actions[i] = action;
       doses[i] = _priorDoseAt(input.priorPlan!, slotStart);
     }
@@ -1872,6 +1942,7 @@ class _Prepared {
     SolverInput input,
     ClinicalGateResult gates,
     ActionType action,
+    ActionBlock priorBlock,
     int slotStart,
   ) {
     if (action == ActionType.nap && !input.profile.useNaps) {
@@ -1884,6 +1955,20 @@ class _Prepared {
       throw PriorPlanMismatchError(
         'prior frozen SEEK_LIGHT at $slotStart conflicts with lightPerception=false; '
         'regenerate the plan from scratch',
+      );
+    }
+    if (action == ActionType.seekLight && !gates.allowPhaseAdvanceLight) {
+      throw PriorPlanMismatchError(
+        'prior frozen SEEK_LIGHT at $slotStart conflicts with bipolar phase-advance '
+        'restriction; regenerate the plan from scratch',
+      );
+    }
+    if (action == ActionType.seekLight &&
+        priorBlock.targetLuxMax != null &&
+        priorBlock.targetLuxMax! > gates.maxPrescribedLux) {
+      throw PriorPlanMismatchError(
+        'prior frozen SEEK_LIGHT lux ${priorBlock.targetLuxMax} exceeds clinical cap '
+        '${gates.maxPrescribedLux}; regenerate the plan from scratch',
       );
     }
   }
@@ -2068,8 +2153,7 @@ void _validatePlanResultForMode(PlanResult plan, SolverInput input, SolverTarget
     _validatePrimaryBlock(block, ctx, slotActions);
   }
   _validateSleepCaps(slotActions, ctx);
-  _validateOverlays(overlays, slotActions, ctx, plan.strategy);
-  _validateClinicalInvariants(plan, ctx.input, evaluateClinicalGates(ctx.input.profile));
+  _validateNapTiers(primaries);
   for (final cp in plan.checkpoints) {
     if (cp.state.r < 0.45) {
       throw PlanInvariantError(
@@ -2078,6 +2162,8 @@ void _validatePlanResultForMode(PlanResult plan, SolverInput input, SolverTarget
       );
     }
   }
+  _validateOverlays(overlays, slotActions, ctx, plan.strategy, plan.checkpoints);
+  _validateClinicalInvariants(plan, ctx.input, evaluateClinicalGates(ctx.input.profile));
 }
 
 void _validateClinicalInvariants(PlanResult plan, SolverInput input, ClinicalGateResult gates) {
@@ -2357,6 +2443,7 @@ void _validateOverlays(
   List<ActionType> slotActions,
   _PlanValidationContext ctx,
   Strategy strategy,
+  List<StateCheckpoint> checkpoints,
 ) {
   final melatonins = <ActionBlock>[];
   for (final block in overlays) {
@@ -2372,7 +2459,7 @@ void _validateOverlays(
       _validateWakeOverlay(block, slotActions, ctx);
     }
   }
-  _validateMelatoninOverlays(melatonins, slotActions, ctx, strategy);
+  _validateMelatoninOverlays(melatonins, slotActions, ctx, strategy, checkpoints);
 }
 
 void _validateOverlayPlacement(ActionBlock block, _PlanValidationContext ctx) {
@@ -2440,12 +2527,13 @@ void _validateMelatoninOverlays(
   List<ActionType> slotActions,
   _PlanValidationContext ctx,
   Strategy strategy,
+  List<StateCheckpoint> checkpoints,
 ) {
   melatonins.sort((a, b) => a.startUtcMs.compareTo(b.startUtcMs));
   final cores = _coreSleepStartInstants(slotActions, ctx.horizonStartMs);
   int? previousStartMs;
   for (final block in melatonins) {
-    _validateMelatoninBlock(block, cores, previousStartMs, slotActions, ctx, strategy);
+    _validateMelatoninBlock(block, cores, previousStartMs, slotActions, ctx, strategy, checkpoints);
     previousStartMs = block.startUtcMs;
   }
 }
@@ -2457,6 +2545,7 @@ void _validateMelatoninBlock(
   List<ActionType> slotActions,
   _PlanValidationContext ctx,
   Strategy strategy,
+  List<StateCheckpoint> checkpoints,
 ) {
   _validateMelatoninPlacement(block, slotActions, ctx);
   if (previousStartMs != null && block.startUtcMs - previousStartMs < _melatoninMinIntervalMs) {
@@ -2466,7 +2555,59 @@ void _validateMelatoninBlock(
   }
   final nextCore = _nextCoreStartAfter(coreStarts, block.startUtcMs);
   _validateMelatoninDoseCap(block, nextCore);
-  _validateMelatoninMode(block, nextCore, strategy);
+  _validateMelatoninMode(block, nextCore, strategy, checkpoints);
+}
+
+void _validateNapTiers(List<ActionBlock> primaries) {
+  var i = 0;
+  while (i < primaries.length) {
+    if (primaries[i].type != ActionType.nap) {
+      i++;
+      continue;
+    }
+    final run = _napRunAt(primaries, i);
+    _validateNapRun(run);
+    i = run.next;
+  }
+}
+
+({int next, int startMs, int endMs, List<ActionBlock> blocks}) _napRunAt(
+  List<ActionBlock> primaries,
+  int index,
+) {
+  final blocks = <ActionBlock>[primaries[index]];
+  final startMs = primaries[index].startUtcMs;
+  var endMs = primaries[index].endUtcMs;
+  var j = index + 1;
+  while (j < primaries.length &&
+      primaries[j].type == ActionType.nap &&
+      primaries[j].startUtcMs == endMs) {
+    endMs = primaries[j].endUtcMs;
+    blocks.add(primaries[j]);
+    j++;
+  }
+  return (next: j, startMs: startMs, endMs: endMs, blocks: blocks);
+}
+
+void _validateNapRun(({int next, int startMs, int endMs, List<ActionBlock> blocks}) run) {
+  final durMin = (run.endMs - run.startMs) ~/ 60000;
+  final expected = _expectedNapTier(run.startMs, durMin);
+  for (final block in run.blocks) {
+    if (block.napTier != null && block.napTier != expected) {
+      throw PlanInvariantError(
+        'NAP at ${block.startUtcMs} is labelled ${block.napTier!.dbValue} but its '
+        'contiguous run is $durMin min (${expected.dbValue})',
+      );
+    }
+  }
+}
+
+NapTier _expectedNapTier(int startMs, int durMin) {
+  if (durMin >= 1 && durMin <= 20) return NapTier.power15Min;
+  if (durMin >= 60 && durMin <= 90) return NapTier.recovery75Min;
+  throw PlanInvariantError(
+    'NAP run at $startMs has duration $durMin min (expected <=20 min power or 60-90 min recovery)',
+  );
 }
 
 void _validateMelatoninPlacement(
@@ -2503,24 +2644,40 @@ void _validateMelatoninDoseCap(ActionBlock block, int? nextCore) {
   }
 }
 
-void _validateMelatoninMode(ActionBlock block, int? nextCore, Strategy strategy) {
+void _validateMelatoninMode(
+  ActionBlock block,
+  int? nextCore,
+  Strategy strategy,
+  List<StateCheckpoint> checkpoints,
+) {
   final mode = block.melatoninMode;
   if (mode == null) {
-    return;
+    throw PlanInvariantError(
+      'MELATONIN at ${block.startUtcMs} is missing its dosing mode (chronobiotic/combined/soporific)',
+    );
   }
   if (strategy == Strategy.shiftDelay && mode != MelatoninMode.soporific) {
     throw PlanInvariantError(
       'MELATONIN at ${block.startUtcMs} must be soporific-only on a westward/delay plan',
     );
   }
+  if (strategy == Strategy.shiftAdvance && mode == MelatoninMode.soporific) {
+    throw PlanInvariantError(
+      'soporific MELATONIN at ${block.startUtcMs} is not allowed on an eastward/advance plan',
+    );
+  }
   if (mode == MelatoninMode.chronobiotic) {
-    _validateChronobioticMelatonin(block, nextCore);
+    _validateChronobioticMelatonin(block, nextCore, checkpoints);
     return;
   }
   _validateNearSleepMelatonin(block, mode, nextCore);
 }
 
-void _validateChronobioticMelatonin(ActionBlock block, int? nextCore) {
+void _validateChronobioticMelatonin(
+  ActionBlock block,
+  int? nextCore,
+  List<StateCheckpoint> checkpoints,
+) {
   if (block.doseMgMax! > 0.5 + 1e-9) {
     throw PlanInvariantError('chronobiotic MELATONIN at ${block.startUtcMs} must be 0.5 mg IR');
   }
@@ -2529,12 +2686,47 @@ void _validateChronobioticMelatonin(ActionBlock block, int? nextCore) {
       'chronobiotic MELATONIN at ${block.startUtcMs} lies within 1 h of core SLEEP',
     );
   }
+  if (checkpoints.isEmpty) {
+    return;
+  }
+  var nearest = checkpoints.first;
+  for (final cp in checkpoints) {
+    if ((cp.timestampUtcMs - block.startUtcMs).abs() <
+        (nearest.timestampUtcMs - block.startUtcMs).abs()) {
+      nearest = cp;
+    }
+  }
+  final dtH = (block.startUtcMs - nearest.timestampUtcMs) / _hourMs;
+  final phase = nearest.state.phaseRad - 2 * math.pi * dtH / 24.0;
+  final hUntilCbt = ((phase - math.pi) % (2 * math.pi)) * 24.0 / (2 * math.pi);
+  final dist = ((hUntilCbt - 10.5) % 24.0).abs();
+  final circularDist = dist > 12 ? 24 - dist : dist;
+  if (circularDist > 1.0) {
+    throw PlanInvariantError(
+      'chronobiotic MELATONIN at ${block.startUtcMs} is not in the DLMO-3.5h window '
+      '(hUntilCbt=${hUntilCbt.toStringAsFixed(2)})',
+    );
+  }
 }
 
 void _validateNearSleepMelatonin(ActionBlock block, MelatoninMode mode, int? nextCore) {
-  if (nextCore == null || nextCore - block.startUtcMs > _melatoninDoseCapMs) {
+  if (nextCore == null) {
     throw PlanInvariantError(
-      '${mode.dbValue} MELATONIN at ${block.startUtcMs} must be within 2 h of core SLEEP',
+      '${mode.dbValue} MELATONIN at ${block.startUtcMs} must be near a core SLEEP block',
+    );
+  }
+  final untilCoreMs = nextCore - block.startUtcMs;
+  if (mode == MelatoninMode.combined) {
+    if (untilCoreMs < 30 * 60000 || untilCoreMs > _hourMs) {
+      throw PlanInvariantError(
+        'combined MELATONIN at ${block.startUtcMs} must be 30-60 min before core SLEEP',
+      );
+    }
+    return;
+  }
+  if (untilCoreMs <= 0 || untilCoreMs > _hourMs) {
+    throw PlanInvariantError(
+      'soporific MELATONIN at ${block.startUtcMs} must be at bedtime (<=1 h before core SLEEP)',
     );
   }
 }

@@ -2,7 +2,7 @@
   "_meta": {
     "status": "DRAFT - pending user clinical review",
     "locale": "en",
-    "version": 2,
+    "version": 3,
     "source": "Authored from jetlag-manager-specs.md sections 1-2 (FR-09 to FR-17) for the FR-16 education cards. DRAFT: clinical review by the user is still pending before any medical claim is made. v2: clinical safety copy updates (lens categories, nap tiers/wake buffer, melatonin modes, caffeine 12h taper, light-restriction caveat).",
     "guidance_code_contract": "Task 10 loader resolution rule for a persisted action block (guidance_code, action_type, context_env), applied in order: 1) context-specific composite key '<ACTION_TYPE>_<CONTEXT_ENV>' in uppercase (e.g. SEEK_LIGHT_TAKEOFF_LANDING); 2) the exact engine guidance_code key (lowercase engine codes seek_light, avoid_light, neutral, sleep_dark_fallback, nap, melatonin, caffeine_ok, caffeine_cutoff, peak_fatigue, emitted by the circadian engine); 3) the uppercase action_type key. Composite cards refine the generic engine-code cards for a specific context. Every engine-emitted (guidance_code, action_type, context_env) triple resolves by this rule, including TAKEOFF_LANDING primaries (seek_light/avoid_light/neutral there, where sleep and melatonin are forbidden). sleep_dark_fallback and every SLEEP card carry the exact FR-10 fallback string."
   },
@@ -16,17 +16,18 @@
       ]
     },
     "SEEK_LIGHT_GROUND_DAY": {
-      "instruction": "Get outside into daylight, or sit by the brightest window available. Aim for outdoor daylight where the plan calls for strong light.",
+      "instruction": "Get outside into daylight, or sit by the brightest window available. Aim for outdoor daylight where the plan calls for strong light. If you have retinal disease or take photosensitizing medication, do not seek bright outdoor light: stay in dim indoor light, avoid direct sun, wear UV-protective eyewear, and follow your clinician's capped-light plan.",
       "why_now": "Bright light at this circadian phase sends a strong timing signal through retinal photoreceptors (Process L) that shifts the master clock in the direction your plan needs and anchors alertness.",
       "tips": [
-        "Outdoor daylight is far brighter than indoor lighting, even on a cloudy day.",
+        "For unrestricted users, outdoor daylight is far brighter than indoor lighting, even on a cloudy day.",
         "A short walk works better than staring at a lamp indoors.",
         "Leave sunglasses off during this block unless your clinician has restricted bright light for a retinal condition or photosensitizing medication.",
-        "If you have retinal disease or take photosensitizing medication, do not seek direct outdoor sunlight or turn sunglasses off: stay indoors, avoid direct sun, wear UV-protective eyewear, and follow your clinician's capped-light plan."
+        "If you have retinal disease or take photosensitizing medication, do not seek direct outdoor sunlight or turn sunglasses off: stay indoors, avoid direct sun, wear UV-protective eyewear, and follow your clinician's capped-light plan.",
+        "If your plan is light-restricted, use only dim indoor light and your clinician's capped-light instructions."
       ]
     },
     "SEEK_LIGHT_GROUND_NIGHT": {
-      "instruction": "When it is dark outside, use the brightest indoor light you can: overhead lights on, curtains open to lit streets, or a bright desk lamp close to your face.",
+      "instruction": "When it is dark outside, use the brightest indoor light you can: overhead lights on, curtains open to lit streets, or a bright desk lamp close to your face. If you have retinal disease or take photosensitizing medication, do not seek bright outdoor light: stay in dim indoor light, avoid direct sun, wear UV-protective eyewear, and follow your clinician's capped-light plan.",
       "why_now": "At night the achievable light is indoor-level, but sustained bright light still drives the photic signal that moves your clock toward the target schedule.",
       "tips": [
         "Sit near the brightest lamp in the room rather than in a dim corner.",
@@ -35,7 +36,7 @@
       ]
     },
     "SEEK_LIGHT_IN_FLIGHT": {
-      "instruction": "Open your window shade, use the reading light, and look towards the cabin light. If you can, choose a window seat row with light coming in.",
+      "instruction": "Open your window shade, use the reading light, and look towards the cabin light. If you can, choose a window seat row with light coming in. If you have retinal disease or take photosensitizing medication, do not seek bright outdoor light: stay in dim indoor light, avoid direct sun, wear UV-protective eyewear, and follow your clinician's capped-light plan.",
       "why_now": "In-flight ambient light is capped by the cabin environment, so every extra lux you admit helps the light signal reach the level the plan assumes.",
       "tips": [
         "Ask the crew before opening a shade fully during cabin rest periods.",
@@ -44,7 +45,7 @@
       ]
     },
     "SEEK_LIGHT_AIRPORT_TRANSIT": {
-      "instruction": "Walk through the brightest parts of the terminal and sit near windows or bright lighting while you wait.",
+      "instruction": "Walk through the brightest parts of the terminal and sit near windows or bright lighting while you wait. If you have retinal disease or take photosensitizing medication, do not seek bright outdoor light: stay in dim indoor light, avoid direct sun, wear UV-protective eyewear, and follow your clinician's capped-light plan.",
       "why_now": "Terminal lighting during transit is your main light source; seeking it keeps the photic drive aligned with the plan instead of idling in a dim gate area.",
       "tips": [
         "Pick a gate seat by the windows rather than in a dim lounge corner.",
@@ -218,11 +219,12 @@
       ]
     },
     "NEUTRAL_GROUND_DAY": {
-      "instruction": "No special light instruction right now: normal ambient light and normal activity are fine.",
+      "instruction": "No special light instruction right now: normal ambient light and normal activity are fine. If you have retinal disease or take photosensitizing medication, avoid direct outdoor sun even during neutral blocks and follow your clinician's advice.",
       "why_now": "At this phase the engine is not trying to move your clock, so ordinary light is harmless and the plan spends its effort on the surrounding blocks.",
       "tips": [
         "Normal daylight exposure during neutral blocks is fine; do not hide from windows.",
-        "Use the time for meals, walking and daylight errands."
+        "Use the time for meals, walking and daylight errands.",
+        "For light-restricted users, neutral blocks do not mean unrestricted daylight: stay out of direct sun."
       ]
     },
     "NEUTRAL_IN_FLIGHT": {
@@ -242,7 +244,7 @@
       ]
     },
     "SEEK_LIGHT_TAKEOFF_LANDING": {
-      "instruction": "During take-off and landing, follow the crew's shade and lighting instructions. If window light is available and the crew permits, let daylight reach your face; otherwise use the reading light when allowed.",
+      "instruction": "During take-off and landing, follow the crew's shade and lighting instructions. If window light is available and the crew permits, let daylight reach your face; otherwise use the reading light when allowed. If you have retinal disease or take photosensitizing medication, do not seek bright outdoor light: stay in dim indoor light, avoid direct sun, wear UV-protective eyewear, and follow your clinician's capped-light plan.",
       "why_now": "Take-off/landing slots use ambient cabin light (about a 300 lux cap) and sleep/melatonin are forbidden in this window, so the plan takes the photic state the slot allows: modest available light keeps the signal aligned without fighting safety rules.",
       "tips": [
         "Crew safety instructions always come first in this window.",
@@ -269,12 +271,11 @@
       ]
     },
     "seek_light": {
-      "instruction": "Seek bright light now: daylight outdoors if you can, otherwise the brightest indoor light or cabin light available. Leave sunglasses off.",
+      "instruction": "Seek only the light level shown in your plan. For unrestricted users that means bright light now; if you have retinal disease or take photosensitizing medication, do not seek outdoor daylight or leave sunglasses off — stay in dim indoor light, avoid direct sun, and follow your clinician's capped-light plan.",
       "why_now": "Bright light drives the retinal photoreceptors (Process L) that shift the master clock. At this phase that signal moves your clock in the direction the plan needs and supports alertness.",
       "tips": [
-        "Outdoor daylight beats indoor lighting even under cloud.",
-        "Sit or stand where the light actually reaches your face.",
-        "If you have retinal disease or take photosensitizing medication, do not seek direct outdoor sunlight or turn sunglasses off: stay indoors, avoid direct sun, wear UV-protective eyewear, and follow your clinician's capped-light plan."
+        "For unrestricted users, outdoor daylight beats indoor lighting even under cloud.",
+        "If your plan is light-restricted, stay indoors away from direct sun and follow your clinician's advice."
       ]
     },
     "avoid_light": {
@@ -288,11 +289,12 @@
       ]
     },
     "neutral": {
-      "instruction": "No special light instruction right now: normal ambient light and normal activity are fine.",
+      "instruction": "No special light instruction right now: normal ambient light and normal activity are fine. If you have retinal disease or take photosensitizing medication, avoid direct outdoor sun even during neutral blocks and follow your clinician's advice.",
       "why_now": "At this phase the engine is not trying to move your clock, so ordinary light is harmless and the plan spends its effort on surrounding blocks.",
       "tips": [
         "Normal daylight exposure during neutral blocks is fine.",
-        "Use the time for meals, walking and ordinary activity."
+        "Use the time for meals, walking and ordinary activity.",
+        "For light-restricted users, neutral blocks do not mean unrestricted daylight: stay out of direct sun."
       ]
     },
     "sleep_dark_fallback": {

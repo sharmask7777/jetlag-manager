@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:circadian_engine/circadian_engine.dart' as eng;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:jetlag_manager/core/clinical_guard.dart';
 import 'package:jetlag_manager/core/plan_controller.dart';
 import 'package:jetlag_manager/core/providers.dart';
 import 'package:jetlag_manager/core/time/clock_skew_guard.dart';
@@ -102,13 +103,17 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
   /// default; the text list (pre-existing ids/behavior) is List mode.
   bool _visualMode = true;
 
+  /// True when current-profile pregnancy/contraindication safety overrides an
+  /// existing plan that still contains MELATONIN blocks (suppressed in UI and
+  /// notifications; regeneration is prompted).
+  bool _melatoninSafetyOverride = false;
+
   /// Set synchronously on the first tz toggle of this screen instance:
   /// a delayed mirror read must never override an explicit user choice
   /// (fix round 1 I3i — a value comparison misses toggle-away-and-back).
   bool _userToggledTz = false;
 
-  bool get _lightRestricted =>
-      _profile != null && (_profile!.retinalDisease == 1 || _profile!.photosensitizingMeds == 1);
+  bool get _lightRestricted => isLightRestrictedProfile(_profile);
 
   /// Monotonic tz-persist sequence + serialization chain (I3ii): each
   /// toggle queues its persist after the previous one, and only the
@@ -221,6 +226,13 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
         final byStart = a.startUtcMs.compareTo(b.startUtcMs);
         return byStart != 0 ? byStart : a.priority.compareTo(b.priority);
       });
+      final safetyOverride =
+          profile != null &&
+          isMelatoninContraindicatedProfile(profile) &&
+          blocks.any((b) => b.actionType == 'MELATONIN');
+      final visibleBlocks = safetyOverride
+          ? blocks.where((b) => b.actionType != 'MELATONIN').toList()
+          : blocks;
       final survey = await _pendingSurveyPlanId(trip, legs, plans);
       if (!mounted) {
         return;
@@ -230,7 +242,8 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
         _profile = profile;
         _legs = legs;
         _plans = plans;
-        _blocks = blocks;
+        _blocks = visibleBlocks;
+        _melatoninSafetyOverride = safetyOverride;
         _surveyPlanId = survey.planId;
         _surveyKind = survey.kind;
         _loading = false;
@@ -246,7 +259,7 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
       // (spec §5.4.1 reconcile triggers; generation completion hooks the
       // same reconcile via PlanController.onPlanGenerated).
       unawaited(_reconcileNotifications());
-      _maybeOpenDeepLinkBlock(blocks);
+      _maybeOpenDeepLinkBlock(visibleBlocks);
       if (plans.isEmpty && !_generateSheetShown) {
         _generateSheetShown = true;
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -779,9 +792,70 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
     return const [];
   }
 
+  Future<void> _onMelatoninSafetyRegenerateTap() async {
+    if (!mounted) {
+      return;
+    }
+    final locked = _trip?.status == 'ACTIVE' || _plans.any((plan) => plan.settingsLocked == 1);
+    final base = _snapshotSettings ?? PlanSettings.fromProfile(_profile!);
+    final safe = PlanSettings(
+      useCaffeine: base.useCaffeine,
+      usePreTravel: base.usePreTravel,
+      useNaps: base.useNaps,
+      preTravelDays: base.preTravelDays,
+      quickTurnaroundOverride: base.quickTurnaroundOverride,
+    );
+    final error = await _generate(safe, confirmRegenerate: locked);
+    if (!mounted) {
+      return;
+    }
+    if (error != null) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(error)));
+      return;
+    }
+    await _load();
+  }
+
   List<Widget> _headerControls() {
     final warnings = _clinicalWarnings();
     return [
+      if (_melatoninSafetyOverride)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+          child: Semantics(
+            identifier: 'melatonin_safety_override_banner',
+            child: Card(
+              color: Theme.of(context).colorScheme.errorContainer,
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Melatonin withdrawn from this plan',
+                      style: Theme.of(context).textTheme.titleSmall
+                          ?.copyWith(color: Theme.of(context).colorScheme.onErrorContainer),
+                    ),
+                    Text(
+                      'Your profile now records pregnancy/nursing or a melatonin '
+                      'contraindication, so melatonin blocks and reminders are '
+                      'suppressed. Regenerate the plan to update your schedule.',
+                      style: TextStyle(color: Theme.of(context).colorScheme.onErrorContainer),
+                    ),
+                    const SizedBox(height: 8),
+                    Semantics(
+                      identifier: 'melatonin_safety_regenerate',
+                      child: FilledButton(
+                        onPressed: () => unawaited(_onMelatoninSafetyRegenerateTap()),
+                        child: const Text('Regenerate safely'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
       if (warnings.isNotEmpty)
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
@@ -816,6 +890,7 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
           blocks: _blocks,
           nowMs: ref.read(nowUtcMsProvider)(),
           labelFor: _labelFor,
+          lightRestricted: _lightRestricted,
           onTapBlock: (block) => unawaited(
             showBlockDetail(
               context,
@@ -882,6 +957,7 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
           mode: _tzMode,
           legs: _spans,
           nowUtcMs: ref.read(nowUtcMsProvider)(),
+          lightRestricted: _lightRestricted,
           onTapBlock: (block) => unawaited(
             showBlockDetail(
               context,

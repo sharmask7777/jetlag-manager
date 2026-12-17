@@ -76,15 +76,12 @@ abstract final class PostPass {
   /// Recovery-nap duration (75 min, five slots; within the 60-90 min tier).
   static const int recoveryNapSlots = 5;
 
-  /// Mandatory wake recovery buffer after a recovery nap before driving/duty.
-  static const int recoveryNapWakeBufferMin = 30;
-
   /// Minimum duration of a core SLEEP block (3 h, builder call): shorter
   /// sleep fragments do not anchor nap/caffeine cutoff rules.
   static const int coreSleepMinMs = 3 * _hourMs;
 
-  /// Reference dose for the FR-13 cutoff computation (spec §2.3: standard
-  /// 80 mg dose must decay to <=15% of peak by sleep onset).
+  /// Legacy FR-13 reference dose constant (production cutoffs use the actual
+  /// 0.6 mg/kg body-weight dose and clinical/metabolism floors).
   static const double caffeineReferenceDoseMg = 80;
 
   /// Maximal SLEEP runs of at least [coreSleepMinMs].
@@ -145,7 +142,7 @@ abstract final class PostPass {
     return result;
   }
 
-  /// Inserts 30-min NAP primaries (FR-11) into NEUTRAL slots only.
+  /// Inserts 15-minute power or 75-minute recovery NAP primaries into NEUTRAL slots only.
   ///
   /// A nap requires modeled S > 0.65 at the slot, a context that permits
   /// sleep, an end at least 4 h before the next core SLEEP block, and at
@@ -274,13 +271,12 @@ abstract final class PostPass {
   /// high-S wake slots (S > 0.65) that end by the cutoff, plus one
   /// CAFFEINE_CUTOFF point marker per core SLEEP block.
   ///
-  /// The cutoff for a core sleep starting at `T` is the latest 30-min slot
-  /// boundary at or before `T - fr13CutoffH(80 mg)`, i.e. an 80 mg reference
-  /// dose taken at the marker decays to <=15% of peak by `T` and the marker
-  /// is always >=6 h before `T` (floor inside `fr13CutoffH`). Exactly one
+  /// The cutoff for a core sleep starting at `T` is the latest 15-min slot
+  /// boundary at or before `T - fr13CutoffH(actual 0.6 mg/kg dose)`, with a
+  /// 12 h CYP1A2/pregnancy floor; the residual rule keeps >=6 h before `T`. Exactly one
   /// marker is emitted per core sleep at that instant regardless of the
   /// primary state there (point-in-time marker semantics, spec §3.2) —
-  /// with a ~15.6 h NORMAL cutoff the instant routinely falls inside the
+  /// with a ~14.2 h NORMAL cutoff the instant routinely falls inside the
   /// previous sleep block and is still the correct "no caffeine after"
   /// boundary. Clamp choice: when the raw cutoff precedes the horizon
   /// (only possible near the horizon open), the marker is clamped to the
@@ -576,8 +572,10 @@ abstract final class PostPass {
     if (lastNapStartMs != null && slotStartsMs[startIdx] - lastNapStartMs < 4 * _hourMs) {
       return false;
     }
+    // Rolling accounting must include naps already written into `result` by
+    // earlier iterations, not just the pre-insertion `original` snapshot.
     return _napSpanWithinRollingCap(
-      original,
+      result,
       startIdx,
       spanSlots,
       sleepBudget.maxRolling24hSleepSlots,
@@ -863,12 +861,12 @@ abstract final class PostPass {
   }
 
   static ({double mg, MelatoninMode? mode})? _resolveDelayDose(double mg, int? untilCoreMs) {
-    if (untilCoreMs == null || untilCoreMs > 2 * _hourMs) return null;
+    if (untilCoreMs == null || untilCoreMs > _hourMs) return null;
     return (mg: mg, mode: MelatoninMode.soporific);
   }
 
   static ({double mg, MelatoninMode? mode}) _resolveAdvanceDose(double mg, int? untilCoreMs) {
-    final nearSleep = untilCoreMs != null && untilCoreMs <= _hourMs;
+    final nearSleep = untilCoreMs != null && untilCoreMs >= 30 * 60000 && untilCoreMs <= _hourMs;
     if (nearSleep) return (mg: mg, mode: MelatoninMode.combined);
     return (mg: 0.5, mode: MelatoninMode.chronobiotic);
   }

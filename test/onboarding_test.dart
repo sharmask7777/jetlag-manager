@@ -405,6 +405,21 @@ void main() {
       expect(profile.meqScore, 72);
     });
 
+    testWidgets('editing main sleep keeps untouched work/free windows linked', (tester) async {
+      await pumpApp(tester, db);
+      await enterByKey(tester, 'onboarding_age', '30');
+      await tapId(tester, 'chronotype_intermediate');
+      await tapId(tester, 'sex_female');
+      await enterByKey(tester, 'onboarding_sleep_start', '22:30');
+      await enterByKey(tester, 'onboarding_sleep_end', '06:45');
+      await tapId(tester, 'onboarding_save');
+      final profile = await ProfileRepository(db).getSingle();
+      expect(profile!.workSleepStartMin, 1350);
+      expect(profile.workSleepEndMin, 405);
+      expect(profile.freeSleepStartMin, 1350);
+      expect(profile.freeSleepEndMin, 405);
+    });
+
     testWidgets('melatonin enable requires consent; acknowledge sets timestamp', (tester) async {
       await pumpApp(tester, db);
 

@@ -381,6 +381,41 @@ void main() {
       expect(await PlanRepository(db).getCurrentPlans(trip.id), isEmpty);
     });
 
+    test('malformed persisted contraindication JSON fails closed before solving', () async {
+      await ProfileRepository(db).upsert(
+        ProfileUpsert(
+          id: profile.id,
+          sleepStartMin: 1380,
+          sleepEndMin: 420,
+          chronotype: 'INTERMEDIATE',
+          ageYears: 30,
+          sex: 'FEMALE',
+          melatoninConsentUtc: 123456,
+          melatoninContraindicationsJson: '{corrupted',
+        ),
+      );
+      final trip = await makeTrip();
+      var solverCalls = 0;
+      Future<eng.SegmentedPlanResult> forbiddenSolver(eng.SolverInput input) async {
+        solverCalls++;
+        throw StateError('solver must not run for malformed contraindication JSON');
+      }
+
+      final controller = PlanController(
+        tripRepository: TripRepository(db),
+        profileRepository: ProfileRepository(db),
+        planRepository: PlanRepository(db),
+        airportRepository: AirportRepository(airportDb),
+        nowUtcMs: () => clockMs,
+        solve: forbiddenSolver,
+      );
+      await expectLater(
+        controller.generate(trip.id, settings: const PlanSettings(useMelatonin: true)),
+        throwsA(isA<MelatoninContraindicatedError>()),
+      );
+      expect(solverCalls, 0);
+    });
+
     test('melatonin contraindication is blocked before solving even with consent', () async {
       await ProfileRepository(db).upsert(
         ProfileUpsert(
@@ -1237,6 +1272,52 @@ void main() {
       expect(find.textContaining('sleep specialist'), findsOneWidget);
       expect(find.textContaining('Melatonin is suppressed'), findsOneWidget);
       expect(find.textContaining('NON_24_SPECIALIST_REFERRAL'), findsNothing);
+    });
+
+    testWidgets('pregnancy profile suppresses old plan melatonin blocks and prompts regeneration', (
+      tester,
+    ) async {
+      clockMs = depMs - hourMs;
+      final trip = await makeTrip();
+      await seedPlan(
+        trip.id,
+        blocks: [
+          blk(
+            depMs,
+            depMs + 30 * Duration.millisecondsPerMinute,
+            'SEEK_LIGHT',
+            'GROUND_DAY',
+            'seek_light',
+          ),
+          BlockUpsert(
+            startUtcMs: depMs + hourMs,
+            endUtcMs: depMs + hourMs,
+            actionType: 'MELATONIN',
+            contextEnv: 'GROUND_DAY',
+            guidanceCode: 'melatonin',
+            priority: 2,
+            doseMgMin: 0.5,
+            doseMgMax: 0.5,
+          ),
+        ],
+      );
+      await ProfileRepository(db).upsert(
+        ProfileUpsert(
+          id: profile.id,
+          sleepStartMin: 1380,
+          sleepEndMin: 420,
+          chronotype: 'INTERMEDIATE',
+          ageYears: 30,
+          sex: 'FEMALE',
+          pregnantOrNursing: true,
+          melatoninConsentUtc: 123456,
+        ),
+      );
+      await pumpPlan(tester, trip);
+      expect(byId('melatonin_safety_override_banner'), findsOneWidget);
+      expect(find.textContaining('Melatonin withdrawn from this plan'), findsOneWidget);
+      await tapId(tester, 'plan_view_toggle_list');
+      expect(find.text('MELATONIN'), findsNothing);
     });
 
     testWidgets('light-restricted users get clinician-safe seek-light guidance', (tester) async {

@@ -103,7 +103,7 @@ Sleep is modeled as a bounded, profile-personalized behavior rather than a zero-
 ### Timeshifter-inspired v1 engine (v0.3.0)
 
 - **Phase & safety**: MCTQ work/free sleep windows, optional MEQ, `MSF_sc` social-jetlag
-  sigma, modular DLMO/CBTmin regression (continuous across midnight/02:00), `tau_c` sex/MEQ
+  sigma, modular DLMO/CBTmin regression (canonical 15:00 branch cut keeps it continuous across midnight and 02:00), `tau_c` sex/MEQ
   priors, age-adjusted ocular transmittance, and clinical gates (blind/non-24 referral,
   bipolar phase-advance restriction, retinal/photosensitivity 500-lux cap, melatonin
   contraindications/pregnancy/nursing, 200 mg caffeine cap, age >=60 duration multiplier).

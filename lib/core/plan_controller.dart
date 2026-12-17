@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:circadian_engine/circadian_engine.dart' as eng;
+import 'package:jetlag_manager/core/clinical_guard.dart';
 import 'package:jetlag_manager/data/db/app_database.dart';
 import 'package:jetlag_manager/data/repositories/airport_repository.dart';
 import 'package:jetlag_manager/data/repositories/plan_repository.dart';
@@ -249,10 +250,7 @@ final class PlanController {
     final profile = await _requireProfile(trip.profileId);
     _ensureValidProfileWindow(profile);
     final effective = settings ?? PlanSettings.fromProfile(profile);
-    final melatoninContraindicated =
-        _hasMelatoninContraindications(profile.melatoninContraindicationsJson) ||
-        profile.pregnantOrNursing == 1;
-    if (effective.useMelatonin && melatoninContraindicated) {
+    if (effective.useMelatonin && isMelatoninContraindicatedProfile(profile)) {
       throw const MelatoninContraindicatedError();
     }
     if (effective.useMelatonin && profile.melatoninConsentUtc == null) {
@@ -449,12 +447,13 @@ final class PlanController {
           bipolarHistory: profile.bipolarHistory == 1,
           retinalDisease: profile.retinalDisease == 1,
           photosensitizingMeds: profile.photosensitizingMeds == 1,
-          melatoninContraindications: _hasMelatoninContraindications(
+          melatoninContraindications: hasMelatoninContraindications(
             profile.melatoninContraindicationsJson,
           ),
           lightPerception: profile.lightPerception == 1,
           caffeineSensitive: profile.caffeineSensitive == 1,
-          pregnantOrNursing: profile.pregnantOrNursing == 1,
+          pregnantOrNursing:
+              profile.pregnantOrNursing == 1 || profile.caffeineMetabolism == 'PREGNANCY',
         ),
         useMelatonin: settings.useMelatonin,
         useCaffeine: settings.useCaffeine,
@@ -780,15 +779,6 @@ final class PlanController {
         homeIanaTz: trip.homeIanaTz,
       ),
     );
-  }
-
-  static bool _hasMelatoninContraindications(String jsonStr) {
-    try {
-      final decoded = jsonDecode(jsonStr);
-      return decoded is List && decoded.isNotEmpty;
-    } on Object {
-      return false;
-    }
   }
 
   static eng.Chronotype _chronotypeFor(String dbValue) {

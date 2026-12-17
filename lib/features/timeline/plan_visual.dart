@@ -32,9 +32,9 @@ const double _colGap = 6;
 const double _melatoninZoneHeight = 36;
 
 /// Human-readable label for a persisted `action_type` value.
-String planActionLabel(String actionType) {
+String planActionLabel(String actionType, {bool lightRestricted = false}) {
   return switch (actionType) {
-    'SEEK_LIGHT' => 'Seek light',
+    'SEEK_LIGHT' => lightRestricted ? 'Capped light only' : 'Seek light',
     'AVOID_LIGHT' => 'Avoid light',
     'SLEEP' => 'Sleep',
     'NAP' => 'Nap',
@@ -370,6 +370,7 @@ class PlanVisual extends ConsumerStatefulWidget {
     required this.nowUtcMs,
     required this.onTapBlock,
     this.shrinkWrap = false,
+    this.lightRestricted = false,
     super.key,
   });
 
@@ -378,6 +379,7 @@ class PlanVisual extends ConsumerStatefulWidget {
   final List<LegSpan> legs;
   final int nowUtcMs;
   final void Function(ActionBlock) onTapBlock;
+  final bool lightRestricted;
 
   /// When true, disables internal scrolling for embedding inside an outer
   /// scroll view; standalone and TimelineScreen Visual mode keep false so
@@ -477,8 +479,9 @@ class _PlanVisualState extends ConsumerState<PlanVisual> {
             mode: widget.mode,
             legs: widget.legs,
             onTapBlock: widget.onTapBlock,
+            lightRestricted: widget.lightRestricted,
           ),
-        const _PlanLegend(),
+        _PlanLegend(lightRestricted: widget.lightRestricted),
       ],
     );
     return Semantics(
@@ -502,6 +505,7 @@ class _DaySection extends StatelessWidget {
     required this.mode,
     required this.legs,
     required this.onTapBlock,
+    this.lightRestricted = false,
   });
 
   final _DayData day;
@@ -510,6 +514,7 @@ class _DaySection extends StatelessWidget {
   final DisplayTzMode mode;
   final List<LegSpan> legs;
   final void Function(ActionBlock) onTapBlock;
+  final bool lightRestricted;
 
   @override
   Widget build(BuildContext context) {
@@ -536,6 +541,7 @@ class _DaySection extends StatelessWidget {
                 mode: mode,
                 legs: legs,
                 onTapBlock: onTapBlock,
+                lightRestricted: lightRestricted,
               ),
             ),
           ],
@@ -598,6 +604,7 @@ class _VerticalDayTrack extends StatelessWidget {
     required this.mode,
     required this.legs,
     required this.onTapBlock,
+    this.lightRestricted = false,
   });
 
   final _DayData day;
@@ -606,6 +613,7 @@ class _VerticalDayTrack extends StatelessWidget {
   final DisplayTzMode mode;
   final List<LegSpan> legs;
   final void Function(ActionBlock) onTapBlock;
+  final bool lightRestricted;
 
   double _yFor(double minutes) => minutes / _minutesPerDay * _dayTrackHeight;
 
@@ -852,6 +860,7 @@ class _VerticalDayTrack extends StatelessWidget {
                 mode: mode,
                 legs: legs,
                 barHeight: h,
+                lightRestricted: lightRestricted,
                 onTap: () => onTapBlock(p.block),
               ),
             ),
@@ -864,6 +873,7 @@ class _VerticalDayTrack extends StatelessWidget {
                 mode: mode,
                 legs: legs,
                 barHeight: h,
+                lightRestricted: lightRestricted,
                 onTap: () => onTapBlock(p.block),
               ),
             ),
@@ -896,6 +906,7 @@ class _Segment extends StatelessWidget {
     required this.legs,
     required this.barHeight,
     required this.onTap,
+    this.lightRestricted = false,
   });
 
   final ActionBlock block;
@@ -903,11 +914,12 @@ class _Segment extends StatelessWidget {
   final List<LegSpan> legs;
   final double barHeight;
   final VoidCallback onTap;
+  final bool lightRestricted;
 
   String get _label {
     final start = formatDisplayTimeOfDay(displayDateTime(block.startUtcMs, mode, legs));
     final end = formatDisplayTimeOfDay(displayDateTime(block.endUtcMs, mode, legs));
-    return '${planActionLabel(block.actionType)} $start–$end';
+    return '${planActionLabel(block.actionType, lightRestricted: lightRestricted)} $start–$end';
   }
 
   Widget _contentOverlay(BuildContext context, Color onColor) {
@@ -927,7 +939,7 @@ class _Segment extends StatelessWidget {
                 const SizedBox(width: 4),
                 Expanded(
                   child: Text(
-                    planActionLabel(block.actionType),
+                    planActionLabel(block.actionType, lightRestricted: lightRestricted),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: Theme.of(context).textTheme.labelSmall
@@ -1167,7 +1179,9 @@ class _MelatoninZone extends StatelessWidget {
 }
 
 class _PlanLegend extends StatelessWidget {
-  const new();
+  const new({this.lightRestricted = false});
+
+  final bool lightRestricted;
 
   Widget _chip(Color color, String label) {
     return Row(
@@ -1195,7 +1209,10 @@ class _PlanLegend extends StatelessWidget {
           spacing: 12,
           runSpacing: 8,
           children: [
-            _chip(planActionColor('SEEK_LIGHT', brightness), 'Seek light'),
+            _chip(
+              planActionColor('SEEK_LIGHT', brightness),
+              planActionLabel('SEEK_LIGHT', lightRestricted: lightRestricted),
+            ),
             _chip(planActionColor('AVOID_LIGHT', brightness), 'Avoid light'),
             _chip(planActionColor('SLEEP', brightness), 'Sleep'),
             _chip(planActionColor('NAP', brightness), 'Nap'),
