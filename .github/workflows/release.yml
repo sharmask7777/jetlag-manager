@@ -6,10 +6,17 @@ on:
       - main
     tags:
       - "v*.*.*"
+  schedule:
+    - cron: "0 2 * * *"
   workflow_dispatch:
     inputs:
       dry_run:
         description: "Dry run: build signed artifacts and upload them as workflow artifacts without creating a GitHub Release"
+        type: boolean
+        default: false
+        required: false
+      auto_bump:
+        description: "Auto-bump from unreleased main commits and release (same as nightly schedule)"
         type: boolean
         default: false
         required: false
@@ -29,28 +36,130 @@ jobs:
       tag: ${{ steps.resolve.outputs.tag }}
       skip: ${{ steps.resolve.outputs.skip }}
       checkout_ref: ${{ steps.resolve.outputs.checkout_ref }}
+      commit: ${{ steps.resolve.outputs.commit }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          token: ${{ secrets.RELEASE_TOKEN || github.token }}
 
       - name: Resolve release tag and verify against pubspec version
         id: resolve
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          AUTO_BUMP_INPUT: ${{ inputs.auto_bump }}
+          DRY_RUN_INPUT: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
           PUBSPEC_VERSION="$(awk '/^version:/ {print $2; exit}' pubspec.yaml)"
           VERSION_NAME="${PUBSPEC_VERSION%%+*}"
+          if [[ "${PUBSPEC_VERSION}" == *"+"* ]]; then
+            BUILD_NUMBER="${PUBSPEC_VERSION##*+}"
+          else
+            BUILD_NUMBER="0"
+          fi
+          if ! [[ "${VERSION_NAME}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || ! [[ "${BUILD_NUMBER}" =~ ^[0-9]+$ ]]; then
+            echo "::error::Unsupported pubspec version '${PUBSPEC_VERSION}'; expected X.Y.Z+<build>."
+            exit 1
+          fi
           EXPECTED_TAG="v${VERSION_NAME}"
           SKIP="false"
           CHECKOUT_REF="${GITHUB_SHA}"
+          TARGET_COMMIT="${GITHUB_SHA}"
 
-          if [ "${GITHUB_EVENT_NAME}" = "push" ] && [ "${GITHUB_REF}" = "refs/heads/main" ]; then
+          semver_cmp() {
+            local IFS=.
+            local -a a=($1)
+            local -a b=($2)
+            local i av bv
+            for i in 0 1 2; do
+              av="${a[i]:-0}"
+              bv="${b[i]:-0}"
+              if ((10#${av} > 10#${bv})); then echo 1; return 0; fi
+              if ((10#${av} < 10#${bv})); then echo -1; return 0; fi
+            done
+            echo 0
+          }
+
+          AUTO_BUMP="false"
+          if [ "${GITHUB_EVENT_NAME}" = "schedule" ] || { [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ "${AUTO_BUMP_INPUT:-false}" = "true" ] && [ "${DRY_RUN_INPUT:-false}" != "true" ]; }; then
+            AUTO_BUMP="true"
+          fi
+
+          if [ "${AUTO_BUMP}" = "true" ]; then
+            LATEST_TAG="$(gh release list --repo "${GITHUB_REPOSITORY}" --limit 1 --json tagName --jq '.[0].tagName // empty')"
+            if [ -z "${LATEST_TAG}" ]; then
+              echo "::error::No existing GitHub Release found; cannot determine a baseline tag for auto-bump."
+              exit 1
+            fi
+            LATEST_NAME="${LATEST_TAG#v}"
+            git fetch --force --tags origin
+            git fetch --force origin main
+            if ! git rev-parse -q --verify "refs/tags/${LATEST_TAG}" >/dev/null; then
+              echo "::error::Latest release tag ${LATEST_TAG} is not present in repository history."
+              exit 1
+            fi
+            COMMIT_COUNT="$(git rev-list --count "${LATEST_TAG}..origin/main")"
+            if [ "${COMMIT_COUNT}" = "0" ]; then
+              echo "No unreleased commits on main since ${LATEST_TAG}; skipping auto-release."
+              SKIP="true"
+              TAG="${EXPECTED_TAG}"
+            else
+              TARGET_COMMIT="$(git rev-parse origin/main)"
+              CMP="$(semver_cmp "${VERSION_NAME}" "${LATEST_NAME}")"
+              if [ "${CMP}" -lt 0 ]; then
+                echo "::error::pubspec version ${PUBSPEC_VERSION} is behind latest released ${LATEST_TAG}."
+                exit 1
+              elif [ "${CMP}" -gt 0 ]; then
+                echo "pubspec ${PUBSPEC_VERSION} is already ahead of ${LATEST_TAG}; releasing it without another bump."
+                CHECKOUT_REF="${TARGET_COMMIT}"
+                TAG="v${VERSION_NAME}"
+              else
+                if [ -z "${RELEASE_TOKEN:-}" ]; then
+                  echo "::error::RELEASE_TOKEN secret is required to push the nightly version bump commit to protected main."
+                  exit 1
+                fi
+                COMMIT_MSGS="$(git log --no-merges --format='%s' "${LATEST_TAG}..origin/main")"
+                BUMP="patch"
+                if git log --no-merges --format='%B' "${LATEST_TAG}..origin/main" | grep -Eiq '^BREAKING[ -]CHANGE:' \
+                  || printf '%s\n' "${COMMIT_MSGS}" | grep -Eq '^[A-Za-z]+(\([^)]*\))?!:'; then
+                  BUMP="major"
+                elif printf '%s\n' "${COMMIT_MSGS}" | grep -Eq '^feat(\([^)]*\))?:'; then
+                  BUMP="minor"
+                fi
+                IFS=. read -r MAJOR MINOR PATCH <<< "${VERSION_NAME}"
+                case "${BUMP}" in
+                  major) MAJOR=$((10#${MAJOR} + 1)); MINOR=0; PATCH=0 ;;
+                  minor) MINOR=$((10#${MINOR} + 1)); PATCH=0 ;;
+                  patch) PATCH=$((10#${PATCH} + 1)) ;;
+                esac
+                TARGET_NAME="${MAJOR}.${MINOR}.${PATCH}"
+                TARGET_BUILD=$((10#${BUILD_NUMBER} + 1))
+                TARGET_VERSION="${TARGET_NAME}+${TARGET_BUILD}"
+                git reset --hard "${TARGET_COMMIT}"
+                awk -v version_line="version: ${TARGET_VERSION}" '
+                  /^version: / && !replaced { print version_line; replaced = 1; next }
+                  { print }
+                ' pubspec.yaml > pubspec.yaml.tmp
+                mv pubspec.yaml.tmp pubspec.yaml
+                git config user.name "github-actions[bot]"
+                git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+                git add pubspec.yaml
+                git commit -m "chore(release): v${TARGET_NAME}"
+                git push origin "HEAD:main"
+                TARGET_COMMIT="$(git rev-parse HEAD)"
+                CHECKOUT_REF="${TARGET_COMMIT}"
+                TAG="v${TARGET_NAME}"
+                echo "Bumped ${LATEST_TAG} -> ${TAG} (${BUMP}, build ${TARGET_BUILD})."
+              fi
+            fi
+          elif [ "${GITHUB_EVENT_NAME}" = "push" ] && [ "${GITHUB_REF}" = "refs/heads/main" ]; then
             TAG="${EXPECTED_TAG}"
             if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
               echo "Release ${TAG} already exists for pubspec ${PUBSPEC_VERSION}; nothing to release."
               SKIP="true"
+              TARGET_COMMIT="$(git rev-parse "${GITHUB_SHA}")"
             elif git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null 2>&1; then
               echo "Tag ${TAG} exists without a GitHub Release; rebuilding from the tag."
               CHECKOUT_REF="refs/tags/${TAG}"
@@ -78,8 +187,9 @@ jobs:
           echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
           echo "skip=${SKIP}" >> "${GITHUB_OUTPUT}"
           echo "checkout_ref=${CHECKOUT_REF}" >> "${GITHUB_OUTPUT}"
+          echo "commit=${TARGET_COMMIT}" >> "${GITHUB_OUTPUT}"
           echo "version_name=${VERSION_NAME}" >> "${GITHUB_OUTPUT}"
-          echo "Resolved tag: ${TAG} (pubspec ${PUBSPEC_VERSION}, skip=${SKIP})"
+          echo "Resolved tag: ${TAG} (pubspec ${PUBSPEC_VERSION}, skip=${SKIP}, commit=${TARGET_COMMIT})"
 
   release:
     name: signed android release
@@ -185,20 +295,21 @@ jobs:
           if-no-files-found: error
 
       - name: Create release tag if missing
-        if: ${{ github.event_name == 'push' || !inputs.dry_run }}
+        if: ${{ github.event_name == 'push' || github.event_name == 'schedule' || !inputs.dry_run }}
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
+          TARGET_COMMIT: ${{ needs.prepare.outputs.commit }}
         run: |
           set -euo pipefail
           if git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null 2>&1; then
             echo "Tag ${TAG} already exists; reusing it."
           else
-            git tag "${TAG}" "${GITHUB_SHA}"
+            git tag "${TAG}" "${TARGET_COMMIT}"
             git push origin "refs/tags/${TAG}"
           fi
 
       - name: Create GitHub Release
-        if: ${{ github.event_name == 'push' || !inputs.dry_run }}
+        if: ${{ github.event_name == 'push' || github.event_name == 'schedule' || !inputs.dry_run }}
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.prepare.outputs.tag }}
