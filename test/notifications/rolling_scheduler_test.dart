@@ -410,6 +410,60 @@ void main() {
     expect(notification.body, contains('avoid direct outdoor sun'));
   });
 
+  test(
+    'profile safety edit after scheduling rewrites seek-light copy and cancels melatonin',
+    () async {
+      await seedPlan('plan-1', [
+        blk('s', t0 + _hourMs, t0 + _hourMs + 30 * _minuteMs, 'SEEK_LIGHT'),
+        blk('m', t0 + 2 * _hourMs, t0 + 2 * _hourMs, 'MELATONIN', priority: 2),
+      ]);
+      await scheduler.reconcileQueue();
+      expect(gateway.scheduled.map((entry) => entry.title), contains('Seek light'));
+      expect(gateway.scheduled.map((entry) => entry.title), contains('Melatonin'));
+      final ids = {for (final entry in gateway.scheduled) entry.title: entry.id};
+
+      // Same scheduler instance: safety copy change must reschedule in place;
+      // contraindicated melatonin must be canceled.
+      await ProfileRepository(db).upsert(
+        const ProfileUpsert(
+          id: 'profile-1',
+          sleepStartMin: 1380,
+          sleepEndMin: 420,
+          chronotype: 'INTERMEDIATE',
+          ageYears: 30,
+          sex: 'FEMALE',
+          retinalDisease: true,
+          pregnantOrNursing: true,
+        ),
+      );
+      await scheduler.reconcileQueue();
+      expect(gateway.scheduled.map((entry) => entry.title), isNot(contains('Seek light')));
+      expect(gateway.scheduled.map((entry) => entry.title), contains('Capped light only'));
+      expect(gateway.scheduled.map((entry) => entry.title), isNot(contains('Melatonin')));
+      expect(gateway.canceled, contains(ids['Seek light']));
+      expect(gateway.canceled, contains(ids['Melatonin']));
+    },
+  );
+
+  test('bipolar profile suppresses seek-light notifications from an existing plan', () async {
+    await seedPlan('plan-1', [blk('s', t0 + _hourMs, t0 + _hourMs + 30 * _minuteMs, 'SEEK_LIGHT')]);
+    await scheduler.reconcileQueue();
+    expect(gateway.scheduled, hasLength(1));
+    await ProfileRepository(db).upsert(
+      const ProfileUpsert(
+        id: 'profile-1',
+        sleepStartMin: 1380,
+        sleepEndMin: 420,
+        chronotype: 'INTERMEDIATE',
+        ageYears: 30,
+        sex: 'FEMALE',
+        bipolarHistory: true,
+      ),
+    );
+    await scheduler.reconcileQueue();
+    expect(gateway.scheduled, isEmpty);
+  });
+
   test('reconcile is idempotent: identical desired set cancels/schedules nothing', () async {
     await seedPlan('plan-1', [
       blk('b0', t0 + _hourMs, t0 + _hourMs + 30 * _minuteMs, 'SLEEP'),

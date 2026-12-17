@@ -1754,8 +1754,10 @@ class HierarchicalCircadianSolver {
   }
 
   double _advanceMelatoninDose(EngineState state, int? untilCoreMs) {
-    if (untilCoreMs != null && untilCoreMs >= 30 * 60000 && untilCoreMs <= _hourMs) {
-      return 3;
+    if (untilCoreMs != null && untilCoreMs <= _hourMs) {
+      // Combined window is 30-60 min pre-bedtime; the 0-30 min gap skips the
+      // dose rather than falling through to a conflicting chronobiotic dose.
+      return untilCoreMs >= 30 * 60000 ? 3 : 0;
     }
     final hUntilCbt = ((state.phaseRad - math.pi) % (2 * math.pi)) * 24 / (2 * math.pi);
     // Chronobiotic mode: 0.5 mg IR at DLMO - 3.5 h (DLMO ~7 h before CBTmin).

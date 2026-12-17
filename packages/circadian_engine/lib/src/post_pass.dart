@@ -865,9 +865,11 @@ abstract final class PostPass {
     return (mg: mg, mode: MelatoninMode.soporific);
   }
 
-  static ({double mg, MelatoninMode? mode}) _resolveAdvanceDose(double mg, int? untilCoreMs) {
-    final nearSleep = untilCoreMs != null && untilCoreMs >= 30 * 60000 && untilCoreMs <= _hourMs;
-    if (nearSleep) return (mg: mg, mode: MelatoninMode.combined);
+  static ({double mg, MelatoninMode? mode})? _resolveAdvanceDose(double mg, int? untilCoreMs) {
+    if (untilCoreMs != null && untilCoreMs <= _hourMs) {
+      if (untilCoreMs >= 30 * 60000) return (mg: mg, mode: MelatoninMode.combined);
+      return null;
+    }
     return (mg: 0.5, mode: MelatoninMode.chronobiotic);
   }
 

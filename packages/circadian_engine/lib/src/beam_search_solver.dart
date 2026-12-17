@@ -2593,7 +2593,12 @@ void _validateNapRun(({int next, int startMs, int endMs, List<ActionBlock> block
   final durMin = (run.endMs - run.startMs) ~/ 60000;
   final expected = _expectedNapTier(run.startMs, durMin);
   for (final block in run.blocks) {
-    if (block.napTier != null && block.napTier != expected) {
+    if (block.napTier == null) {
+      throw PlanInvariantError(
+        'NAP at ${block.startUtcMs} is missing its tier (${expected.dbValue})',
+      );
+    }
+    if (block.napTier != expected) {
       throw PlanInvariantError(
         'NAP at ${block.startUtcMs} is labelled ${block.napTier!.dbValue} but its '
         'contiguous run is $durMin min (${expected.dbValue})',

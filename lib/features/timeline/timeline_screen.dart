@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:circadian_engine/circadian_engine.dart' as eng;
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:jetlag_manager/core/clinical_guard.dart';
@@ -108,6 +109,11 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
   /// notifications; regeneration is prompted).
   bool _melatoninSafetyOverride = false;
 
+  /// Current-profile bipolar/no-light-perception or 200 mg caffeine cap
+  /// overrides applied dynamically to an older plan snapshot.
+  bool _lightSafetyOverride = false;
+  bool _caffeineSafetyOverride = false;
+
   /// Set synchronously on the first tz toggle of this screen instance:
   /// a delayed mirror read must never override an explicit user choice
   /// (fix round 1 I3i — a value comparison misses toggle-away-and-back).
@@ -200,6 +206,36 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
         '${formatDisplayTime(block.endUtcMs, endOffset)}';
   }
 
+  List<ActionBlock> _applySafetyOverrides(
+    List<ActionBlock> blocks, {
+    required bool suppressMelatonin,
+    required bool suppressLightSeeking,
+    required bool suppressCaffeineOk,
+  }) {
+    var visible = blocks;
+    if (suppressMelatonin) {
+      visible = visible.where((b) => b.actionType != 'MELATONIN').toList();
+    }
+    if (suppressCaffeineOk) {
+      visible = visible.where((b) => b.actionType != 'CAFFEINE_OK').toList();
+    }
+    if (suppressLightSeeking) {
+      visible = [
+        for (final b in visible)
+          if (b.actionType == 'SEEK_LIGHT')
+            b.copyWith(
+              actionType: 'NEUTRAL',
+              guidanceCode: 'neutral',
+              targetLuxMin: const Value<int?>(0),
+              targetLuxMax: const Value<int?>(0),
+            )
+          else
+            b,
+      ];
+    }
+    return visible;
+  }
+
   Future<void> _load() async {
     try {
       final trip = await ref.read(tripRepositoryProvider).getById(widget.tripId);
@@ -230,9 +266,20 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
           profile != null &&
           isMelatoninContraindicatedProfile(profile) &&
           blocks.any((b) => b.actionType == 'MELATONIN');
-      final visibleBlocks = safetyOverride
-          ? blocks.where((b) => b.actionType != 'MELATONIN').toList()
-          : blocks;
+      final lightOverride =
+          profile != null &&
+          isLightSeekingSuppressedProfile(profile) &&
+          blocks.any((b) => b.actionType == 'SEEK_LIGHT');
+      final caffeineOverride =
+          profile != null &&
+          isCaffeineCap200Profile(profile) &&
+          exceedsDailyCaffeineCap(blocks, 200);
+      final visibleBlocks = _applySafetyOverrides(
+        blocks,
+        suppressMelatonin: safetyOverride,
+        suppressLightSeeking: lightOverride,
+        suppressCaffeineOk: caffeineOverride,
+      );
       final survey = await _pendingSurveyPlanId(trip, legs, plans);
       if (!mounted) {
         return;
@@ -244,6 +291,8 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
         _plans = plans;
         _blocks = visibleBlocks;
         _melatoninSafetyOverride = safetyOverride;
+        _lightSafetyOverride = lightOverride;
+        _caffeineSafetyOverride = caffeineOverride;
         _surveyPlanId = survey.planId;
         _surveyKind = survey.kind;
         _loading = false;
@@ -778,27 +827,39 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
   }
 
   List<String> _clinicalWarnings() {
-    if (_plans.isEmpty) {
-      return const [];
-    }
-    try {
-      final decoded = jsonDecode(_plans.first.profileSnapshotJson);
-      if (decoded is Map<String, dynamic> && decoded['clinical_warnings'] is List) {
-        return [for (final w in decoded['clinical_warnings'] as List<dynamic>) w.toString()];
+    final warnings = <String>[];
+    if (_plans.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(_plans.first.profileSnapshotJson);
+        if (decoded is Map<String, dynamic> && decoded['clinical_warnings'] is List) {
+          warnings.addAll([
+            for (final w in decoded['clinical_warnings'] as List<dynamic>) w.toString(),
+          ]);
+        }
+      } on Object {
+        // Ignore malformed legacy snapshots.
       }
-    } on Object {
-      // Ignore malformed legacy snapshots.
     }
-    return const [];
+    final profile = _profile;
+    if (profile != null) {
+      for (final code in currentProfileClinicalWarningCodes(profile)) {
+        if (!warnings.contains(code)) {
+          warnings.add(code);
+        }
+      }
+    }
+    return warnings;
   }
 
   Future<void> _onMelatoninSafetyRegenerateTap() async {
     if (!mounted) {
       return;
     }
+    final profile = _profile!;
     final locked = _trip?.status == 'ACTIVE' || _plans.any((plan) => plan.settingsLocked == 1);
-    final base = _snapshotSettings ?? PlanSettings.fromProfile(_profile!);
+    final base = _snapshotSettings ?? PlanSettings.fromProfile(profile);
     final safe = PlanSettings(
+      useMelatonin: !isMelatoninContraindicatedProfile(profile) && base.useMelatonin,
       useCaffeine: base.useCaffeine,
       usePreTravel: base.usePreTravel,
       useNaps: base.useNaps,
@@ -816,45 +877,77 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
     await _load();
   }
 
+  Widget _safetyOverrideCard({
+    required String id,
+    required String buttonId,
+    required String title,
+    required String body,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      child: Semantics(
+        identifier: id,
+        child: Card(
+          color: Theme.of(context).colorScheme.errorContainer,
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: Theme.of(context).textTheme.titleSmall
+                      ?.copyWith(color: Theme.of(context).colorScheme.onErrorContainer),
+                ),
+                Text(body, style: TextStyle(color: Theme.of(context).colorScheme.onErrorContainer)),
+                const SizedBox(height: 8),
+                Semantics(
+                  identifier: buttonId,
+                  child: FilledButton(
+                    onPressed: () => unawaited(_onMelatoninSafetyRegenerateTap()),
+                    child: const Text('Regenerate safely'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   List<Widget> _headerControls() {
     final warnings = _clinicalWarnings();
     return [
       if (_melatoninSafetyOverride)
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-          child: Semantics(
-            identifier: 'melatonin_safety_override_banner',
-            child: Card(
-              color: Theme.of(context).colorScheme.errorContainer,
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Melatonin withdrawn from this plan',
-                      style: Theme.of(context).textTheme.titleSmall
-                          ?.copyWith(color: Theme.of(context).colorScheme.onErrorContainer),
-                    ),
-                    Text(
-                      'Your profile now records pregnancy/nursing or a melatonin '
-                      'contraindication, so melatonin blocks and reminders are '
-                      'suppressed. Regenerate the plan to update your schedule.',
-                      style: TextStyle(color: Theme.of(context).colorScheme.onErrorContainer),
-                    ),
-                    const SizedBox(height: 8),
-                    Semantics(
-                      identifier: 'melatonin_safety_regenerate',
-                      child: FilledButton(
-                        onPressed: () => unawaited(_onMelatoninSafetyRegenerateTap()),
-                        child: const Text('Regenerate safely'),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
+        _safetyOverrideCard(
+          id: 'melatonin_safety_override_banner',
+          buttonId: 'melatonin_safety_regenerate',
+          title: 'Melatonin withdrawn from this plan',
+          body:
+              'Your profile now records pregnancy/nursing or a melatonin '
+              'contraindication, so melatonin blocks and reminders are '
+              'suppressed. Regenerate the plan to update your schedule.',
+        ),
+      if (_lightSafetyOverride)
+        _safetyOverrideCard(
+          id: 'light_safety_override_banner',
+          buttonId: 'light_safety_regenerate',
+          title: 'Bright-light blocks withdrawn from this plan',
+          body:
+              'Your profile now records bipolar history or no functional light '
+              'perception, so bright-light-seeking blocks are suppressed. '
+              'Regenerate the plan to update your schedule.',
+        ),
+      if (_caffeineSafetyOverride)
+        _safetyOverrideCard(
+          id: 'caffeine_safety_override_banner',
+          buttonId: 'caffeine_safety_regenerate',
+          title: 'Caffeine blocks restricted',
+          body:
+              'Your profile now requires a 200 mg/day caffeine cap (pregnancy, '
+              'nursing or sensitivity), so existing caffeine blocks above that '
+              'cap are suppressed. Regenerate the plan to update your schedule.',
         ),
       if (warnings.isNotEmpty)
         Padding(

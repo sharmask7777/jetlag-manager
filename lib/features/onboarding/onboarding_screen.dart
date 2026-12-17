@@ -550,6 +550,11 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
             pregnantOrNursing: _pregnantOrNursing,
           ),
         );
+    try {
+      await ref.read(rollingSchedulerProvider).reconcileQueue();
+    } on Object {
+      // Notification refresh is best-effort; next timeline load/resume converges.
+    }
     if (!mounted) {
       return;
     }

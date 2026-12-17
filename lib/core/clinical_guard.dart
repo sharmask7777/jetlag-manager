@@ -30,3 +30,48 @@ bool isMelatoninContraindicatedProfile(UserProfile profile) =>
 /// light-restriction wording everywhere user-facing actions appear.
 bool isLightRestrictedProfile(UserProfile? profile) =>
     profile != null && (profile.retinalDisease == 1 || profile.photosensitizingMeds == 1);
+
+/// Bipolar history or absent functional light perception disables existing
+/// bright-light-seeking actions until the user regenerates the plan.
+bool isLightSeekingSuppressedProfile(UserProfile? profile) =>
+    profile != null && (profile.bipolarHistory == 1 || profile.lightPerception == 0);
+
+/// Pregnancy/nursing, pregnancy phenotype or caffeine sensitivity lowers the
+/// daily caffeine cap to 200 mg (existing plans above that must be overridden).
+bool isCaffeineCap200Profile(UserProfile? profile) =>
+    profile != null &&
+    (profile.pregnantOrNursing == 1 ||
+        profile.caffeineMetabolism == 'PREGNANCY' ||
+        profile.caffeineSensitive == 1);
+
+/// Whether a rolling 24 h window of persisted CAFFEINE_OK doses exceeds [capMg].
+bool exceedsDailyCaffeineCap(List<ActionBlock> blocks, double capMg) {
+  final doses = <({int ms, double mg})>[
+    for (final block in blocks)
+      if (block.actionType == 'CAFFEINE_OK' && block.priority == 2)
+        (ms: block.startUtcMs, mg: block.doseMgMax ?? block.doseMgMin ?? 0),
+  ]..sort((a, b) => a.ms.compareTo(b.ms));
+  final active = <({int ms, double mg})>[];
+  for (final dose in doses) {
+    active
+      ..removeWhere((prior) => dose.ms - prior.ms >= 24 * Duration.millisecondsPerHour)
+      ..add(dose);
+    final total = active.fold<double>(0, (sum, d) => sum + d.mg);
+    if (total > capMg + 1e-6) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// Warning codes that must be surfaced from the CURRENT profile even when a
+/// persisted plan snapshot predates a clinical profile edit.
+List<String> currentProfileClinicalWarningCodes(UserProfile profile) {
+  final codes = <String>[];
+  if (profile.lightPerception == 0) codes.add('NON_24_SPECIALIST_REFERRAL');
+  if (profile.bipolarHistory == 1) codes.add('BIPOLAR_PHASE_ADVANCE_CAUTION');
+  if (isLightRestrictedProfile(profile)) codes.add('OCULAR_PHOTOSENSITIVITY_LUX_CAP');
+  if (isMelatoninContraindicatedProfile(profile)) codes.add('MELATONIN_CONTRAINDICATED');
+  if (profile.ageYears >= 60) codes.add('AGE_60_PLUS_CAUTION');
+  return codes;
+}

@@ -169,6 +169,10 @@ final class RollingScheduler {
   /// pass re-schedules the matched row to establish the truth.
   final Map<int, bool> _exactByNotifId = {};
 
+  /// Title/body fingerprint each os_notif_id was last scheduled with in this
+  /// process. Absent ⇒ unknown ⇒ next pass re-schedules to establish truth.
+  final Map<int, String> _copyByNotifId = {};
+
   /// Reconciles the OS pending set with the current plans' future blocks.
   ///
   /// Triggers (spec §5.4.1): plan generation completion (PlanController
@@ -323,6 +327,7 @@ final class RollingScheduler {
         await _setStatus(row.osNotifId, 'CANCELED');
       }
       _exactByNotifId.remove(row.osNotifId);
+      _copyByNotifId.remove(row.osNotifId);
       retired++;
     }
     // Ledger↔OS convergence: OS entries with no PENDING ledger row are
@@ -331,6 +336,7 @@ final class RollingScheduler {
     for (final orphanId in osPendingIds.difference(ledgerPendingIds)) {
       await gateway.cancel(orphanId);
       _exactByNotifId.remove(orphanId);
+      _copyByNotifId.remove(orphanId);
       retired++;
     }
     return retired;
@@ -353,8 +359,9 @@ final class RollingScheduler {
       }
       final missingOs = !osPendingIds.contains(row.osNotifId);
       final flipped = _exactByNotifId[row.osNotifId] != exact;
-      if (missingOs || flipped) {
-        if (flipped && !missingOs) {
+      final copyChanged = _copyByNotifId[row.osNotifId] != _copyFingerprint(entry);
+      if (missingOs || flipped || copyChanged) {
+        if ((flipped || copyChanged) && !missingOs) {
           await gateway.cancel(row.osNotifId);
         }
         await _schedule(row.osNotifId, entry, exact);
@@ -380,7 +387,10 @@ final class RollingScheduler {
       payload: NotificationPayload(planId: entry.planId, blockId: entry.blockId).encode(),
     );
     _exactByNotifId[id] = exact;
+    _copyByNotifId[id] = _copyFingerprint(entry);
   }
+
+  static String _copyFingerprint(_Desired entry) => '${entry.title}\u0000${entry.body}';
 
   _Key _keyOf(String planId, String? blockId, String kind, int triggerUtcMs) =>
       (planId: planId, blockId: blockId, kind: kind, triggerUtcMs: triggerUtcMs);
@@ -436,6 +446,7 @@ final class RollingScheduler {
       final profile = trip == null ? null : profileById[trip.profileId];
       final melatoninBlocked = profile != null && isMelatoninContraindicatedProfile(profile);
       final lightRestricted = isLightRestrictedProfile(profile);
+      final suppressSeekLight = isLightSeekingSuppressedProfile(profile);
       final records = entry.value..sort(_comparePlanRecords);
       _collectTripCandidates(
         records,
@@ -443,6 +454,7 @@ final class RollingScheduler {
         candidates,
         melatoninBlocked: melatoninBlocked,
         lightRestricted: lightRestricted,
+        suppressSeekLight: suppressSeekLight,
       );
     }
     candidates.sort(_compareCandidates);
@@ -467,6 +479,7 @@ final class RollingScheduler {
     List<_Candidate> out, {
     required bool melatoninBlocked,
     required bool lightRestricted,
+    required bool suppressSeekLight,
   }) {
     String? runPlanId;
     ActionBlock? runFirst;
@@ -490,7 +503,7 @@ final class RollingScheduler {
         _addSleepRunCandidates(runPlanId!, runFirst, runEnd, now, out, lightRestricted);
         runFirst = null;
       }
-      if (melatoninBlocked && block.actionType == 'MELATONIN') {
+      if (_shouldSkipCandidateBlock(block, melatoninBlocked, suppressSeekLight)) {
         continue;
       }
       _addBlockCandidates(record.planId, block, now, out, lightRestricted);
@@ -501,6 +514,15 @@ final class RollingScheduler {
   }
 
   static bool _isCoreSleep(ActionBlock block) => block.actionType == 'SLEEP' && block.priority == 1;
+
+  static bool _shouldSkipCandidateBlock(
+    ActionBlock block,
+    bool melatoninBlocked,
+    bool suppressSeekLight,
+  ) {
+    if (melatoninBlocked && block.actionType == 'MELATONIN') return true;
+    return suppressSeekLight && block.actionType == 'SEEK_LIGHT';
+  }
 
   void _addSleepRunCandidates(
     String planId,

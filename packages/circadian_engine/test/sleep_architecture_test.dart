@@ -1475,12 +1475,36 @@ void main() {
         throwsA(isA<PlanInvariantError>().having((e) => e.message, 'message', contains('24 h'))),
       );
 
-      // 45-minute NAP run is invalid; 5-slot run must carry recovery tier.
+      // 45-minute NAP run is invalid; 5-slot run must carry recovery tier and
+      // a missing napTier is rejected.
       final shortNap = _replaceSlots(input, base, [16, 17, 18], ActionType.nap);
       expect(() => validatePlanResult(shortNap, input), throwsA(isA<PlanInvariantError>()));
       final recovery = _replaceSlots(input, base, [16, 17, 18, 19, 20], ActionType.nap);
-      validatePlanResult(recovery, input);
-      final misTieredBlocks = List<ActionBlock>.of(recovery.blocks);
+      expect(() => validatePlanResult(recovery, input), throwsA(isA<PlanInvariantError>()));
+      final tieredBlocks = [
+        for (final b in recovery.blocks)
+          if (b.type == ActionType.nap)
+            ActionBlock(
+              startUtcMs: b.startUtcMs,
+              endUtcMs: b.endUtcMs,
+              type: b.type,
+              contextEnv: b.contextEnv,
+              guidanceCode: b.guidanceCode,
+              priority: b.priority,
+              targetLuxMin: b.targetLuxMin,
+              targetLuxMax: b.targetLuxMax,
+              napTier: NapTier.recovery75Min,
+            )
+          else
+            b,
+      ];
+      final recoveryTiered = PlanResult(
+        blocks: tieredBlocks,
+        checkpoints: const [],
+        strategy: recovery.strategy,
+      );
+      validatePlanResult(recoveryTiered, input);
+      final misTieredBlocks = List<ActionBlock>.of(recoveryTiered.blocks);
       final firstNap = misTieredBlocks.firstWhere((b) => b.type == ActionType.nap);
       final index = misTieredBlocks.indexOf(firstNap);
       misTieredBlocks[index] = ActionBlock(

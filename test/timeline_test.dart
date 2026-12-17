@@ -18,6 +18,7 @@ import 'package:jetlag_manager/data/repositories/profile_repository.dart';
 import 'package:jetlag_manager/data/repositories/trip_repository.dart';
 import 'package:jetlag_manager/features/timeline/block_detail_sheet.dart';
 import 'package:jetlag_manager/features/timeline/now_view.dart';
+import 'package:jetlag_manager/features/timeline/plan_visual.dart';
 import 'package:jetlag_manager/features/timeline/timeline_screen.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -1318,6 +1319,113 @@ void main() {
       expect(find.textContaining('Melatonin withdrawn from this plan'), findsOneWidget);
       await tapId(tester, 'plan_view_toggle_list');
       expect(find.text('MELATONIN'), findsNothing);
+    });
+
+    testWidgets('existing plan downgrades seek-light and warns after bipolar profile edit', (
+      tester,
+    ) async {
+      clockMs = depMs - hourMs;
+      final trip = await makeTrip();
+      await seedPlan(
+        trip.id,
+        blocks: [blk(depMs, depMs + hourMs, 'SEEK_LIGHT', 'GROUND_DAY', 'seek_light')],
+      );
+      await ProfileRepository(db).upsert(
+        ProfileUpsert(
+          id: profile.id,
+          sleepStartMin: 1380,
+          sleepEndMin: 420,
+          chronotype: 'INTERMEDIATE',
+          ageYears: 30,
+          sex: 'FEMALE',
+          bipolarHistory: true,
+        ),
+      );
+      await pumpPlan(tester, trip);
+      expect(byId('light_safety_override_banner'), findsOneWidget);
+      expect(find.textContaining('Bipolar spectrum history'), findsOneWidget);
+      await tapId(tester, 'plan_view_toggle_list');
+      expect(find.text('SEEK_LIGHT'), findsNothing);
+    });
+
+    testWidgets(
+      'existing plan suppresses seek-light and shows referral when light perception off',
+      (tester) async {
+        clockMs = depMs - hourMs;
+        final trip = await makeTrip();
+        await seedPlan(
+          trip.id,
+          blocks: [blk(depMs, depMs + hourMs, 'SEEK_LIGHT', 'GROUND_DAY', 'seek_light')],
+        );
+        await ProfileRepository(db).upsert(
+          ProfileUpsert(
+            id: profile.id,
+            sleepStartMin: 1380,
+            sleepEndMin: 420,
+            chronotype: 'INTERMEDIATE',
+            ageYears: 30,
+            sex: 'FEMALE',
+            lightPerception: false,
+          ),
+        );
+        await pumpPlan(tester, trip);
+        expect(byId('light_safety_override_banner'), findsOneWidget);
+        expect(find.textContaining('sleep specialist'), findsOneWidget);
+        await tapId(tester, 'plan_view_toggle_list');
+        expect(find.text('SEEK_LIGHT'), findsNothing);
+      },
+    );
+
+    testWidgets('existing plan suppresses over-cap caffeine blocks after pregnancy edit', (
+      tester,
+    ) async {
+      clockMs = depMs - hourMs;
+      final trip = await makeTrip();
+      await seedPlan(
+        trip.id,
+        blocks: [
+          blk(
+            depMs,
+            depMs + 15 * Duration.millisecondsPerMinute,
+            'SEEK_LIGHT',
+            'GROUND_DAY',
+            'seek_light',
+          ),
+          for (var i = 0; i < 6; i++)
+            BlockUpsert(
+              startUtcMs: depMs + (1 + 2 * i) * hourMs,
+              endUtcMs: depMs + (1 + 2 * i) * hourMs + 15 * Duration.millisecondsPerMinute,
+              actionType: 'CAFFEINE_OK',
+              contextEnv: 'GROUND_DAY',
+              guidanceCode: 'caffeine_ok',
+              priority: 2,
+              doseMgMin: 42,
+              doseMgMax: 42,
+            ),
+        ],
+      );
+      await ProfileRepository(db).upsert(
+        ProfileUpsert(
+          id: profile.id,
+          sleepStartMin: 1380,
+          sleepEndMin: 420,
+          chronotype: 'INTERMEDIATE',
+          ageYears: 30,
+          sex: 'FEMALE',
+          pregnantOrNursing: true,
+        ),
+      );
+      await pumpPlan(tester, trip);
+      expect(byId('caffeine_safety_override_banner'), findsOneWidget);
+      expect(find.byType(PlanVisual), findsOneWidget);
+      // Caffeine overlay markers are removed from the visible plan.
+      expect(
+        tester
+            .widget<PlanVisual>(find.byType(PlanVisual))
+            .blocks
+            .where((b) => b.actionType == 'CAFFEINE_OK'),
+        isEmpty,
+      );
     });
 
     testWidgets('light-restricted users get clinician-safe seek-light guidance', (tester) async {
