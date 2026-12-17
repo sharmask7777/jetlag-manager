@@ -108,13 +108,17 @@ String _formatLocalEnd(int endUtcMs) {
 /// block's adherence controls (FR-18), reflecting the latest logged value
 /// locally as soon as it is written.
 class BlockDetailSheet extends ConsumerStatefulWidget {
-  const new({required this.block, this.whenLabel, super.key});
+  const new({required this.block, this.whenLabel, this.lightRestricted = false, super.key});
 
   final ActionBlock block;
 
   /// Optional display-zone label for the block span, passed by the timeline
   /// so the SLEEP line respects the active HOME/DESTINATION/AUTO mode.
   final String? whenLabel;
+
+  /// Retinal disease or photosensitizing medication: replaces SEEK_LIGHT card
+  /// with clinician-safe light-restriction copy (never "leave sunglasses off").
+  final bool lightRestricted;
 
   @override
   ConsumerState<BlockDetailSheet> createState() => _BlockDetailSheetState();
@@ -127,6 +131,14 @@ class _BlockDetailSheetState extends ConsumerState<BlockDetailSheet> {
   void initState() {
     super.initState();
     _current = widget.block;
+  }
+
+  @override
+  void didUpdateWidget(covariant BlockDetailSheet oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.block != widget.block) {
+      _current = widget.block;
+    }
   }
 
   Widget _adherence() {
@@ -152,18 +164,69 @@ class _BlockDetailSheetState extends ConsumerState<BlockDetailSheet> {
             loading: () => const Text('Loading guidance…'),
             error: (error, stackTrace) => _unavailable(context, null),
             data: (cards) {
-              final card = resolveGuidanceCard(
+              final resolved = resolveGuidanceCard(
                 cards,
                 guidanceCode: _current.guidanceCode,
                 actionType: _current.actionType,
                 contextEnv: _current.contextEnv,
               );
+              final card = widget.lightRestricted && _current.actionType == 'SEEK_LIGHT'
+                  ? (cards['SEEK_LIGHT_LIGHT_RESTRICTED'] ?? resolved)
+                  : resolved;
               return card == null ? _unavailable(context, null) : _content(context, card);
             },
           ),
         ),
       ),
     );
+  }
+
+  List<Widget> _clinicalMetadata(BuildContext context) {
+    final lines = <String>[];
+    switch (_current.eyewearMode) {
+      case 'NONE':
+        lines.add('Eyewear: none');
+      case 'CAT3_DRIVING':
+        lines.add(
+          'Eyewear: Category 3 driving lenses (8-18% VLT) — driving/daytime only; '
+          'never Category 4 while driving or indoors.',
+        );
+      case 'AMBER_INDOOR_530NM':
+        lines.add(
+          'Eyewear: Amber indoor lenses (<530 nm) — for indoors/bright spaces, '
+          'remove before walking and never use while driving.',
+        );
+      case 'BLACKOUT_MASK':
+        lines.add('Eyewear: Opaque blackout eye mask');
+    }
+    switch (_current.melatoninMode) {
+      case 'CHRONOBIOTIC':
+        lines.add('Melatonin mode: Chronobiotic (0.5 mg IR at DLMO − 3.5 h)');
+      case 'COMBINED':
+        lines.add('Melatonin mode: Combined (30-60 min pre-bedtime)');
+      case 'SOPORIFIC':
+        lines.add('Melatonin mode: Soporific (bedtime only)');
+    }
+    switch (_current.napTier) {
+      case 'POWER_15_MIN':
+        lines.add('Nap tier: Power (15-20 min)');
+      case 'RECOVERY_75_MIN':
+        lines.add(
+          'Nap tier: Recovery (75 min) — allow at least 30-45 min after waking '
+          'before driving or safety-critical work.',
+        );
+    }
+    if (lines.isEmpty) {
+      return const [];
+    }
+    return [
+      const SizedBox(height: 8),
+      for (final line in lines)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 2),
+          child: Text(line, style: Theme.of(context).textTheme.bodySmall),
+        ),
+    ];
   }
 
   Widget? _sleepWindow(BuildContext context) {
@@ -198,6 +261,7 @@ class _BlockDetailSheetState extends ConsumerState<BlockDetailSheet> {
       children: [
         Text(_current.actionType, style: Theme.of(context).textTheme.titleLarge),
         ?sleepWindow,
+        ..._clinicalMetadata(context),
         if (_current.doseMgMin != null || _current.doseMgMax != null) ...[
           const SizedBox(height: 6),
           Text(
@@ -227,6 +291,7 @@ class _BlockDetailSheetState extends ConsumerState<BlockDetailSheet> {
       children: [
         Text(_current.actionType, style: Theme.of(context).textTheme.titleLarge),
         ?sleepWindow,
+        ..._clinicalMetadata(context),
         if (_current.doseMgMin != null || _current.doseMgMax != null) ...[
           const SizedBox(height: 6),
           Text(
@@ -257,9 +322,15 @@ class _BlockDetailSheetState extends ConsumerState<BlockDetailSheet> {
 }
 
 /// Opens [BlockDetailSheet] for [block] as a modal bottom sheet (FR-16).
-Future<void> showBlockDetail(BuildContext context, ActionBlock block, {String? whenLabel}) {
+Future<void> showBlockDetail(
+  BuildContext context,
+  ActionBlock block, {
+  String? whenLabel,
+  bool lightRestricted = false,
+}) {
   return showModalBottomSheet<void>(
     context: context,
-    builder: (context) => BlockDetailSheet(block: block, whenLabel: whenLabel),
+    builder: (context) =>
+        BlockDetailSheet(block: block, whenLabel: whenLabel, lightRestricted: lightRestricted),
   );
 }

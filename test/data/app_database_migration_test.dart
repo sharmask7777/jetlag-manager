@@ -113,10 +113,10 @@ Future<void> _downgradeNotificationsToV1(File file) async {
 }
 
 void main() {
-  test('fresh AppDatabase is schemaVersion 3 and accepts WAKE', () async {
+  test('fresh AppDatabase is schemaVersion 4 and accepts WAKE', () async {
     final db = AppDatabase.memory();
     addTearDown(db.close);
-    expect(db.schemaVersion, 3);
+    expect(db.schemaVersion, 4);
     await _seedParentRows(db);
 
     await db
@@ -230,11 +230,48 @@ void main() {
         );
 
     final version = await migrated.customSelect('PRAGMA user_version').getSingle();
-    expect(version.read<int>('user_version'), 3);
+    expect(version.read<int>('user_version'), 4);
     final indexes = await migrated.customSelect('''
           SELECT name FROM sqlite_master WHERE type = 'index'
             AND tbl_name = 'scheduled_notifications'
         ''').get();
     expect(indexes.map((row) => row.read<String>('name')), contains('idx_notif_trigger'));
+
+    // v4 clinical metadata columns exist with safe defaults/nullable values.
+    final profileRow = await migrated
+        .customSelect("SELECT pregnant_or_nursing FROM user_profiles WHERE id = 'profile-1'")
+        .getSingle();
+    expect(profileRow.read<int>('pregnant_or_nursing'), 0);
+    final blockRow = await migrated
+        .customSelect(
+          'SELECT eyewear_mode, melatonin_mode, nap_tier FROM action_blocks '
+          "WHERE id = 'block-1'",
+        )
+        .getSingle();
+    expect(blockRow.read<String?>('eyewear_mode'), isNull);
+    expect(blockRow.read<String?>('melatonin_mode'), isNull);
+    expect(blockRow.read<String?>('nap_tier'), isNull);
+
+    await migrated.customStatement(
+      "UPDATE user_profiles SET pregnant_or_nursing = 1 WHERE id = 'profile-1'",
+    );
+    await migrated.customStatement(
+      "UPDATE action_blocks SET eyewear_mode = 'CAT3_DRIVING', "
+      "melatonin_mode = 'SOPORIFIC', nap_tier = 'POWER_15_MIN' "
+      "WHERE id = 'block-1'",
+    );
+    final updatedProfile = await migrated
+        .customSelect("SELECT pregnant_or_nursing FROM user_profiles WHERE id = 'profile-1'")
+        .getSingle();
+    expect(updatedProfile.read<int>('pregnant_or_nursing'), 1);
+    final updatedBlock = await migrated
+        .customSelect(
+          'SELECT eyewear_mode, melatonin_mode, nap_tier FROM action_blocks '
+          "WHERE id = 'block-1'",
+        )
+        .getSingle();
+    expect(updatedBlock.read<String?>('eyewear_mode'), 'CAT3_DRIVING');
+    expect(updatedBlock.read<String?>('melatonin_mode'), 'SOPORIFIC');
+    expect(updatedBlock.read<String?>('nap_tier'), 'POWER_15_MIN');
   });
 }

@@ -72,13 +72,8 @@ SolverInput _input({
   targetMode: targetMode,
 );
 
-double _ramp(int tMs, int startMs, int endMs) {
-  if (tMs <= startMs) return 0;
-  if (tMs >= endMs) return 1;
-  return (tMs - startMs) / (endMs - startMs);
-}
-
-/// Independent test-side replication of the §5.2 target-shift ramp (hours).
+/// Independent test-side replication of the Module 5 rate-limited target-shift
+/// ramp (hours): <=1 h/day pre-departure and <=1.5 h/day post-departure.
 double _targetDeltaHAt(
   SolverInput input,
   int tMs, {
@@ -92,24 +87,44 @@ double _targetDeltaHAt(
   final preDays = input.profile.usePreTravel ? input.preTravelDays : 0;
   final horizonStart = effectiveHorizonStartMs(input);
   final shiftStart = math.max(legs.first.depUtcMs - preDays * _dayMs, horizonStart);
-  final rampEnd = legs.last.arrUtcMs + 2 * _dayMs;
+  final departureMs = legs.first.depUtcMs;
   final double deltaPhi;
   if (mode == SolverTargetMode.finalDestination) {
     deltaPhi = solvedDeltaPhiRad ?? shortestShiftDeltaPhi(homeOffset, legs.last.arrTzOffsetMin);
   } else if (mode == SolverTargetMode.homeAnchor) {
-    deltaPhi = 0;
+    return 0;
   } else {
     if (turnaround == null) {
       throw ArgumentError('shiftExcursion requires a turnaround');
     }
-    final upEnd = turnaround.outboundArrivalMs + 2 * _dayMs;
-    final deltaRad =
-        turnaround.destinationDeltaPhi *
-        (_ramp(tMs, shiftStart, upEnd) - _ramp(tMs, turnaround.returnDepartureMs, rampEnd));
-    return deltaRad * 12 / math.pi;
+    deltaPhi = turnaround.destinationDeltaPhi;
   }
-  final deltaRad = deltaPhi * _ramp(tMs, shiftStart, rampEnd);
-  return deltaRad * 12 / math.pi;
+  final deltaH = deltaPhi.abs() * 12 / math.pi;
+  if (deltaH < 1e-9) {
+    return 0;
+  }
+  final signH = deltaPhi * 12 / math.pi / deltaH;
+  if (mode == SolverTargetMode.finalDestination) {
+    final allowed = cumulativeAllowedShiftH(
+      tMs: tMs,
+      startMs: shiftStart,
+      departureMs: departureMs,
+    );
+    return signH * math.min(deltaH, allowed);
+  }
+  final returnDep = turnaround!.returnDepartureMs;
+  if (tMs <= returnDep) {
+    final up = cumulativeAllowedShiftH(tMs: tMs, startMs: shiftStart, departureMs: departureMs);
+    return signH * math.min(deltaH, up);
+  }
+  final peak = cumulativeAllowedShiftH(
+    tMs: returnDep,
+    startMs: shiftStart,
+    departureMs: departureMs,
+  );
+  final upPeak = math.min(deltaH, peak);
+  final down = cumulativeAllowedShiftH(tMs: tMs, startMs: returnDep, departureMs: returnDep);
+  return signH * math.max(0, upPeak - math.min(upPeak, down));
 }
 
 bool _slotInOpportunity(
@@ -237,11 +252,7 @@ void _expectNoShortPrimaryFragments(PlanResult plan) {
   void checkRun(ActionType type, int startMs, int endMs) {
     final durMs = endMs - startMs;
     if (type == ActionType.nap) {
-      expect(
-        durMs,
-        anyOf(15 * 60000, 30 * 60000, 60 * 60000, 90 * 60000),
-        reason: 'NAP duration $durMs',
-      );
+      expect(durMs, anyOf(15 * 60000, 75 * 60000), reason: 'NAP duration $durMs');
     } else {
       expect(
         durMs,
@@ -626,8 +637,8 @@ void main() {
   group('PostPass sleep policy enforcement', () {
     const budget = SleepBudget(
       targetSleepMin: 480,
-      maxContinuousSleepSlots: 19,
-      maxRolling24hSleepSlots: 20,
+      maxContinuousSleepSlots: 38,
+      maxRolling24hSleepSlots: 40,
     );
 
     test('smoothing never flips to SLEEP where sleepAllowed or opportunity is false', () {
@@ -663,7 +674,7 @@ void main() {
 
     test('smoothing never extends SLEEP past the continuous cap', () {
       final actions = <ActionType>[
-        for (var i = 0; i < 19; i++) ActionType.sleep,
+        for (var i = 0; i < 38; i++) ActionType.sleep,
         ActionType.seekLight,
         for (var i = 0; i < 3; i++) ActionType.avoidLight,
       ];
@@ -674,7 +685,7 @@ void main() {
         inSleepOpportunity: List.filled(actions.length, true),
         sleepBudget: budget,
       );
-      expect(result[19], isNot(ActionType.sleep));
+      expect(result[38], isNot(ActionType.sleep));
     });
 
     test('smoothing never extends rolling 24 h SLEEP past the cap', () {
@@ -1432,8 +1443,9 @@ void main() {
     test('continuous and rolling cap overflow in prior prefix throws mismatch', () {
       final priorInput = _longFlightInput();
       final base = _syntheticNeutralPlan(priorInput);
+      // 39 continuous IN_FLIGHT slots (> maxContinuousSleepSlots = 38).
       final continuous = _replaceSlots(priorInput, base, [
-        for (var i = 1; i <= 20; i++) i,
+        for (var i = 2; i <= 40; i++) i,
       ], ActionType.sleep);
       final replanContinuous = _input(
         profile: priorInput.profile,
@@ -1444,9 +1456,11 @@ void main() {
       );
       expect(() => solver.solve(replanContinuous), throwsA(isA<PriorPlanMismatchError>()));
 
+      // Two IN_FLIGHT runs (21 + 20 = 41 > maxRolling24hSleepSlots = 40),
+      // each under the continuous cap.
       final rolling = _replaceSlots(priorInput, base, [
-        for (var i = 1; i <= 12; i++) i,
-        for (var i = 14; i <= 22; i++) i,
+        for (var i = 2; i <= 22; i++) i,
+        for (var i = 24; i <= 43; i++) i,
       ], ActionType.sleep);
       final replanRolling = _input(
         profile: priorInput.profile,

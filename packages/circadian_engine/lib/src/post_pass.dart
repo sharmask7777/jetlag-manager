@@ -65,6 +65,20 @@ abstract final class PostPass {
   /// FR-11 / high-sleep-pressure threshold: S above this counts as high.
   static const double highSleepPressureThreshold = 0.65;
 
+  /// Recovery-nap threshold: above this modeled sleep pressure a 75-minute
+  /// recovery nap tier is used when four neutral slots exist on each side;
+  /// otherwise a 15-minute tactical power nap is inserted.
+  static const double recoveryNapPressureThreshold = 0.85;
+
+  /// Tactical power-nap duration (15 min, one slot).
+  static const int powerNapSlots = 1;
+
+  /// Recovery-nap duration (75 min, five slots; within the 60-90 min tier).
+  static const int recoveryNapSlots = 5;
+
+  /// Mandatory wake recovery buffer after a recovery nap before driving/duty.
+  static const int recoveryNapWakeBufferMin = 30;
+
   /// Minimum duration of a core SLEEP block (3 h, builder call): shorter
   /// sleep fragments do not anchor nap/caffeine cutoff rules.
   static const int coreSleepMinMs = 3 * _hourMs;
@@ -163,16 +177,13 @@ abstract final class PostPass {
   }) {
     final result = List<ActionType>.of(actions);
     final cores = coreSleepWindows(actions: actions, slotStartsMs: slotStartsMs);
-    int? lastNapStartMs;
-    for (var i = 0; i < lockedPrefixSlots && i < actions.length; i++) {
-      if (actions[i] == ActionType.nap) {
-        lastNapStartMs = slotStartsMs[i];
-      }
-    }
-    for (var i = lockedPrefixSlots; i < actions.length; i++) {
-      if (!_napEligible(
+    var lastNapStartMs = _lastLockedNapStart(actions, slotStartsMs, lockedPrefixSlots);
+    var i = lockedPrefixSlots;
+    while (i < actions.length) {
+      final chosen = _chooseNapSpan(
         i,
         result,
+        actions,
         contexts,
         slotStartsMs,
         sleepPressureAtSlotStart,
@@ -181,13 +192,82 @@ abstract final class PostPass {
         lockedPrefixSlots,
         sleepBlockedSlots,
         sleepBudget,
-      )) {
+      );
+      if (chosen == 0) {
+        i++;
         continue;
       }
-      result[i] = ActionType.nap;
+      for (var k = i; k < i + chosen; k++) {
+        result[k] = ActionType.nap;
+      }
       lastNapStartMs = slotStartsMs[i];
+      i += chosen;
     }
     return result;
+  }
+
+  static int? _lastLockedNapStart(
+    List<ActionType> actions,
+    List<int> slotStartsMs,
+    int lockedPrefixSlots,
+  ) {
+    int? last;
+    for (var i = 0; i < lockedPrefixSlots && i < actions.length; i++) {
+      if (actions[i] == ActionType.nap) {
+        last = slotStartsMs[i];
+      }
+    }
+    return last;
+  }
+
+  static int _chooseNapSpan(
+    int i,
+    List<ActionType> result,
+    List<ActionType> original,
+    List<ContextEnv> contexts,
+    List<int> slotStartsMs,
+    List<double> s,
+    List<CoreSleepWindow> cores,
+    int? lastNapStartMs,
+    int lockedPrefixSlots,
+    Set<int> sleepBlockedSlots,
+    SleepBudget sleepBudget,
+  ) {
+    final wanted = s[i] >= recoveryNapPressureThreshold ? recoveryNapSlots : powerNapSlots;
+    if (_napSpanEligible(
+      i,
+      wanted,
+      result,
+      original,
+      contexts,
+      slotStartsMs,
+      s,
+      cores,
+      lastNapStartMs,
+      lockedPrefixSlots,
+      sleepBlockedSlots,
+      sleepBudget,
+    )) {
+      return wanted;
+    }
+    if (wanted == powerNapSlots) {
+      return 0;
+    }
+    final powerOk = _napSpanEligible(
+      i,
+      powerNapSlots,
+      result,
+      original,
+      contexts,
+      slotStartsMs,
+      s,
+      cores,
+      lastNapStartMs,
+      lockedPrefixSlots,
+      sleepBlockedSlots,
+      sleepBudget,
+    );
+    return powerOk ? powerNapSlots : 0;
   }
 
   /// FR-13 caffeine overlay: CAFFEINE_OK interval blocks over contiguous
@@ -247,6 +327,7 @@ abstract final class PostPass {
     required List<ActionType> actions,
     required List<ContextEnv> contexts,
     required List<int> slotStartsMs,
+    bool? isAdvance,
   }) {
     final cores = coreSleepWindows(actions: actions, slotStartsMs: slotStartsMs);
     final sorted = List<MelatoninDosePlacement>.of(doses)
@@ -254,7 +335,15 @@ abstract final class PostPass {
     final blocks = <ActionBlock>[];
     int? lastKeptStartMs;
     for (final dose in sorted) {
-      final block = _melatoninBlock(dose, contexts, slotStartsMs, cores, lastKeptStartMs);
+      final block = _melatoninBlock(
+        dose,
+        actions,
+        contexts,
+        slotStartsMs,
+        cores,
+        lastKeptStartMs,
+        isAdvance: isAdvance,
+      );
       if (block == null) {
         continue;
       }
@@ -444,9 +533,11 @@ abstract final class PostPass {
     return count;
   }
 
-  static bool _napEligible(
-    int i,
-    List<ActionType> actions,
+  static bool _napSpanEligible(
+    int startIdx,
+    int spanSlots,
+    List<ActionType> result,
+    List<ActionType> original,
     List<ContextEnv> contexts,
     List<int> slotStartsMs,
     List<double> s,
@@ -456,44 +547,73 @@ abstract final class PostPass {
     Set<int> sleepBlockedSlots,
     SleepBudget sleepBudget,
   ) {
-    if (actions[i] != ActionType.neutral ||
-        ContextMask.sleepForbidden(contexts[i]) ||
-        sleepBlockedSlots.contains(i)) {
+    final endIdx = startIdx + spanSlots;
+    if (endIdx > original.length) {
       return false;
     }
-    if (!_hasFourNeutralEachSide(actions, i, lockedPrefixSlots)) {
+    if (result[startIdx] != ActionType.neutral) {
       return false;
     }
-    if (s[i] <= highSleepPressureThreshold) {
+    for (var k = startIdx; k < endIdx; k++) {
+      if (result[k] != ActionType.neutral ||
+          original[k] != ActionType.neutral ||
+          ContextMask.sleepForbidden(contexts[k]) ||
+          sleepBlockedSlots.contains(k)) {
+        return false;
+      }
+    }
+    if (!_hasFourNeutralEachSideOfSpan(original, startIdx, endIdx, lockedPrefixSlots)) {
       return false;
     }
-    final nextCore = _nextCoreStartMs(cores, slotStartsMs[i]);
-    if (nextCore != null && slotStartsMs[i] + slotMs > nextCore - 4 * _hourMs) {
+    if (s[startIdx] <= highSleepPressureThreshold) {
       return false;
     }
-    if (lastNapStartMs != null && slotStartsMs[i] - lastNapStartMs < 4 * _hourMs) {
+    final napEndMs = slotStartsMs[endIdx - 1] + slotMs;
+    final nextCore = _nextCoreStartMs(cores, slotStartsMs[startIdx]);
+    if (nextCore != null && napEndMs > nextCore - 4 * _hourMs) {
       return false;
     }
-    return _napWithinRollingCap(actions, i, sleepBudget.maxRolling24hSleepSlots);
+    if (lastNapStartMs != null && slotStartsMs[startIdx] - lastNapStartMs < 4 * _hourMs) {
+      return false;
+    }
+    return _napSpanWithinRollingCap(
+      original,
+      startIdx,
+      spanSlots,
+      sleepBudget.maxRolling24hSleepSlots,
+    );
   }
 
-  static bool _napWithinRollingCap(List<ActionType> actions, int slotIndex, int maxRollingSlots) {
-    final firstStart = math.max(0, slotIndex - (rollingSleepWindowSlots - 1));
-    final lastStart = math.min(slotIndex, actions.length - 1);
+  static bool _napSpanWithinRollingCap(
+    List<ActionType> actions,
+    int startIdx,
+    int spanSlots,
+    int maxRollingSlots,
+  ) {
+    final firstStart = math.max(0, startIdx - (rollingSleepWindowSlots - 1));
+    final lastStart = math.min(startIdx + spanSlots - 1, actions.length - 1);
     for (var start = firstStart; start <= lastStart; start++) {
       final end = math.min(actions.length, start + rollingSleepWindowSlots);
-      if (_napAsleepCount(actions, slotIndex, start, end) > maxRollingSlots) {
+      if (_napAsleepCount(actions, startIdx, spanSlots, start, end) > maxRollingSlots) {
         return false;
       }
     }
     return true;
   }
 
-  static int _napAsleepCount(List<ActionType> actions, int napIndex, int start, int end) {
+  static int _napAsleepCount(
+    List<ActionType> actions,
+    int napIndex,
+    int spanSlots,
+    int start,
+    int end,
+  ) {
     var count = 0;
     for (var i = start; i < end; i++) {
       final action = actions[i];
-      if (i == napIndex || action == ActionType.sleep || action == ActionType.nap) {
+      if ((i >= napIndex && i < napIndex + spanSlots) ||
+          action == ActionType.sleep ||
+          action == ActionType.nap) {
         count++;
       }
     }
@@ -501,16 +621,21 @@ abstract final class PostPass {
   }
 
   /// The freeze boundary is a run break for emitted blocks (the solver
-  /// splits primary runs at `lockedPrefixSlots`), so the two left
-  /// neighbours must be **unlocked** slots: a nap at `lockedPrefixSlots+1`
-  /// would otherwise leave a 30-min emitted NEUTRAL fragment between the
-  /// boundary and the nap.
-  static bool _hasFourNeutralEachSide(List<ActionType> actions, int i, int lockedPrefixSlots) {
-    if (i - 4 < lockedPrefixSlots || i + 4 >= actions.length) {
+  /// splits primary runs at `lockedPrefixSlots`), so the left neighbours
+  /// must be unlocked slots: a nap starting near the boundary would
+  /// otherwise leave a short emitted NEUTRAL fragment before it.
+  static bool _hasFourNeutralEachSideOfSpan(
+    List<ActionType> actions,
+    int startIdx,
+    int endIdxExclusive,
+    int lockedPrefixSlots,
+  ) {
+    if (startIdx - 4 < lockedPrefixSlots || endIdxExclusive + 4 > actions.length) {
       return false;
     }
     for (var offset = 1; offset <= 4; offset++) {
-      if (actions[i - offset] != ActionType.neutral || actions[i + offset] != ActionType.neutral) {
+      if (actions[startIdx - offset] != ActionType.neutral ||
+          actions[endIdxExclusive + offset - 1] != ActionType.neutral) {
         return false;
       }
     }
@@ -527,11 +652,18 @@ abstract final class PostPass {
   }
 
   static int _cutoffMs(int coreStartMs, CaffeineMetabolism metabolism, double bodyWeightKg) {
-    final cutoffH = SleepCaffeine.fr13CutoffH(
-      doseMg: caffeineReferenceDoseMg,
+    final doseMg = SleepCaffeine.recommendedDoseMg(bodyWeightKg);
+    var cutoffH = SleepCaffeine.fr13CutoffH(
+      doseMg: doseMg,
       metabolism: metabolism,
       bodyWeightKg: bodyWeightKg,
     );
+    if (metabolism == CaffeineMetabolism.cyp1a2Inhibited ||
+        metabolism == CaffeineMetabolism.pregnancy) {
+      if (cutoffH < 12) {
+        cutoffH = 12;
+      }
+    }
     final rawMs = coreStartMs - (cutoffH * _hourMs).round();
     return (rawMs ~/ slotMs) * slotMs;
   }
@@ -581,8 +713,8 @@ abstract final class PostPass {
       history.removeWhere((prevMs) => tMs - prevMs >= 86400000);
       final underCap = (history.length + 1) * doseMg <= dailyCaffeineCapMg + 1e-6;
       final eligible = _caffeineOkAt(i, actions, slotStartsMs, s, cores, cutoffByCoreStart);
-      if (eligible && (underCap || runStartSlot != null)) {
-        if (tMs - lastDoseMs >= 2 * _hourMs && underCap) {
+      if (eligible && underCap) {
+        if (tMs - lastDoseMs >= 2 * _hourMs) {
           history.add(tMs);
           lastDoseMs = tMs;
         }
@@ -673,23 +805,25 @@ abstract final class PostPass {
 
   static ActionBlock? _melatoninBlock(
     MelatoninDosePlacement dose,
+    List<ActionType> actions,
     List<ContextEnv> contexts,
     List<int> slotStartsMs,
     List<CoreSleepWindow> cores,
-    int? lastKeptStartMs,
-  ) {
+    int? lastKeptStartMs, {
+    bool? isAdvance,
+  }) {
     final i = dose.slotIndex;
-    if (i < 0 || i >= slotStartsMs.length || ContextMask.melatoninForbidden(contexts[i])) {
+    if (!_melatoninSlotAllowed(i, actions, contexts, slotStartsMs)) {
       return null;
     }
     final startMs = slotStartsMs[i];
     if (lastKeptStartMs != null && startMs - lastKeptStartMs < 24 * _hourMs) {
       return null;
     }
-    var mg = dose.doseMg.clamp(0.5, 3.0);
     final nextCore = _nextCoreStartMs(cores, startMs);
-    if (mg > 0.5 && nextCore != null && nextCore - startMs > 2 * _hourMs) {
-      mg = 0.5;
+    final resolved = _resolveMelatoninDoseMode(dose.doseMg, nextCore, startMs, isAdvance);
+    if (resolved == null) {
+      return null;
     }
     return ActionBlock(
       startUtcMs: startMs,
@@ -698,8 +832,49 @@ abstract final class PostPass {
       contextEnv: contexts[i],
       guidanceCode: melatoninGuidance,
       priority: 2,
-      doseMgMin: mg,
-      doseMgMax: mg,
+      doseMgMin: resolved.mg,
+      doseMgMax: resolved.mg,
+      melatoninMode: resolved.mode,
     );
+  }
+
+  static bool _melatoninSlotAllowed(
+    int i,
+    List<ActionType> actions,
+    List<ContextEnv> contexts,
+    List<int> slotStartsMs,
+  ) {
+    if (i < 0 || i >= slotStartsMs.length) return false;
+    if (ContextMask.melatoninForbidden(contexts[i])) return false;
+    return actions[i] != ActionType.sleep && actions[i] != ActionType.nap;
+  }
+
+  static ({double mg, MelatoninMode? mode})? _resolveMelatoninDoseMode(
+    double rawDoseMg,
+    int? nextCore,
+    int startMs,
+    bool? isAdvance,
+  ) {
+    final mg = rawDoseMg.clamp(0.5, 3.0);
+    final untilCoreMs = nextCore == null ? null : nextCore - startMs;
+    if (isAdvance == false) return _resolveDelayDose(mg, untilCoreMs);
+    if (isAdvance == true) return _resolveAdvanceDose(mg, untilCoreMs);
+    return (mg: _capLegacyDose(mg, untilCoreMs), mode: null);
+  }
+
+  static ({double mg, MelatoninMode? mode})? _resolveDelayDose(double mg, int? untilCoreMs) {
+    if (untilCoreMs == null || untilCoreMs > 2 * _hourMs) return null;
+    return (mg: mg, mode: MelatoninMode.soporific);
+  }
+
+  static ({double mg, MelatoninMode? mode}) _resolveAdvanceDose(double mg, int? untilCoreMs) {
+    final nearSleep = untilCoreMs != null && untilCoreMs <= _hourMs;
+    if (nearSleep) return (mg: mg, mode: MelatoninMode.combined);
+    return (mg: 0.5, mode: MelatoninMode.chronobiotic);
+  }
+
+  static double _capLegacyDose(double mg, int? untilCoreMs) {
+    if (mg > 0.5 && (untilCoreMs == null || untilCoreMs > 2 * _hourMs)) return 0.5;
+    return mg;
   }
 }

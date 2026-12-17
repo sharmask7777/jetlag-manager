@@ -391,7 +391,8 @@ class EngineState {
   /// Open-loop phase uncertainty standard deviation (hours).
   final double phaseSigmaH;
 
-  /// Limit-cycle radius `sqrt(x^2 + xc^2)`; the solver guards `r >= 0.75`.
+  /// Limit-cycle radius `sqrt(x^2 + xc^2)`; the solver guards `r >= 0.6`
+  /// (soft barrier) and aborts below `r_min = 0.45`.
   double get r => math.sqrt(x * x + xc * xc);
 
   /// Phase `atan2(xc, x)` in radians; CBTmin sits at `pi` (spec §2.1).

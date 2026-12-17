@@ -94,6 +94,32 @@ Strategy shiftStrategyForDeltaPhi(double deltaPhi) {
   return deltaPhi > 0 ? Strategy.shiftDelay : Strategy.shiftAdvance;
 }
 
+/// Pre-travel target-shift slew cap (hours per day).
+const double maxPreTravelShiftRateHPerDay = 1;
+
+/// Post-departure modeled advance/delay slew cap (hours per day).
+const double maxModeledShiftRateHPerDay = 1.5;
+
+/// Cumulative target-shift hours permitted by [tMs] under the Module 5
+/// Practicality Filter slew caps: at most [maxPreTravelShiftRateHPerDay]
+/// before [departureMs] and at most [maxModeledShiftRateHPerDay] after it.
+/// Callers divide by the total shift to obtain a [0, 1] ramp fraction.
+double cumulativeAllowedShiftH({required int tMs, required int startMs, required int departureMs}) {
+  if (tMs <= startMs) {
+    return 0;
+  }
+  const hourMs = 3600000;
+  final preEnd = departureMs > startMs ? math.min(tMs, departureMs) : startMs;
+  final preHours = math.max(0, preEnd - startMs) / hourMs;
+  var allowedH = preHours * maxPreTravelShiftRateHPerDay / 24;
+  final postStart = math.max(departureMs, startMs);
+  if (tMs > postStart) {
+    final postHours = (tMs - postStart) / hourMs;
+    allowedH += postHours * maxModeledShiftRateHPerDay / 24;
+  }
+  return allowedH;
+}
+
 /// Shape of a round trip's far-destination turnaround, when one exists
 /// under the single-destination scope of [describeTurnaround].
 ///

@@ -35,6 +35,7 @@ class ProfileUpsert {
     this.melatoninContraindicationsJson = '[]',
     this.lightPerception = true,
     this.caffeineSensitive = false,
+    this.pregnantOrNursing = false,
   });
 
   /// Null adopts the existing singleton row's id when one exists (else a
@@ -68,6 +69,7 @@ class ProfileUpsert {
   final String melatoninContraindicationsJson;
   final bool lightPerception;
   final bool caffeineSensitive;
+  final bool pregnantOrNursing;
 }
 
 /// CRUD + sync-outbox enqueue for the local user profile (FR-01/FR-02).
@@ -134,6 +136,7 @@ class ProfileRepository {
         melatoninContraindicationsJson: Value(value.melatoninContraindicationsJson),
         lightPerception: Value(flagToInt(value.lightPerception)),
         caffeineSensitive: Value(flagToInt(value.caffeineSensitive)),
+        pregnantOrNursing: Value(flagToInt(value.pregnantOrNursing)),
         revision: Value(revision),
         updatedAtUtcMs: now,
       );

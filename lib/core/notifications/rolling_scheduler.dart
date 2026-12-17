@@ -590,10 +590,17 @@ final class RollingScheduler {
         body: 'Darkness now. If unable to sleep, remain in darkness with eye mask on.',
       ),
       'NAP' => (title: 'Nap window', body: 'A short nap is scheduled now.'),
-      'MELATONIN' => (title: 'Melatonin', body: 'Take your scheduled melatonin dose now.'),
+      'MELATONIN' => (
+        title: 'Melatonin',
+        body:
+            'Take your scheduled immediate-release melatonin dose now. '
+            'Do not drive or drink alcohol for 8 hours.',
+      ),
       'CAFFEINE_CUTOFF' => (
         title: 'Caffeine cutoff',
-        body: 'No more caffeine from now until after sleep.',
+        body:
+            'No more caffeine from now until after sleep. '
+            'If you are a heavy caffeine user, taper gradually.',
       ),
       'PEAK_FATIGUE' => (
         title: 'Peak fatigue window',

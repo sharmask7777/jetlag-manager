@@ -141,6 +141,64 @@ void main() {
       expect(outbox.first.nextRetryUtcMs, outbox.first.createdAtUtcMs);
     });
 
+    test('profile and block clinical metadata round-trip through storage', () async {
+      final created = await profiles.upsert(
+        const ProfileUpsert(
+          id: 'profile-meta',
+          sleepStartMin: 1380,
+          sleepEndMin: 420,
+          chronotype: 'INTERMEDIATE',
+          ageYears: 34,
+          sex: 'FEMALE',
+          pregnantOrNursing: true,
+          melatoninContraindicationsJson: '["fluvoxamine"]',
+        ),
+      );
+      expect(created.pregnantOrNursing, 1);
+      expect(created.melatoninContraindicationsJson, '["fluvoxamine"]');
+      final outbox = await db.select(db.syncOutbox).get();
+      expect(outbox.single.payloadJson, contains('"pregnantOrNursing":1'));
+
+      await trips.createTrip(
+        const TripUpsert(
+          id: 'trip-meta',
+          profileId: 'profile-meta',
+          title: 'Metadata',
+          status: 'UPCOMING',
+          homeIanaTz: 'Asia/Kolkata',
+        ),
+      );
+      await plans.savePlan(
+        PlanUpsert(
+          id: 'plan-meta',
+          tripId: 'trip-meta',
+          segmentType: 'OUTBOUND',
+          strategy: 'SHIFT_ADVANCE',
+          engineVersion: 'circadian_engine-0.3.0',
+          profileSnapshotJson: '{}',
+          horizonStartUtcMs: nowMs,
+          horizonEndUtcMs: nowMs + 3600000,
+        ),
+        blocks: [
+          BlockUpsert(
+            id: 'block-meta',
+            startUtcMs: nowMs,
+            endUtcMs: nowMs + 3600000,
+            actionType: 'AVOID_LIGHT',
+            contextEnv: 'GROUND_DAY',
+            guidanceCode: 'avoid_light',
+            eyewearMode: 'CAT3_DRIVING',
+            melatoninMode: 'SOPORIFIC',
+            napTier: 'POWER_15_MIN',
+          ),
+        ],
+      );
+      final stored = (await plans.getPlanBlocks('plan-meta')).single;
+      expect(stored.eyewearMode, 'CAT3_DRIVING');
+      expect(stored.melatoninMode, 'SOPORIFIC');
+      expect(stored.napTier, 'POWER_15_MIN');
+    });
+
     test('profile upsert generates a UUID id when omitted and rejects bad enum', () async {
       final created = await profiles.upsert(profileDraft());
       expect(created.id, isNotEmpty);

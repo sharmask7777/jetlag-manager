@@ -855,6 +855,7 @@ final class DioSyncService implements SyncService {
     ),
     'light_perception': _payloadFlagBool(p, 'light_perception', 'lightPerception'),
     'caffeine_sensitive': _payloadFlagBool(p, 'caffeine_sensitive', 'caffeineSensitive'),
+    'pregnant_or_nursing': _payloadFlagBool(p, 'pregnant_or_nursing', 'pregnantOrNursing'),
     'default_use_melatonin': _payloadFlagBool(p, 'default_use_melatonin', 'defaultUseMelatonin'),
     'melatonin_consent_utc_ms': _payloadInt(p, 'melatonin_consent_utc_ms', 'melatoninConsentUtc'),
     'default_use_caffeine': _payloadFlagBool(p, 'default_use_caffeine', 'defaultUseCaffeine'),
@@ -1121,6 +1122,11 @@ final class DioSyncService implements SyncService {
       caffeineSensitive: Value(
         _payloadFlag(payload, 'caffeine_sensitive', 'caffeineSensitive') ??
             existing?.caffeineSensitive ??
+            0,
+      ),
+      pregnantOrNursing: Value(
+        _payloadFlag(payload, 'pregnant_or_nursing', 'pregnantOrNursing') ??
+            existing?.pregnantOrNursing ??
             0,
       ),
       defaultUseMelatonin: Value(

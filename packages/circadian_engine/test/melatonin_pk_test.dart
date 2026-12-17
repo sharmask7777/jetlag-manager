@@ -128,11 +128,10 @@ void main() {
       const melatonin = MelatoninPk();
       // Phase 0 rad is daytime: endogenous synthesis is off, isolating PK.
       var state = const EngineState(x: 0.5, xc: 0, n: 0);
-      state = melatonin.step(state, dtH: 0, lightDrive: 0, oralDoseMg: 3);
-      var peakH2 = state.melatoninH2;
+      var peakH2 = 0.0;
       var peakTimeH = 0.0;
       for (var i = 1; i <= 600; i++) {
-        state = melatonin.step(state, dtH: _dt, lightDrive: 0);
+        state = melatonin.step(state, dtH: _dt, lightDrive: 0, oralDoseMg: i == 1 ? 3 : 0);
         if (state.melatoninH2 > peakH2) {
           peakH2 = state.melatoninH2;
           peakTimeH = i * _dt;
@@ -146,10 +145,9 @@ void main() {
       const melatonin = MelatoninPk();
       double peakFor(double doseMg) {
         var state = const EngineState(x: 0.5, xc: 0, n: 0);
-        state = melatonin.step(state, dtH: 0, lightDrive: 0, oralDoseMg: doseMg);
-        var peak = state.melatoninH2;
+        var peak = 0.0;
         for (var i = 1; i <= 300; i++) {
-          state = melatonin.step(state, dtH: _dt, lightDrive: 0);
+          state = melatonin.step(state, dtH: _dt, lightDrive: 0, oralDoseMg: i == 1 ? doseMg : 0);
           if (state.melatoninH2 > peak) {
             peak = state.melatoninH2;
           }

@@ -96,7 +96,7 @@ void _expectNoShortPrimaryFragments(PlanResult r) {
   void checkRun(ActionType type, int startMs, int endMs) {
     final durMs = endMs - startMs;
     if (type == ActionType.nap) {
-      expect(durMs, anyOf(30 * 60000, 90 * 60000), reason: 'NAP duration $durMs');
+      expect(durMs, anyOf(15 * 60000, 75 * 60000), reason: 'NAP duration $durMs');
     } else {
       expect(
         durMs,
@@ -123,9 +123,31 @@ void _expectNoShortPrimaryFragments(PlanResult r) {
   checkRun(runType, runStart, runEnd);
 }
 
-List<ActionBlock> _coreSleeps(PlanResult r) =>
-    _ofType(r, ActionType.sleep).where((s) => s.endUtcMs - s.startUtcMs >= 3 * _hourMs).toList()
-      ..sort((a, b) => a.startUtcMs.compareTo(b.startUtcMs));
+List<ActionBlock> _coreSleeps(PlanResult r) {
+  final merged = <ActionBlock>[];
+  final sorted = _ofType(r, ActionType.sleep)..sort((a, b) => a.startUtcMs.compareTo(b.startUtcMs));
+  for (final block in sorted) {
+    if (merged.isNotEmpty && merged.last.endUtcMs == block.startUtcMs) {
+      final prev = merged.removeLast();
+      merged.add(
+        ActionBlock(
+          startUtcMs: prev.startUtcMs,
+          endUtcMs: block.endUtcMs,
+          type: ActionType.sleep,
+          contextEnv: prev.contextEnv,
+          guidanceCode: prev.guidanceCode,
+          priority: prev.priority,
+        ),
+      );
+    } else {
+      merged.add(block);
+    }
+  }
+  return [
+    for (final s in merged)
+      if (s.endUtcMs - s.startUtcMs >= 3 * _hourMs) s,
+  ];
+}
 
 bool _sameBlock(ActionBlock a, ActionBlock b) =>
     a.startUtcMs == b.startUtcMs &&
@@ -240,10 +262,8 @@ void main() {
         expect(cp.predictedCbtminMs - cp.timestampUtcMs, lessThanOrEqualTo(25 * _hourMs));
       }
       final minR = cps.map((c) => c.state.r).reduce((a, b) => a < b ? a : b);
-      // I4: with the raised amplitude weight the flagship hourly-checkpoint
-      // minimum radius must stay at/above the spec guard floor 0.75 (the
-      // per-slot term is a soft quadratic penalty; see SolverWeights docs).
-      expect(minR, greaterThanOrEqualTo(0.75), reason: 'amplitude guard min r=$minR');
+      // I4: v1 amplitude barrier r_safe = 0.6 (soft) with hard abort floor 0.45.
+      expect(minR, greaterThanOrEqualTo(0.6), reason: 'amplitude guard min r=$minR');
     });
 
     test('SLEEP blocks carry the FR-10 dark-fallback guidance', () {
@@ -362,12 +382,12 @@ void main() {
         reason: 'one cutoff marker per core sleep (cores=${sleeps.length})',
       );
       final cutoffH = SleepCaffeine.fr13CutoffH(
-        doseMg: 80,
+        doseMg: SleepCaffeine.recommendedDoseMg(70),
         metabolism: CaffeineMetabolism.normal,
         bodyWeightKg: 70,
       );
       final peak = SleepCaffeine.singleDosePeakMgL(
-        doseMg: 80,
+        doseMg: SleepCaffeine.recommendedDoseMg(70),
         metabolism: CaffeineMetabolism.normal,
       );
       final prim = _primary(blrSfo);
@@ -384,7 +404,7 @@ void main() {
           final hoursToSleep = (core.startUtcMs - marker.startUtcMs) / _hourMs;
           expect(hoursToSleep, greaterThanOrEqualTo(6), reason: 'core $i');
           final residual = SleepCaffeine.concentrationAt(
-            doses: [const CaffeineDose(atH: 0, mg: 80)],
+            doses: [CaffeineDose(atH: 0, mg: SleepCaffeine.recommendedDoseMg(70))],
             atH: hoursToSleep,
             metabolism: CaffeineMetabolism.normal,
           );
@@ -435,6 +455,7 @@ void main() {
         ageYears: 35,
         sex: Sex.female,
         useMelatonin: true,
+        usePreTravel: false,
       );
       final plan = solver.solve(_input(profile: shortMorning));
       final oks = _ofType(plan, ActionType.caffeineOk);
@@ -481,13 +502,13 @@ void main() {
   });
 
   group('nap rules (FR-11)', () {
-    test('NAP blocks are 30 or 90 min and end >=4h before next core SLEEP', () {
+    test('NAP blocks use 15 or 75 min tiers and end >=4h before next core SLEEP', () {
       final naps = _ofType(blrSfo, ActionType.nap);
       final sleeps = _ofType(blrSfo, ActionType.sleep)
         ..sort((a, b) => a.startUtcMs.compareTo(b.startUtcMs));
       for (final n in naps) {
         final durMin = (n.endUtcMs - n.startUtcMs) ~/ 60000;
-        expect([30, 90], contains(durMin), reason: 'nap duration $durMin');
+        expect([15, 75], contains(durMin), reason: 'nap duration $durMin');
         final nextCore = _firstOrNull(sleeps.where((s) => s.startUtcMs >= n.endUtcMs));
         if (nextCore != null) {
           expect(nextCore.startUtcMs - n.endUtcMs, greaterThanOrEqualTo(4 * _hourMs));

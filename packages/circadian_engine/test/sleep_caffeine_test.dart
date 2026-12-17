@@ -134,6 +134,61 @@ void main() {
     });
   });
 
+  group('input validation guards', () {
+    test('negative/non-finite inputs fail loudly instead of producing invalid PK/alertness', () {
+      expect(() => SleepCaffeine.volumeOfDistributionL(0), throwsArgumentError);
+      expect(() => SleepCaffeine.advanceS(0.5, false, -0.1), throwsArgumentError);
+      expect(() => SleepCaffeine.effectiveSleepPressure(0.5, -1), throwsArgumentError);
+      expect(() => SleepCaffeine.recommendedDoseMg(0), throwsArgumentError);
+      expect(
+        () => SleepCaffeine.advanceSModulated(0.5, true, 0.1, caffeineMgL: -1),
+        throwsArgumentError,
+      );
+      expect(
+        () => SleepCaffeine.advanceSleepInertia(
+          0.2,
+          asleep: false,
+          justWokeFromLongSleep: false,
+          dtH: -1,
+        ),
+        throwsArgumentError,
+      );
+      expect(
+        () => SleepCaffeine.effectiveAlertness(baseAlertnessValue: 0.5, caffeineMgL: -1),
+        throwsArgumentError,
+      );
+      expect(
+        () => SleepCaffeine.concentrationAt(
+          doses: const [],
+          atH: double.nan,
+          metabolism: CaffeineMetabolism.normal,
+        ),
+        throwsArgumentError,
+      );
+      expect(
+        () => SleepCaffeine.concentrationAt(
+          doses: const [CaffeineDose(atH: 0, mg: -1)],
+          atH: 1,
+          metabolism: CaffeineMetabolism.normal,
+        ),
+        throwsArgumentError,
+      );
+      expect(
+        () =>
+            SleepCaffeine.hoursToResidualFraction(doseMg: 0, metabolism: CaffeineMetabolism.normal),
+        throwsArgumentError,
+      );
+      expect(
+        () => SleepCaffeine.hoursToResidualFraction(
+          doseMg: 80,
+          metabolism: CaffeineMetabolism.normal,
+          fraction: 0,
+        ),
+        throwsArgumentError,
+      );
+    });
+  });
+
   group('caffeine cutoff rule (FR-13)', () {
     test('80 mg reaches <= 15% of peak at ~14.2 h for NORMAL', () {
       expect(

@@ -33,6 +33,17 @@ final class MelatoninConsentRequiredError implements Exception {
   String toString() => 'MelatoninConsentRequiredError: melatonin consent required';
 }
 
+/// Melatonin is requested for this generation while the profile records a
+/// hard contraindication (e.g. fluvoxamine/warfarin/epilepsy/autoimmune
+/// therapy) or pregnancy/lactation. Generation fails closed before solving.
+final class MelatoninContraindicatedError implements Exception {
+  const new();
+
+  @override
+  String toString() =>
+      'MelatoninContraindicatedError: melatonin contraindicated by clinical screen';
+}
+
 /// The persisted profile carries a sleep window outside the engine's accepted
 /// 4-12 h range. Generation fails closed before solving; the UI routes the
 /// user to profile edit (design §5.1/§9.3) instead of leaking an engine
@@ -238,6 +249,12 @@ final class PlanController {
     final profile = await _requireProfile(trip.profileId);
     _ensureValidProfileWindow(profile);
     final effective = settings ?? PlanSettings.fromProfile(profile);
+    final melatoninContraindicated =
+        _hasMelatoninContraindications(profile.melatoninContraindicationsJson) ||
+        profile.pregnantOrNursing == 1;
+    if (effective.useMelatonin && melatoninContraindicated) {
+      throw const MelatoninContraindicatedError();
+    }
     if (effective.useMelatonin && profile.melatoninConsentUtc == null) {
       throw const MelatoninConsentRequiredError();
     }
@@ -263,12 +280,19 @@ final class PlanController {
     final airports = await _airportLocations(legs);
     final prior = await _resolvePrior(existing, freshSolveOnMismatch: freshSolveOnMismatch);
     final priorPlan = prior?.plan;
+    final nowMs = nowUtcMs();
+    final complianceConfirmed =
+        prior == null ||
+        prior.rows
+            .where((row) => row.priority == 1 && row.startUtcMs < nowMs)
+            .every((row) => row.adherenceStatus == 'FOLLOWED');
     final input = _solverInput(
       profile: profile,
       settings: effective,
       legs: legs,
       airports: airports,
       priorPlan: priorPlan,
+      complianceConfirmed: complianceConfirmed,
     );
     final segmented = await _solve(input, allowFresh: freshSolveOnMismatch);
     final outcome = await _persist(
@@ -404,6 +428,7 @@ final class PlanController {
     required List<FlightLeg> legs,
     required Map<String, eng.AirportLocation> airports,
     required eng.PlanResult? priorPlan,
+    required bool complianceConfirmed,
   }) {
     return eng.SolverInput(
       profile: eng.ProfileSnapshot(
@@ -429,7 +454,7 @@ final class PlanController {
           ),
           lightPerception: profile.lightPerception == 1,
           caffeineSensitive: profile.caffeineSensitive == 1,
-          pregnantOrNursing: profile.caffeineMetabolism == 'PREGNANCY',
+          pregnantOrNursing: profile.pregnantOrNursing == 1,
         ),
         useMelatonin: settings.useMelatonin,
         useCaffeine: settings.useCaffeine,
@@ -454,6 +479,7 @@ final class PlanController {
       priorPlan: priorPlan,
       preTravelDays: settings.preTravelDays,
       quickTurnaroundOverride: settings.quickTurnaroundOverride,
+      complianceConfirmed: complianceConfirmed,
     );
   }
 
@@ -508,7 +534,34 @@ final class PlanController {
       targetLuxMax: row.targetLuxMax,
       doseMgMin: row.doseMgMin,
       doseMgMax: row.doseMgMax,
+      eyewearMode: _eyewearModeFor(row.eyewearMode),
+      melatoninMode: _melatoninModeFor(row.melatoninMode),
+      napTier: _napTierFor(row.napTier),
     );
+  }
+
+  static eng.EyewearMode? _eyewearModeFor(String? dbValue) {
+    if (dbValue == null) return null;
+    for (final value in eng.EyewearMode.values) {
+      if (value.dbValue == dbValue) return value;
+    }
+    return null;
+  }
+
+  static eng.MelatoninMode? _melatoninModeFor(String? dbValue) {
+    if (dbValue == null) return null;
+    for (final value in eng.MelatoninMode.values) {
+      if (value.dbValue == dbValue) return value;
+    }
+    return null;
+  }
+
+  static eng.NapTier? _napTierFor(String? dbValue) {
+    if (dbValue == null) return null;
+    for (final value in eng.NapTier.values) {
+      if (value.dbValue == dbValue) return value;
+    }
+    return null;
   }
 
   eng.StateCheckpoint _engineCheckpoint(CircadianStateCheckpoint row) {
@@ -655,6 +708,9 @@ final class PlanController {
       targetLuxMax: block.targetLuxMax,
       doseMgMin: block.doseMgMin,
       doseMgMax: block.doseMgMax,
+      eyewearMode: block.eyewearMode?.dbValue,
+      melatoninMode: block.melatoninMode?.dbValue,
+      napTier: block.napTier?.dbValue,
       adherenceStatus: match?.adherenceStatus,
       adherenceLoggedMs: match?.adherenceLoggedMs,
     );
@@ -691,6 +747,7 @@ final class PlanController {
           'melatonin_contraindications_json': profile.melatoninContraindicationsJson,
           'light_perception': profile.lightPerception == 1,
           'caffeine_sensitive': profile.caffeineSensitive == 1,
+          'pregnant_or_nursing': profile.pregnantOrNursing == 1,
         },
       },
       'toggles': {

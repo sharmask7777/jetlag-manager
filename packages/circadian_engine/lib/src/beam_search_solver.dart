@@ -267,7 +267,13 @@ SolverInput solverInputWithTargetMode(SolverInput input, SolverTargetMode mode) 
   required int horizonStartMs,
 }) {
   final osc = JfkOscillator(tauXh: estimateTauC(profile));
-  final wakeLux = profile.clinicalScreen.lightPerception ? 500.0 : 0.0;
+  final wakeLux = profile.clinicalScreen.lightPerception
+      ? CircadianOscillator.effectiveMelanopicLux(
+          ambientLux: 500,
+          asleep: false,
+          etaAge: estimateEtaAge(profile.ageYears),
+        )
+      : 0.0;
   var state = const EngineState(x: 0.5, xc: 0, n: 0, s: 0.3);
   final spinStartMs = horizonStartMs - _spinUpDays * _dayMs;
   final lastDayStartMs = horizonStartMs - _dayMs;
@@ -360,6 +366,18 @@ void _validateProfile(ProfileSnapshot p) {
     p.freeSleepEndMin,
   );
   sleepBudgetForWindow(sleepStartMin: p.sleepStartMin, sleepEndMin: p.sleepEndMin);
+  if (!isValidSleepWindow(p.workSleepStartMin, p.workSleepEndMin)) {
+    throw ArgumentError(
+      'invalid work sleep window [${p.workSleepStartMin}, ${p.workSleepEndMin}): '
+      'duration must be 4-12 h',
+    );
+  }
+  if (!isValidSleepWindow(p.freeSleepStartMin, p.freeSleepEndMin)) {
+    throw ArgumentError(
+      'invalid free sleep window [${p.freeSleepStartMin}, ${p.freeSleepEndMin}): '
+      'duration must be 4-12 h',
+    );
+  }
   if (p.meqScore != null && (p.meqScore! < 16 || p.meqScore! > 86)) {
     throw ArgumentError.value(p.meqScore, 'meqScore', 'must be in [16, 86]');
   }
@@ -516,6 +534,7 @@ class _TargetSpec {
     required this.phi0,
     required this.horizonStartMs,
     required this.shiftStartMs,
+    required this.departureMs,
     required this.rampEndMs,
     required this.deltaPhi,
     required this.bedPhase,
@@ -526,6 +545,7 @@ class _TargetSpec {
   final double phi0;
   final int horizonStartMs;
   final int shiftStartMs;
+  final int departureMs;
 
   /// Ramp completion for the finalDestination mode, and the return-ramp
   /// completion (back home) for the shiftExcursion mode: final arrival + 2 d.
@@ -723,26 +743,64 @@ class CircadianBeamSolver {
     final horizonStartMs = specs.horizonStartMs;
     final horizonEndMs = specs.slotStarts.last + _slotMs;
     final overlays = <ActionBlock>[];
+    final gates = evaluateClinicalGates(input.profile);
     for (final block in input.priorPlan!.blocks.where((b) => b.priority == 2)) {
       final clipped = _clipPriorOverlay(block, horizonStartMs, boundaryMs, horizonEndMs);
       if (clipped == null) {
         continue;
       }
-      final expectedEnv = _expectedSlotEnv(input, clipped.startUtcMs);
-      if (clipped.contextEnv != expectedEnv) {
-        if (clipped.startUtcMs == block.startUtcMs) {
-          throw PriorPlanMismatchError(
-            'prior plan overlay ${block.type.dbValue} at ${block.startUtcMs} context '
-            '${block.contextEnv.dbValue} mismatches new timeline ${expectedEnv.dbValue}; '
-            'regenerate the plan from scratch',
-          );
-        }
-        overlays.add(_copyOverlay(clipped, contextEnv: expectedEnv));
-        continue;
-      }
-      overlays.add(clipped);
+      _ensurePriorOverlayLegal(input, gates, block);
+      overlays.add(_resolvePriorOverlayContext(input, block, clipped));
     }
     return overlays;
+  }
+
+  void _ensurePriorOverlayLegal(SolverInput input, ClinicalGateResult gates, ActionBlock block) {
+    if (block.type == ActionType.melatonin &&
+        (!gates.effectiveUseMelatonin || !input.profile.useMelatonin)) {
+      throw PriorPlanMismatchError(
+        'prior frozen MELATONIN at ${block.startUtcMs} conflicts with current melatonin '
+        'safety gates; regenerate the plan from scratch',
+      );
+    }
+    if ((block.type == ActionType.caffeineOk || block.type == ActionType.caffeineCutoff) &&
+        !input.profile.useCaffeine) {
+      throw PriorPlanMismatchError(
+        'prior frozen ${block.type.dbValue} at ${block.startUtcMs} conflicts with '
+        'useCaffeine=false; regenerate the plan from scratch',
+      );
+    }
+    if (block.type == ActionType.nap && !input.profile.useNaps) {
+      throw PriorPlanMismatchError(
+        'prior frozen NAP at ${block.startUtcMs} conflicts with useNaps=false; '
+        'regenerate the plan from scratch',
+      );
+    }
+    if (block.type == ActionType.seekLight && !gates.photicEntrainmentEnabled) {
+      throw PriorPlanMismatchError(
+        'prior frozen SEEK_LIGHT at ${block.startUtcMs} conflicts with '
+        'lightPerception=false; regenerate the plan from scratch',
+      );
+    }
+  }
+
+  ActionBlock _resolvePriorOverlayContext(
+    SolverInput input,
+    ActionBlock block,
+    ActionBlock clipped,
+  ) {
+    final expectedEnv = _expectedSlotEnv(input, clipped.startUtcMs);
+    if (clipped.contextEnv == expectedEnv) {
+      return clipped;
+    }
+    if (clipped.startUtcMs == block.startUtcMs) {
+      throw PriorPlanMismatchError(
+        'prior plan overlay ${block.type.dbValue} at ${block.startUtcMs} context '
+        '${block.contextEnv.dbValue} mismatches new timeline ${expectedEnv.dbValue}; '
+        'regenerate the plan from scratch',
+      );
+    }
+    return _copyOverlay(clipped, contextEnv: expectedEnv);
   }
 
   static ActionBlock? _clipPriorOverlay(
@@ -803,6 +861,7 @@ class CircadianBeamSolver {
       actions: finalActions,
       contexts: specs.contexts,
       slotStartsMs: specs.slotStarts,
+      isAdvance: specs.target.deltaPhi <= 0,
     );
   }
 
@@ -854,15 +913,31 @@ class CircadianBeamSolver {
       luxMin = math.min(luxMin, lo);
       luxMax = math.max(luxMax, hi);
     }
+    final env = specs.slots[startSlot].env;
+    final slotCount = endSlotExclusive - startSlot;
     return ActionBlock(
       startUtcMs: specs.slots[startSlot].startMs,
       endUtcMs: specs.slots[endSlotExclusive - 1].startMs + _slotMs,
       type: action,
-      contextEnv: specs.slots[startSlot].env,
+      contextEnv: env,
       guidanceCode: _guidanceFor(action),
       targetLuxMin: luxMin,
       targetLuxMax: luxMax,
+      eyewearMode: _eyewearFor(action, env),
+      napTier: action == ActionType.nap
+          ? (slotCount >= PostPass.recoveryNapSlots ? NapTier.recovery75Min : NapTier.power15Min)
+          : null,
     );
+  }
+
+  EyewearMode _eyewearFor(ActionType act, ContextEnv env) {
+    if (act == ActionType.sleep) {
+      return env == ContextEnv.inFlight ? EyewearMode.blackoutMask : EyewearMode.none;
+    }
+    if (act == ActionType.avoidLight) {
+      return env == ContextEnv.groundDay ? EyewearMode.cat3Driving : EyewearMode.amberIndoor530nm;
+    }
+    return EyewearMode.none;
   }
 
   (int, int) _luxTarget(ActionType action, _Slot slot) {
@@ -923,7 +998,7 @@ class CircadianBeamSolver {
   }
 
   _BeamPath _runBeam(SolverInput input, _Prepared specs) {
-    final osc = JfkOscillator(tauXh: input.profile.chronotype.tauXh);
+    final osc = JfkOscillator(tauXh: estimateTauC(input.profile));
     var beam = <_BeamNode>[
       _BeamNode(
         state: specs.initialState,
@@ -999,7 +1074,7 @@ class CircadianBeamSolver {
   ) {
     var nextSeq = seq;
     for (final action in _allowedActions(parent, slot)) {
-      for (final dose in _doseOptions(input, parent, slot)) {
+      for (final dose in _doseOptions(input, parent, slot, action)) {
         final node = _expand(input, specs, osc, parent, slot, action, dose, nextSeq);
         if (node != null) {
           candidates.add(node);
@@ -1021,40 +1096,18 @@ class CircadianBeamSolver {
     int seq, {
     bool frozen = false,
   }) {
-    final isSleep = action == ActionType.sleep;
-    final asleep = isSleep || action == ActionType.nap;
-    final sleepBit = asleep ? 1 : 0;
-    final exiting = (parent.recentSleepMaskHi >> 47) & 1;
-    final carry = (parent.recentSleepMask >> 47) & 1;
-    final nextMaskHi = ((parent.recentSleepMaskHi << 1) | carry) & _mask48;
-    final nextMask = ((parent.recentSleepMask << 1) | sleepBit) & _mask48;
-    final nextRolling = parent.rollingSleepSlots + sleepBit - exiting;
-    final nextRun = isSleep ? parent.sleepRunSlots + 1 : 0;
-    final violation = asleep
-        ? _sleepPolicyViolation(
-            action: action,
-            slot: slot,
-            nextRunSlots: nextRun,
-            nextRollingSlots: nextRolling,
-            budget: specs.budget,
-          )
-        : null;
-    if (violation != null) {
-      if (frozen) {
-        throw PriorPlanMismatchError(
-          'prior plan frozen prefix action ${action.dbValue} at slot ${slot.startMs} '
-          'violates the hard sleep policy ($violation); regenerate the plan from scratch',
-        );
-      }
+    final sleepState = _nextSleepState(parent, action, slot, specs.budget, frozen);
+    if (sleepState == null) {
       return null;
     }
-    final next = _advanceSlot(parent.state, osc, _luxFor(action, slot), asleep, doseMg);
-    if (!_isFiniteState(next)) {
+    final asleep = _isSleepingAction(action);
+    final next = _advanceBeamPhysics(input, parent, osc, slot, action, doseMg, asleep);
+    if (!_isFiniteState(next) || next.r < 0.45) {
       return null;
     }
     final extra = frozen
         ? 0.0
-        : _slotCost(input.weights, parent, next, action, slot, specs.budget, nextRolling);
+        : _slotCost(input.weights, parent, next, action, slot, specs.budget, sleepState.rolling);
     return _BeamNode(
       state: next,
       cost: parent.cost + extra,
@@ -1063,12 +1116,79 @@ class CircadianBeamSolver {
       doseMg: doseMg,
       lastDoseMs: doseMg > 0 ? slot.startMs : parent.lastDoseMs,
       seq: seq,
-      sleepRunSlots: nextRun,
-      rollingSleepSlots: nextRolling,
-      recentSleepMask: nextMask,
-      recentSleepMaskHi: nextMaskHi,
+      sleepRunSlots: sleepState.run,
+      rollingSleepSlots: sleepState.rolling,
+      recentSleepMask: sleepState.mask,
+      recentSleepMaskHi: sleepState.maskHi,
     );
   }
+
+  ({int run, int rolling, int mask, int maskHi})? _nextSleepState(
+    _BeamNode parent,
+    ActionType action,
+    _Slot slot,
+    SleepBudget budget,
+    bool frozen,
+  ) {
+    final isSleep = action == ActionType.sleep;
+    final asleep = isSleep || action == ActionType.nap;
+    final sleepBit = asleep ? 1 : 0;
+    final exiting = (parent.recentSleepMaskHi >> 47) & 1;
+    final carry = (parent.recentSleepMask >> 47) & 1;
+    final maskHi = ((parent.recentSleepMaskHi << 1) | carry) & _mask48;
+    final mask = ((parent.recentSleepMask << 1) | sleepBit) & _mask48;
+    final rolling = parent.rollingSleepSlots + sleepBit - exiting;
+    final run = isSleep ? parent.sleepRunSlots + 1 : 0;
+    final violation = asleep
+        ? _sleepPolicyViolation(
+            action: action,
+            slot: slot,
+            nextRunSlots: run,
+            nextRollingSlots: rolling,
+            budget: budget,
+          )
+        : null;
+    if (violation == null) {
+      return (run: run, rolling: rolling, mask: mask, maskHi: maskHi);
+    }
+    if (frozen) {
+      throw PriorPlanMismatchError(
+        'prior plan frozen prefix action ${action.dbValue} at slot ${slot.startMs} '
+        'violates the hard sleep policy ($violation); regenerate the plan from scratch',
+      );
+    }
+    return null;
+  }
+
+  EngineState _advanceBeamPhysics(
+    SolverInput input,
+    _BeamNode parent,
+    JfkOscillator osc,
+    _Slot slot,
+    ActionType action,
+    double doseMg,
+    bool asleep,
+  ) {
+    final effectiveLux = CircadianOscillator.effectiveMelanopicLux(
+      ambientLux: _luxFor(action, slot),
+      asleep: asleep,
+      etaAge: estimateEtaAge(input.profile.ageYears),
+      etaLens: action == ActionType.avoidLight ? 0.12 : 1.0,
+      kappaSpec: _kappaForEnv(slot.env),
+    );
+    final justWokeLong = !asleep && parent.action == ActionType.sleep && parent.sleepRunSlots >= 2;
+    return _advanceSlot(
+      parent.state,
+      osc,
+      effectiveLux,
+      asleep,
+      doseMg,
+      justWokeLong: justWokeLong,
+    );
+  }
+
+  double _kappaForEnv(ContextEnv env) =>
+      (env == ContextEnv.groundDay || env == ContextEnv.airportTransit) ? 0.95 : 0.45;
 
   List<ActionType> _allowedActions(_BeamNode parent, _Slot slot) {
     final hUntilCbt = ((parent.state.phaseRad - math.pi) % (2 * math.pi)) * 24.0 / (2 * math.pi);
@@ -1084,8 +1204,14 @@ class CircadianBeamSolver {
         : const [ActionType.avoidLight, ActionType.sleep, ActionType.neutral];
   }
 
-  List<double> _doseOptions(SolverInput input, _BeamNode parent, _Slot slot) {
-    if (!slot.melatoninClinicallyAllowed || !_melatoninEligible(parent, slot)) {
+  List<double> _doseOptions(SolverInput input, _BeamNode parent, _Slot slot, ActionType action) {
+    if (!slot.melatoninClinicallyAllowed) {
+      return const [0.0];
+    }
+    if (action == ActionType.sleep || action == ActionType.nap) {
+      return const [0.0];
+    }
+    if (!_melatoninEligible(parent, slot)) {
       return const [0.0];
     }
     return [0.0, slot.doseMg];
@@ -1113,9 +1239,12 @@ class CircadianBeamSolver {
     }
     final deltaH = _hoursUntilPhase(node.state.phaseRad, math.pi);
     if (signedError > 0) {
-      return deltaH >= 10.5 && deltaH <= 17.5;
+      // Advance: chronobiotic DLMO-3.5h window; near bedtime is combined.
+      return (deltaH >= 10.5 && deltaH <= 17.5) || slot.doseMg >= 3.0;
     }
-    return deltaH >= 21.5 || deltaH <= 6.0;
+    // Delay/westward: soporific-only shortly before target bedtime; no morning
+    // or pre-wake phase-delay dosing.
+    return slot.doseMg >= 3.0;
   }
 
   List<_BeamNode> _prune(List<_BeamNode> candidates, SleepBudget budget) {
@@ -1159,7 +1288,7 @@ class CircadianBeamSolver {
     final ang = _angDist(after.phaseRad, slot.targetPhaseEnd);
     final effectiveS = SleepCaffeine.effectiveSleepPressure(after.s, after.caffeineMgL);
     final debt = math.max(0, effectiveS - PostPass.highSleepPressureThreshold);
-    final ampShort = math.max(0, 0.75 - after.r);
+    final ampShort = math.max(0, 0.6 - after.r);
     final switchCost = action == parent.action ? 0.0 : w.switchPenalty;
     final wakeCost = _isWakeAction(action) && slot.inSleepOpportunity && slot.sleepAllowed
         ? w.wakeInOpportunity
@@ -1208,11 +1337,19 @@ class CircadianBeamSolver {
     JfkOscillator osc,
     double lux,
     bool asleep,
-    double doseMg,
-  ) {
+    double doseMg, {
+    bool justWokeLong = false,
+  }) {
     var current = state;
     for (var i = 0; i < _subStepsPerSlot; i++) {
-      current = _advanceStep(current, osc, lux, asleep, i == 0 ? doseMg : 0.0);
+      current = _advanceStep(
+        current,
+        osc,
+        lux,
+        asleep,
+        i == 0 ? doseMg : 0.0,
+        justWokeLong: justWokeLong && i == 0,
+      );
     }
     return current;
   }
@@ -1222,8 +1359,9 @@ class CircadianBeamSolver {
     JfkOscillator osc,
     double lux,
     bool asleep,
-    double doseMg,
-  ) {
+    double doseMg, {
+    bool justWokeLong = false,
+  }) {
     final drive = JfkOscillator.lightDrive(state, lux);
     final withPk = _melatonin.step(state, dtH: _stepH, lightDrive: drive, oralDoseMg: doseMg);
     final next = osc.step(
@@ -1233,7 +1371,21 @@ class CircadianBeamSolver {
       _melatonin.effect(withPk.melatoninH2),
       asleep: asleep,
     );
-    return next.copyWith(s: SleepCaffeine.advanceS(next.s, asleep, _stepH));
+    return next.copyWith(
+      s: SleepCaffeine.advanceSModulated(
+        next.s,
+        asleep,
+        _stepH,
+        oscX: next.x,
+        caffeineMgL: next.caffeineMgL,
+      ),
+      sleepInertiaW: SleepCaffeine.advanceSleepInertia(
+        next.sleepInertiaW,
+        asleep: asleep,
+        justWokeFromLongSleep: justWokeLong,
+        dtH: _stepH,
+      ),
+    );
   }
 
   bool _isFiniteState(EngineState s) =>
@@ -1381,12 +1533,17 @@ class _Prepared {
     // rather than treating unexecuted pre-travel as already complete.
     final shiftStartMs = math.max(originalShiftStartMs, horizonStartMs);
     final spin = _spinUp(input.profile, homeOffsetMin, horizonStartMs);
+    final baselineInit = baselineInitialState(
+      profile: input.profile,
+      homeOffsetMin: homeOffsetMin,
+      horizonStartMs: horizonStartMs,
+    );
     final target = _targetSpec(
       input,
       horizonStartMs,
       shiftStartMs,
       spin.bedPhase,
-      spin.state.phaseRad,
+      baselineInit.state.phaseRad,
     );
     final budget = sleepBudgetForWindow(
       sleepStartMin: input.profile.sleepStartMin,
@@ -1399,7 +1556,7 @@ class _Prepared {
       slots: slots,
       slotStarts: [for (final s in slots) s.startMs],
       contexts: [for (final s in slots) s.env],
-      initialState: spin.state,
+      initialState: baselineInit.state,
       initialPrevAction:
           _inSleepWindow(_localMinuteOfDay(horizonStartMs, homeOffsetMin), input.profile)
           ? ActionType.sleep
@@ -1463,6 +1620,7 @@ class _Prepared {
       phi0: phi0,
       horizonStartMs: horizonStartMs,
       shiftStartMs: shiftStartMs,
+      departureMs: input.legs.first.depUtcMs,
       rampEndMs: input.legs.last.arrUtcMs + _rampCompletionDaysAfterArrival * _dayMs,
       deltaPhi: deltaPhi,
       bedPhase: bedPhase,
@@ -1565,25 +1723,40 @@ class _Prepared {
   ///   independent [0,1] ramps so very short stays peak below the full
   ///   destination shift instead of requiring monotonic waypoints.
   static double _targetDeltaAt(_TargetSpec target, int tMs) {
-    return switch (target.mode) {
-      SolverTargetMode.finalDestination =>
-        _rampFractionBetween(tMs, target.shiftStartMs, target.rampEndMs) * target.deltaPhi,
-      SolverTargetMode.homeAnchor => 0.0,
-      SolverTargetMode.shiftExcursion =>
-        target.deltaPhi *
-            (_rampFractionBetween(tMs, target.shiftStartMs, target.excursionRampUpEndMs) -
-                _rampFractionBetween(tMs, target.turnaround!.returnDepartureMs, target.rampEndMs)),
-    };
-  }
-
-  static double _rampFractionBetween(int tMs, int startMs, int endMs) {
-    if (tMs <= startMs) {
+    if (target.mode == SolverTargetMode.homeAnchor) {
       return 0;
     }
-    if (tMs >= endMs) {
-      return 1;
+    final deltaH = target.deltaPhi.abs() * 12.0 / math.pi;
+    if (deltaH < 1e-9) {
+      return 0;
     }
-    return (tMs - startMs) / (endMs - startMs);
+    if (target.mode == SolverTargetMode.shiftExcursion) {
+      final turnaround = target.turnaround!;
+      final returnDep = turnaround.returnDepartureMs;
+      if (tMs <= returnDep) {
+        final upH = cumulativeAllowedShiftH(
+          tMs: tMs,
+          startMs: target.shiftStartMs,
+          departureMs: target.departureMs,
+        );
+        return target.deltaPhi * (upH / deltaH).clamp(0.0, 1.0);
+      }
+      final peakH = cumulativeAllowedShiftH(
+        tMs: returnDep,
+        startMs: target.shiftStartMs,
+        departureMs: target.departureMs,
+      );
+      final upPeak = (peakH / deltaH).clamp(0.0, 1.0);
+      final downH = cumulativeAllowedShiftH(tMs: tMs, startMs: returnDep, departureMs: returnDep);
+      final down = (downH / deltaH).clamp(0.0, upPeak);
+      return target.deltaPhi * (upPeak - down);
+    }
+    final allowedH = cumulativeAllowedShiftH(
+      tMs: tMs,
+      startMs: target.shiftStartMs,
+      departureMs: target.departureMs,
+    );
+    return target.deltaPhi * (allowedH / deltaH).clamp(0.0, 1.0);
   }
 
   /// Slot-appropriate ground coordinates: origin before departure,
@@ -1670,22 +1843,49 @@ class _Prepared {
     }
     final actions = List<ActionType>.of(empty.actions);
     final doses = List<double>.of(empty.doses);
+    final gates = evaluateClinicalGates(input.profile);
     var p = 0;
     for (var i = 0; i < count; i++) {
       final slotStart = slots[i].startMs;
       while (p < priorPrimaries.length && priorPrimaries[p].endUtcMs <= slotStart) {
         p++;
       }
-      if (p >= priorPrimaries.length || priorPrimaries[p].startUtcMs > slotStart) {
-        throw PriorPlanMismatchError(
-          'prior plan does not cover slot starting $slotStart (new horizon predates '
-          'prior coverage or has a gap); regenerate the plan from scratch',
-        );
-      }
-      actions[i] = priorPrimaries[p].type;
+      _ensurePriorCoverage(priorPrimaries, p, slotStart);
+      final action = priorPrimaries[p].type;
+      _ensureFrozenPrimaryLegal(input, gates, action, slotStart);
+      actions[i] = action;
       doses[i] = _priorDoseAt(input.priorPlan!, slotStart);
     }
     return _FrozenPrefix(actions: actions, doses: doses, count: count, boundaryMs: boundaryMs);
+  }
+
+  static void _ensurePriorCoverage(List<ActionBlock> priorPrimaries, int p, int slotStart) {
+    if (p >= priorPrimaries.length || priorPrimaries[p].startUtcMs > slotStart) {
+      throw PriorPlanMismatchError(
+        'prior plan does not cover slot starting $slotStart (new horizon predates '
+        'prior coverage or has a gap); regenerate the plan from scratch',
+      );
+    }
+  }
+
+  static void _ensureFrozenPrimaryLegal(
+    SolverInput input,
+    ClinicalGateResult gates,
+    ActionType action,
+    int slotStart,
+  ) {
+    if (action == ActionType.nap && !input.profile.useNaps) {
+      throw PriorPlanMismatchError(
+        'prior frozen NAP at $slotStart conflicts with useNaps=false; '
+        'regenerate the plan from scratch',
+      );
+    }
+    if (action == ActionType.seekLight && !gates.photicEntrainmentEnabled) {
+      throw PriorPlanMismatchError(
+        'prior frozen SEEK_LIGHT at $slotStart conflicts with lightPerception=false; '
+        'regenerate the plan from scratch',
+      );
+    }
   }
 
   static double _priorDoseAt(PlanResult prior, int slotStartMs) {
@@ -1740,13 +1940,17 @@ class _BeamPath {
 
 /// Validates [plan] against the hard plan invariants (design §5.6): full
 
-void validatePlanResult(PlanResult plan, SolverInput input) {
-  final error = _tryValidatePlanResult(plan, input, input.targetMode);
+void validatePlanResult(PlanResult plan, SolverInput input, {SolverTargetMode? overrideMode}) {
+  final initialMode = overrideMode ?? input.targetMode;
+  final error = _tryValidatePlanResult(plan, input, initialMode);
   if (error == null) {
     return;
   }
+  if (overrideMode != null) {
+    throw error;
+  }
   final inferred = _inferValidationMode(input, plan);
-  if (inferred != input.targetMode && _tryValidatePlanResult(plan, input, inferred) == null) {
+  if (inferred != initialMode && _tryValidatePlanResult(plan, input, inferred) == null) {
     return;
   }
   throw error;
@@ -1796,6 +2000,7 @@ class _PlanValidationContext {
       phi0: 0,
       horizonStartMs: horizonStartMs,
       shiftStartMs: shiftStartMs,
+      departureMs: input.legs.first.depUtcMs,
       rampEndMs: input.legs.last.arrUtcMs + _rampCompletionDaysAfterArrival * _dayMs,
       deltaPhi: mode == SolverTargetMode.finalDestination
           ? (solvedDeltaPhiRad ?? _deltaPhiForMode(input, turnaround, mode))
@@ -1863,8 +2068,16 @@ void _validatePlanResultForMode(PlanResult plan, SolverInput input, SolverTarget
     _validatePrimaryBlock(block, ctx, slotActions);
   }
   _validateSleepCaps(slotActions, ctx);
-  _validateOverlays(overlays, slotActions, ctx);
+  _validateOverlays(overlays, slotActions, ctx, plan.strategy);
   _validateClinicalInvariants(plan, ctx.input, evaluateClinicalGates(ctx.input.profile));
+  for (final cp in plan.checkpoints) {
+    if (cp.state.r < 0.45) {
+      throw PlanInvariantError(
+        'oscillator amplitude r=${cp.state.r.toStringAsFixed(3)} at '
+        '${cp.timestampUtcMs} is below the hard safety floor 0.45',
+      );
+    }
+  }
 }
 
 void _validateClinicalInvariants(PlanResult plan, SolverInput input, ClinicalGateResult gates) {
@@ -1926,7 +2139,7 @@ bool _hasCheckpointInAdvanceZone(ActionBlock block, List<StateCheckpoint> checkp
       continue;
     }
     final hUntilCbt = ((cp.state.phaseRad - math.pi) % (2 * math.pi)) * 24.0 / (2 * math.pi);
-    if (hUntilCbt >= 18.5 && hUntilCbt <= 23.5) {
+    if (hUntilCbt >= 18.0) {
       return true;
     }
   }
@@ -2143,6 +2356,7 @@ void _validateOverlays(
   List<ActionBlock> overlays,
   List<ActionType> slotActions,
   _PlanValidationContext ctx,
+  Strategy strategy,
 ) {
   final melatonins = <ActionBlock>[];
   for (final block in overlays) {
@@ -2158,7 +2372,7 @@ void _validateOverlays(
       _validateWakeOverlay(block, slotActions, ctx);
     }
   }
-  _validateMelatoninOverlays(melatonins, slotActions, ctx);
+  _validateMelatoninOverlays(melatonins, slotActions, ctx, strategy);
 }
 
 void _validateOverlayPlacement(ActionBlock block, _PlanValidationContext ctx) {
@@ -2225,35 +2439,102 @@ void _validateMelatoninOverlays(
   List<ActionBlock> melatonins,
   List<ActionType> slotActions,
   _PlanValidationContext ctx,
+  Strategy strategy,
 ) {
   melatonins.sort((a, b) => a.startUtcMs.compareTo(b.startUtcMs));
   final cores = _coreSleepStartInstants(slotActions, ctx.horizonStartMs);
   int? previousStartMs;
   for (final block in melatonins) {
-    _validateMelatoninBlock(block, cores, previousStartMs);
+    _validateMelatoninBlock(block, cores, previousStartMs, slotActions, ctx, strategy);
     previousStartMs = block.startUtcMs;
   }
 }
 
-void _validateMelatoninBlock(ActionBlock block, List<int> coreStarts, int? previousStartMs) {
-  if (ContextMask.melatoninForbidden(block.contextEnv)) {
-    throw PlanInvariantError(
-      'MELATONIN at ${block.startUtcMs} is forbidden in context ${block.contextEnv.dbValue}',
-    );
-  }
-  _validateMelatoninDose(block);
+void _validateMelatoninBlock(
+  ActionBlock block,
+  List<int> coreStarts,
+  int? previousStartMs,
+  List<ActionType> slotActions,
+  _PlanValidationContext ctx,
+  Strategy strategy,
+) {
+  _validateMelatoninPlacement(block, slotActions, ctx);
   if (previousStartMs != null && block.startUtcMs - previousStartMs < _melatoninMinIntervalMs) {
     throw PlanInvariantError(
       'MELATONIN markers at $previousStartMs and ${block.startUtcMs} are closer than 24 h',
     );
   }
   final nextCore = _nextCoreStartAfter(coreStarts, block.startUtcMs);
+  _validateMelatoninDoseCap(block, nextCore);
+  _validateMelatoninMode(block, nextCore, strategy);
+}
+
+void _validateMelatoninPlacement(
+  ActionBlock block,
+  List<ActionType> slotActions,
+  _PlanValidationContext ctx,
+) {
+  if (ContextMask.melatoninForbidden(block.contextEnv)) {
+    throw PlanInvariantError(
+      'MELATONIN at ${block.startUtcMs} is forbidden in context ${block.contextEnv.dbValue}',
+    );
+  }
+  _validateMelatoninDose(block);
+  final slotIdx = (block.startUtcMs - ctx.horizonStartMs) ~/ _slotMs;
+  if (slotIdx < 0 || slotIdx >= slotActions.length) {
+    return;
+  }
+  final action = slotActions[slotIdx];
+  if (action == ActionType.sleep || action == ActionType.nap) {
+    throw PlanInvariantError(
+      'MELATONIN at ${block.startUtcMs} fell inside a ${action.dbValue} primary slot',
+    );
+  }
+}
+
+void _validateMelatoninDoseCap(ActionBlock block, int? nextCore) {
   if (block.doseMgMax! > 0.5 &&
       nextCore != null &&
       nextCore - block.startUtcMs > _melatoninDoseCapMs) {
     throw PlanInvariantError(
       'MELATONIN dose ${block.doseMgMax} mg at ${block.startUtcMs} is more than 2 h before '
       'the next core SLEEP at $nextCore; dose must be capped at 0.5 mg',
+    );
+  }
+}
+
+void _validateMelatoninMode(ActionBlock block, int? nextCore, Strategy strategy) {
+  final mode = block.melatoninMode;
+  if (mode == null) {
+    return;
+  }
+  if (strategy == Strategy.shiftDelay && mode != MelatoninMode.soporific) {
+    throw PlanInvariantError(
+      'MELATONIN at ${block.startUtcMs} must be soporific-only on a westward/delay plan',
+    );
+  }
+  if (mode == MelatoninMode.chronobiotic) {
+    _validateChronobioticMelatonin(block, nextCore);
+    return;
+  }
+  _validateNearSleepMelatonin(block, mode, nextCore);
+}
+
+void _validateChronobioticMelatonin(ActionBlock block, int? nextCore) {
+  if (block.doseMgMax! > 0.5 + 1e-9) {
+    throw PlanInvariantError('chronobiotic MELATONIN at ${block.startUtcMs} must be 0.5 mg IR');
+  }
+  if (nextCore != null && nextCore - block.startUtcMs <= _hourMs) {
+    throw PlanInvariantError(
+      'chronobiotic MELATONIN at ${block.startUtcMs} lies within 1 h of core SLEEP',
+    );
+  }
+}
+
+void _validateNearSleepMelatonin(ActionBlock block, MelatoninMode mode, int? nextCore) {
+  if (nextCore == null || nextCore - block.startUtcMs > _melatoninDoseCapMs) {
+    throw PlanInvariantError(
+      '${mode.dbValue} MELATONIN at ${block.startUtcMs} must be within 2 h of core SLEEP',
     );
   }
 }

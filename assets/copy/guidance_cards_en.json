@@ -2,8 +2,8 @@
   "_meta": {
     "status": "DRAFT - pending user clinical review",
     "locale": "en",
-    "version": 1,
-    "source": "Authored from jetlag-manager-specs.md sections 1-2 (FR-09 to FR-17) for the FR-16 education cards. DRAFT: clinical review by the user is still pending before any medical claim is made.",
+    "version": 2,
+    "source": "Authored from jetlag-manager-specs.md sections 1-2 (FR-09 to FR-17) for the FR-16 education cards. DRAFT: clinical review by the user is still pending before any medical claim is made. v2: clinical safety copy updates (lens categories, nap tiers/wake buffer, melatonin modes, caffeine 12h taper, light-restriction caveat).",
     "guidance_code_contract": "Task 10 loader resolution rule for a persisted action block (guidance_code, action_type, context_env), applied in order: 1) context-specific composite key '<ACTION_TYPE>_<CONTEXT_ENV>' in uppercase (e.g. SEEK_LIGHT_TAKEOFF_LANDING); 2) the exact engine guidance_code key (lowercase engine codes seek_light, avoid_light, neutral, sleep_dark_fallback, nap, melatonin, caffeine_ok, caffeine_cutoff, peak_fatigue, emitted by the circadian engine); 3) the uppercase action_type key. Composite cards refine the generic engine-code cards for a specific context. Every engine-emitted (guidance_code, action_type, context_env) triple resolves by this rule, including TAKEOFF_LANDING primaries (seek_light/avoid_light/neutral there, where sleep and melatonin are forbidden). sleep_dark_fallback and every SLEEP card carry the exact FR-10 fallback string."
   },
   "cards": {
@@ -21,7 +21,8 @@
       "tips": [
         "Outdoor daylight is far brighter than indoor lighting, even on a cloudy day.",
         "A short walk works better than staring at a lamp indoors.",
-        "Leave sunglasses off during this block."
+        "Leave sunglasses off during this block unless your clinician has restricted bright light for a retinal condition or photosensitizing medication.",
+        "If you have retinal disease or take photosensitizing medication, do not seek direct outdoor sunlight or turn sunglasses off: stay indoors, avoid direct sun, wear UV-protective eyewear, and follow your clinician's capped-light plan."
       ]
     },
     "SEEK_LIGHT_GROUND_NIGHT": {
@@ -29,7 +30,8 @@
       "why_now": "At night the achievable light is indoor-level, but sustained bright light still drives the photic signal that moves your clock toward the target schedule.",
       "tips": [
         "Sit near the brightest lamp in the room rather than in a dim corner.",
-        "Avoid scrolling in a dark room with only a phone screen for light."
+        "Avoid scrolling in a dark room with only a phone screen for light.",
+        "If you have retinal disease or take photosensitizing medication, do not seek direct outdoor sunlight or turn sunglasses off: stay indoors, avoid direct sun, wear UV-protective eyewear, and follow your clinician's capped-light plan."
       ]
     },
     "SEEK_LIGHT_IN_FLIGHT": {
@@ -37,7 +39,8 @@
       "why_now": "In-flight ambient light is capped by the cabin environment, so every extra lux you admit helps the light signal reach the level the plan assumes.",
       "tips": [
         "Ask the crew before opening a shade fully during cabin rest periods.",
-        "A window seat or an aisle seat facing the light both work; darkness does not."
+        "A window seat or an aisle seat facing the light both work; darkness does not.",
+        "If you have retinal disease or take photosensitizing medication, do not seek direct outdoor sunlight or turn sunglasses off: stay indoors, avoid direct sun, wear UV-protective eyewear, and follow your clinician's capped-light plan."
       ]
     },
     "SEEK_LIGHT_AIRPORT_TRANSIT": {
@@ -45,15 +48,18 @@
       "why_now": "Terminal lighting during transit is your main light source; seeking it keeps the photic drive aligned with the plan instead of idling in a dim gate area.",
       "tips": [
         "Pick a gate seat by the windows rather than in a dim lounge corner.",
-        "A short brisk walk beats sitting still in low light."
+        "A short brisk walk beats sitting still in low light.",
+        "If you have retinal disease or take photosensitizing medication, do not seek direct outdoor sunlight or turn sunglasses off: stay indoors, avoid direct sun, wear UV-protective eyewear, and follow your clinician's capped-light plan."
       ]
     },
     "AVOID_LIGHT_GROUND_DAY": {
-      "instruction": "Keep light dim: stay indoors away from windows, wear dark sunglasses if you must go out, and avoid bright screens close to your face.",
+      "instruction": "Keep light dim: stay indoors away from windows, use amber (<530 nm) indoor lenses if needed, and avoid bright screens close to your face. If you must drive in daytime, use Category 3 (8-18% VLT) lenses only; never Category 4 while driving or indoors.",
       "why_now": "Light at this phase would push your clock the wrong way and suppress your body's own evening melatonin rise. Darkness preserves the shift direction the plan is building.",
       "tips": [
         "Sunglasses are a feature, not a fashion choice, during this block.",
-        "Step outside only when needed and keep trips brief."
+        "Step outside only when needed and keep trips brief.",
+        "Use amber (<530 nm) lenses indoors when needed; Category 3 driving lenses (8-18% VLT) are for daytime driving only.",
+        "Never wear Category 4 (3-8% VLT) lenses while driving or indoors; remove dark lenses before walking or at night."
       ]
     },
     "AVOID_LIGHT_GROUND_NIGHT": {
@@ -69,7 +75,8 @@
       "why_now": "Cabin light during this block would send a wake-up timing signal at exactly the phase where the plan needs darkness to protect sleep pressure and melatonin.",
       "tips": [
         "An eye mask is more reliable than hoping the cabin goes dark.",
-        "Point partner screens away or ask for the shade to stay closed."
+        "Point partner screens away or ask for the shade to stay closed.",
+        "An opaque blackout eye mask is the reliable option for sleep in a lit cabin."
       ]
     },
     "AVOID_LIGHT_AIRPORT_TRANSIT": {
@@ -112,45 +119,51 @@
       "fallback": "If unable to sleep, remain in darkness / keep eye mask on"
     },
     "NAP_GROUND_DAY": {
-      "instruction": "Take this short planned nap now (20-30 minutes, or the full-cycle length shown), in dim light, before the nap window closes.",
+      "instruction": "Take the planned nap shown for the block length: a 15-20 minute tactical power nap, or a 60-90 minute recovery nap when shown. Use dim light and set an alarm for the end.",
       "why_now": "The engine only inserts naps when modeled sleep pressure is high and the nap ends well before your next core sleep, so a short nap lowers pressure without stealing tonight's sleep.",
       "tips": [
-        "Set an alarm for the end of the block; dozing past it blunts the benefit.",
-        "Dim light and an eye mask help you actually reach light sleep quickly.",
-        "A chair recline is fine; lying flat in bed makes oversleeping more likely."
+        "Set an alarm for the exact block end; do not doze past it.",
+        "After any nap longer than 20 minutes, wait at least 30-45 minutes before driving or safety-critical work because of sleep inertia.",
+        "Dim light and an eye mask help you settle quickly; avoid long unplanned naps."
       ]
     },
     "NAP_IN_FLIGHT": {
-      "instruction": "Take the planned short nap in your seat: mask on, shade closed, alarm set for the block length.",
+      "instruction": "Take the planned nap in your seat for the block length shown: 15-20 minutes for a tactical power nap or 60-90 minutes for a recovery nap. Mask on, shade closed, alarm set.",
       "why_now": "In-flight naps are placed only when sleep pressure is high enough to need relief and far from the next core sleep block, so this nap supports alertness without destabilizing the plan.",
       "tips": [
         "If unable to sleep, remain in darkness / keep eye mask on",
+        "After a recovery nap longer than 20 minutes, allow at least 30-45 minutes before driving or duty.",
         "Keep the nap to the block shown; long unplanned dozes count against tonight's sleep."
       ]
     },
     "MELATONIN_GROUND_NIGHT": {
-      "instruction": "Take the dose shown (immediate-release, melatonin only) now, then keep light dim. Do not drive or drink alcohol for 8 hours after taking it.",
-      "why_now": "Timed in the productive window a few hours before habitual bedtime (advance) or shortly after habitual wake time (delay), melatonin produces a clean phase-shift pulse peaking about 45-60 minutes after the dose.",
+      "instruction": "Take the immediate-release melatonin-only dose shown now (never extended-release), then keep light dim. Do not drive or drink alcohol for 8 hours after taking it.",
+      "why_now": "Timed inside the direction-specific productive window, immediate-release melatonin gives a clean phase-shift or soporific pulse peaking about 45-60 minutes after the dose; outside that window it can push the wrong way.",
       "tips": [
-        "More is not better: the plan already caps the dose; take exactly what is shown.",
-        "If this is your first melatonin use, review the contraindications (pregnancy, anticoagulants/SSRIs) before confirming.",
-        "Keep lights dim after the dose so light does not cancel the signal."
+        "Take exactly the dose and mode shown; more is not better (0.5-3 mg immediate-release only).",
+        "Chronobiotic mode is 0.5 mg at DLMO - 3.5 h; combined mode is 30-60 min before target bedtime; westward sessions use soporific-only bedtime dosing. Never take a morning dose on a westward trip.",
+        "Do not use with fluvoxamine, warfarin, epilepsy, autoimmune/transplant therapy, pregnancy or nursing; ask your clinician/pharmacist about USP/NSF-verified or pharmaceutical-grade product and check contraindications.",
+        "Keep lights dim afterwards so light does not cancel the signal."
       ]
     },
     "MELATONIN_GROUND_DAY": {
-      "instruction": "Take the small dose shown now, stay in dim light, and do not drive for 8 hours afterwards.",
-      "why_now": "A daytime dose is only scheduled inside the productive phase window, where even a low dose nudges the clock the way the plan intends; outside that window melatonin would push the wrong way.",
+      "instruction": "Take the immediate-release melatonin-only dose shown now (never extended-release), then keep light dim. Do not drive or drink alcohol for 8 hours after taking it.",
+      "why_now": "Timed inside the direction-specific productive window, immediate-release melatonin gives a clean phase-shift or soporific pulse peaking about 45-60 minutes after the dose; outside that window it can push the wrong way.",
       "tips": [
-        "The dose is capped small when it sits more than 2 hours before a sleep block; do not top it up.",
-        "Plan transport so you are not the driver after the dose."
+        "Take exactly the dose and mode shown; more is not better (0.5-3 mg immediate-release only).",
+        "Chronobiotic mode is 0.5 mg at DLMO - 3.5 h; combined mode is 30-60 min before target bedtime; westward sessions use soporific-only bedtime dosing. Never take a morning dose on a westward trip.",
+        "Do not use with fluvoxamine, warfarin, epilepsy, autoimmune/transplant therapy, pregnancy or nursing; ask your clinician/pharmacist about USP/NSF-verified or pharmaceutical-grade product and check contraindications.",
+        "Keep lights dim afterwards so light does not cancel the signal."
       ]
     },
     "MELATONIN_IN_FLIGHT": {
-      "instruction": "Take the dose shown during the flight, then put the mask on and keep light low. The crew rules still apply: no driving after landing for 8 hours from the dose.",
-      "why_now": "In-flight dosing is allowed (unlike airport transit or take-off/landing) because the timing relative to your target bedtime is what matters, and the cabin keeps distractions low.",
+      "instruction": "Take the immediate-release melatonin-only dose shown now (never extended-release), then keep light dim. Do not drive or drink alcohol for 8 hours after taking it.",
+      "why_now": "Timed inside the direction-specific productive window, immediate-release melatonin gives a clean phase-shift or soporific pulse peaking about 45-60 minutes after the dose; outside that window it can push the wrong way.",
       "tips": [
-        "Take it with a small sip of water when the marker appears, not at meal service by habit.",
-        "Extended-release tablets blur the timing pulse; the plan assumes immediate-release."
+        "Take exactly the dose and mode shown; more is not better (0.5-3 mg immediate-release only).",
+        "Chronobiotic mode is 0.5 mg at DLMO - 3.5 h; combined mode is 30-60 min before target bedtime; westward sessions use soporific-only bedtime dosing. Never take a morning dose on a westward trip.",
+        "Do not use with fluvoxamine, warfarin, epilepsy, autoimmune/transplant therapy, pregnancy or nursing; ask your clinician/pharmacist about USP/NSF-verified or pharmaceutical-grade product and check contraindications.",
+        "Keep lights dim afterwards so light does not cancel the signal."
       ]
     },
     "CAFFEINE_OK_IN_FLIGHT": {
@@ -159,7 +172,9 @@
       "tips": [
         "Small and repeated beats one huge coffee: steadier alertness, less jitter.",
         "Stop well before the caffeine cutoff time shown in your plan.",
-        "Count energy drinks and cola as caffeine too."
+        "Count energy drinks and cola as caffeine too.",
+        "Pregnancy limits total caffeine to 200 mg/day; the standard adult cap is 400 mg/day.",
+        "If you usually drink a lot of caffeine, reduce gradually rather than stopping abruptly."
       ]
     },
     "CAFFEINE_OK_GROUND_DAY": {
@@ -167,31 +182,39 @@
       "why_now": "This daytime window is when caffeine helps most: modeled plasma levels support alertness during high sleep pressure without carrying enough residue into the next sleep block to fragment it.",
       "tips": [
         "Roughly 0.6 mg/kg every 2 hours is the modeled pattern; a typical coffee is about 80 mg.",
-        "Water alongside caffeine helps with the dehydration of travel days."
+        "Water alongside caffeine helps with the dehydration of travel days.",
+        "Pregnancy limits total caffeine to 200 mg/day; the standard adult cap is 400 mg/day.",
+        "If you usually drink a lot of caffeine, reduce gradually rather than stopping abruptly."
       ]
     },
     "CAFFEINE_CUTOFF_GROUND_NIGHT": {
       "instruction": "No more caffeine after this point. Switch to decaf or water.",
-      "why_now": "The cutoff is placed so that modeled plasma caffeine decays to at most 15% of peak by your next core sleep (at least 6 hours ahead), protecting sleep onset and depth.",
+      "why_now": "The cutoff is placed so modeled plasma caffeine decays to at most 15% of peak by your next core sleep (minimum 6 hours; CYP1A2 inhibitors, oral contraceptives and pregnancy use a minimum 12-hour cutoff), protecting sleep onset and depth.",
       "tips": [
         "Chocolate, tea, cola and painkillers with caffeine count after the cutoff too.",
-        "If you are a slow metabolizer your cutoff appears earlier; that is deliberate."
+        "If you are a slow metabolizer your cutoff appears earlier; that is deliberate.",
+        "If you are a habitual high-dose caffeine user, taper gradually before stopping to avoid withdrawal headaches.",
+        "On eastward trips caffeine also ends no later than DLMO - 5 hours so it does not delay your phase advance."
       ]
     },
     "CAFFEINE_CUTOFF_IN_FLIGHT": {
       "instruction": "Caffeine ends here for this flight: decline the coffee service from this point on.",
-      "why_now": "With cabin sleep ahead, late caffeine would still be circulating at sleep onset and would lighten the sleep the plan is counting on.",
+      "why_now": "The cutoff is placed so modeled plasma caffeine decays to at most 15% of peak by your next core sleep (minimum 6 hours; CYP1A2 inhibitors, oral contraceptives and pregnancy use a minimum 12-hour cutoff), protecting sleep onset and depth.",
       "tips": [
         "A small decaf or water keeps the ritual without the stimulant.",
-        "Tell travel companions you are past cutoff so they do not hand you a coffee."
+        "Tell travel companions you are past cutoff so they do not hand you a coffee.",
+        "If you are a habitual high-dose caffeine user, taper gradually before stopping to avoid withdrawal headaches.",
+        "On eastward trips caffeine also ends no later than DLMO - 5 hours so it does not delay your phase advance."
       ]
     },
     "CAFFEINE_CUTOFF_GROUND_DAY": {
       "instruction": "Stop caffeine here. Anything caffeinated from now on works against the upcoming sleep block.",
-      "why_now": "The cutoff guarantees plasma caffeine is down to a small fraction of peak by sleep onset (minimum 6 hours), accounting for your metabolism setting (fast, normal or slow).",
+      "why_now": "The cutoff is placed so modeled plasma caffeine decays to at most 15% of peak by your next core sleep (minimum 6 hours; CYP1A2 inhibitors, oral contraceptives and pregnancy use a minimum 12-hour cutoff), protecting sleep onset and depth.",
       "tips": [
         "Check labels: some teas and sodas carry a full coffee's worth.",
-        "The earlier cutoff for slow metabolizers is modeled, not a penalty."
+        "The earlier cutoff for slow metabolizers is modeled, not a penalty.",
+        "If you are a habitual high-dose caffeine user, taper gradually before stopping to avoid withdrawal headaches.",
+        "On eastward trips caffeine also ends no later than DLMO - 5 hours so it does not delay your phase advance."
       ]
     },
     "NEUTRAL_GROUND_DAY": {
@@ -224,7 +247,8 @@
       "tips": [
         "Crew safety instructions always come first in this window.",
         "Do not use an eye mask now; keep your seatbelt fastened and tray up as directed.",
-        "A window seat gets the most from available daylight when shades may be opened."
+        "A window seat gets the most from available daylight when shades may be opened.",
+        "If you have retinal disease or take photosensitizing medication, do not seek direct outdoor sunlight or turn sunglasses off: stay indoors, avoid direct sun, wear UV-protective eyewear, and follow your clinician's capped-light plan."
       ]
     },
     "AVOID_LIGHT_TAKEOFF_LANDING": {
@@ -249,15 +273,18 @@
       "why_now": "Bright light drives the retinal photoreceptors (Process L) that shift the master clock. At this phase that signal moves your clock in the direction the plan needs and supports alertness.",
       "tips": [
         "Outdoor daylight beats indoor lighting even under cloud.",
-        "Sit or stand where the light actually reaches your face."
+        "Sit or stand where the light actually reaches your face.",
+        "If you have retinal disease or take photosensitizing medication, do not seek direct outdoor sunlight or turn sunglasses off: stay indoors, avoid direct sun, wear UV-protective eyewear, and follow your clinician's capped-light plan."
       ]
     },
     "avoid_light": {
-      "instruction": "Keep light dim now: sunglasses or shade closed if you must be in bright surroundings, screens low, indoor lights dimmed.",
+      "instruction": "Keep light dim now: use amber (<530 nm) lenses indoors, shade or dim screens, and avoid bright surroundings. Category 3 (8-18% VLT) lenses are for daytime driving only; never wear Category 4 while driving or indoors, and remove dark lenses before walking or at night.",
       "why_now": "Light at this phase would push the clock the wrong way and suppress endogenous melatonin. Darkness preserves the shift direction the plan is building.",
       "tips": [
         "An eye mask is the reliable option in a bright cabin or room.",
-        "Keep trips into bright areas brief during this block."
+        "Keep trips into bright areas brief during this block.",
+        "Use amber (<530 nm) lenses indoors; Category 3 driving lenses (8-18% VLT) are for daytime driving only.",
+        "Never wear Category 4 lenses while driving or indoors; remove dark lenses before walking or at night."
       ]
     },
     "neutral": {
@@ -279,19 +306,21 @@
       "fallback": "If unable to sleep, remain in darkness / keep eye mask on"
     },
     "nap": {
-      "instruction": "Take the planned short nap now (the block length shown), in dim light with an alarm set for the end of the block.",
+      "instruction": "Take the planned nap now for the block length shown (15-20 minute power nap or 60-90 minute recovery nap), in dim light with an alarm set for the end.",
       "why_now": "The engine inserts naps only when modeled sleep pressure is high and the nap ends well before the next core sleep, so this nap relieves pressure without destabilizing the plan.",
       "tips": [
         "Set an alarm; dozing past the block blunts the benefit.",
+        "After a nap longer than 20 minutes, allow at least 30-45 minutes before driving or safety-critical work.",
         "If unable to sleep, remain in darkness / keep eye mask on"
       ]
     },
     "melatonin": {
-      "instruction": "Take the dose shown (immediate-release, melatonin only) now, then keep light dim. Do not drive or drink alcohol for 8 hours after taking it.",
-      "why_now": "Timed inside the productive phase window, melatonin produces a clean phase-shift pulse peaking about 45-60 minutes after the dose; outside that window it would push the wrong way, which is why the plan places it exactly here.",
+      "instruction": "Take the immediate-release melatonin-only dose shown now (never extended-release), then keep light dim. Do not drive or drink alcohol for 8 hours after taking it.",
+      "why_now": "Timed inside the direction-specific productive window, immediate-release melatonin gives a clean phase-shift or soporific pulse peaking about 45-60 minutes after the dose; outside that window it can push the wrong way.",
       "tips": [
-        "Take exactly the dose shown; more is not better.",
-        "Review contraindications (pregnancy, anticoagulants/SSRIs) before first use.",
+        "Take exactly the dose and mode shown; more is not better (0.5-3 mg immediate-release only).",
+        "Chronobiotic mode is 0.5 mg at DLMO - 3.5 h; combined mode is 30-60 min before target bedtime; westward sessions use soporific-only bedtime dosing. Never take a morning dose on a westward trip.",
+        "Do not use with fluvoxamine, warfarin, epilepsy, autoimmune/transplant therapy, pregnancy or nursing; ask your clinician/pharmacist about USP/NSF-verified or pharmaceutical-grade product and check contraindications.",
         "Keep lights dim afterwards so light does not cancel the signal."
       ]
     },
@@ -300,15 +329,28 @@
       "why_now": "During high-sleepiness wake blocks caffeine antagonizes adenosine receptors and temporarily lowers effective sleep pressure, supporting alertness until the next planned sleep or light block.",
       "tips": [
         "Small and repeated beats one huge coffee: steadier alertness, less jitter.",
-        "Stop at the caffeine cutoff shown in your plan."
+        "Stop at the caffeine cutoff shown in your plan.",
+        "Pregnancy limits total caffeine to 200 mg/day; the standard adult cap is 400 mg/day.",
+        "If you usually drink a lot of caffeine, reduce gradually rather than stopping abruptly."
       ]
     },
     "caffeine_cutoff": {
       "instruction": "No more caffeine after this point. Switch to decaf or water.",
-      "why_now": "The cutoff is placed so modeled plasma caffeine decays to at most 15% of peak by the next core sleep (minimum 6 hours ahead), protecting sleep onset and depth.",
+      "why_now": "The cutoff is placed so modeled plasma caffeine decays to at most 15% of peak by your next core sleep (minimum 6 hours; CYP1A2 inhibitors, oral contraceptives and pregnancy use a minimum 12-hour cutoff), protecting sleep onset and depth.",
       "tips": [
         "Tea, cola, chocolate and some painkillers count as caffeine too.",
-        "An earlier cutoff for slow metabolizers is modeled, not a penalty."
+        "An earlier cutoff for slow metabolizers is modeled, not a penalty.",
+        "If you are a habitual high-dose caffeine user, taper gradually before stopping to avoid withdrawal headaches.",
+        "On eastward trips caffeine also ends no later than DLMO - 5 hours so it does not delay your phase advance."
+      ]
+    },
+    "SEEK_LIGHT_LIGHT_RESTRICTED": {
+      "instruction": "Do not seek outdoor daylight or bright sunlight. Stay in dim indoor light, avoid direct sun, wear UV-protective eyewear, and follow your clinician's capped-light plan; light-based timing is limited in your plan.",
+      "why_now": "Retinal disease or photosensitizing medication makes bright light unsafe. Your plan keeps prescribed light at or below 500 lux and relies on sleep, naps, and clinician-approved measures instead of outdoor bright light.",
+      "tips": [
+        "Consult your ophthalmologist or clinician about safe light exposure.",
+        "Avoid direct outdoor sun and use UV-protective eyewear outdoors.",
+        "Never use bright light boxes or direct sunlight unless your clinician approves."
       ]
     }
   }

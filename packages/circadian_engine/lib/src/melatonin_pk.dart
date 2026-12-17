@@ -129,6 +129,9 @@ class MelatoninPk {
         'must be in [0, 0.25] h; subdivide larger slots into <=0.25 h steps',
       );
     }
+    if (dtH == 0) {
+      return state;
+    }
     var h1 = state.melatoninH1;
     var h2 = state.melatoninH2;
     var h3 = state.melatoninH3 + bolusH3PmolPerL(oralDoseMg);

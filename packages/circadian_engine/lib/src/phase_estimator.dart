@@ -118,10 +118,11 @@ BaselinePhaseEstimate estimateBaselinePhase(ProfileSnapshot profile) {
   final rawWakeFree = mctq.sdFreeH > mctq.sdWorkH
       ? _mod24(mctq.msfScH + 0.5 * mctq.sdWeekH)
       : profile.freeSleepEndMin / 60.0;
-  // Unwrap early post-midnight wake times (>=00:00, <02:00) continuously around 24h
-  // before applying the 0.80 slope regression to prevent a 4.8h midnight discontinuity.
-  final tWakeFree = rawWakeFree < 2.0 ? rawWakeFree + 24.0 : rawWakeFree;
-  final dlmo0 = _mod24(0.80 * tWakeFree + 15.17);
+  // Apply the Module 1 regression directly on the circular [0, 24) wake time.
+  // An earlier ad-hoc +24 unwrap below 02:00 moved the mod-24 wrap to 02:00
+  // and introduced a ~4.8 h step there; using the formula directly keeps the
+  // estimator continuous across midnight and 02:00.
+  final dlmo0 = _mod24(0.80 * rawWakeFree + 15.17);
   final cbtMin0 = _mod24(dlmo0 + 7.0);
   final sigmaPhi0 = mctq.socialJetlagH > 2.0 ? 2.0 : 1.5;
   return BaselinePhaseEstimate(

@@ -52,6 +52,9 @@ class BlockUpsert {
     this.targetLuxMax,
     this.doseMgMin,
     this.doseMgMax,
+    this.eyewearMode,
+    this.melatoninMode,
+    this.napTier,
     this.adherenceStatus,
     this.adherenceLoggedMs,
   });
@@ -71,6 +74,9 @@ class BlockUpsert {
   final int? targetLuxMax;
   final double? doseMgMin;
   final double? doseMgMax;
+  final String? eyewearMode;
+  final String? melatoninMode;
+  final String? napTier;
 
   /// GROUND_DAY | GROUND_NIGHT | AIRPORT_TRANSIT | IN_FLIGHT |
   /// TAKEOFF_LANDING (column CHECK).
@@ -426,6 +432,9 @@ class PlanRepository {
               targetLuxMax: Value(block.targetLuxMax),
               doseMgMin: Value(block.doseMgMin),
               doseMgMax: Value(block.doseMgMax),
+              eyewearMode: Value(block.eyewearMode),
+              melatoninMode: Value(block.melatoninMode),
+              napTier: Value(block.napTier),
               contextEnv: block.contextEnv,
               guidanceCode: block.guidanceCode,
               adherenceStatus: Value(block.adherenceStatus),

@@ -19,7 +19,7 @@ const int _dayMs = 86400000;
 const double _subStepH = 0.05; // 3 min RK4
 const int _subStepsPerSlot = 5;
 const double _sigmaDiffusionH2PerDay = 0.15;
-const double _rSafe = 0.75;
+const double _rSafe = 0.6;
 const double _rMinAbort = 0.45;
 const int _hysteresisMinSlots = 4; // 1 hour
 const _melatonin = MelatoninPk();
@@ -61,7 +61,7 @@ class HierarchicalCircadianSolver {
     final slotCount = (effectiveHorizonEndMs(input) - horizonStartMs) ~/ _slotMs;
     final turnaround = describeTurnaround(input.legs);
     final slots = _compileStage0(input, gates, horizonStartMs, slotCount, mode, turnaround);
-    final frozenOut = _extractFrozen(input, slots, horizonStartMs);
+    final frozenOut = _extractFrozen(input, gates, slots, horizonStartMs);
     if (frozenOut.data == null) {
       return (mismatchReason: frozenOut.mismatchReason, plan: null);
     }
@@ -96,7 +96,7 @@ class HierarchicalCircadianSolver {
       return (mismatchReason: lastMismatchReason, plan: null);
     }
     final plan = best.plan;
-    validatePlanResult(plan, input);
+    validatePlanResult(plan, input, overrideMode: mode);
     return (mismatchReason: null, plan: plan);
   }
 
@@ -116,13 +116,10 @@ class HierarchicalCircadianSolver {
     final destOff = input.legs.last.arrTzOffsetMin;
     final shortest = shortestShiftDeltaPhi(homeOff, destOff);
     final absH = shortest.abs() * 12.0 / math.pi;
-    final isEvening =
-        baseline.tauCH > 24.22 ||
-        input.profile.chronotype == Chronotype.moderateEvening ||
-        input.profile.chronotype == Chronotype.extremeEvening;
-    final thresholdH = isEvening ? 8.0 : 9.0;
-    if (shortest < 0 && absH >= thresholdH && absH <= 12.0) {
-      return [shortest, shortest + 2.0 * math.pi];
+    if (absH > 12.0 + 1e-9) {
+      // Never emit an anti-phase (>12 h) long-way branch; shortestShiftDeltaPhi
+      // already normalizes to (-12, 12], this guard keeps the invariant explicit.
+      return [shortest];
     }
     return [shortest];
   }
@@ -162,6 +159,7 @@ class HierarchicalCircadianSolver {
 
   ({String? mismatchReason, _FrozenData? data}) _extractFrozen(
     SolverInput input,
+    ClinicalGateResult gates,
     List<_Stage0Slot> slots,
     int horizonStartMs,
   ) {
@@ -188,9 +186,19 @@ class HierarchicalCircadianSolver {
     if (replay.actions == null) {
       return (mismatchReason: replay.mismatchReason, data: null);
     }
-    final overlayErr = _verifyFrozenPointOverlays(input, horizonStartMs, boundaryMs);
+    final overlayErr = _verifyFrozenPointOverlays(input, gates, horizonStartMs, boundaryMs);
     if (overlayErr != null) {
       return (mismatchReason: overlayErr, data: null);
+    }
+    final intervalErr = _verifyFrozenIntervalOverlays(
+      input,
+      gates,
+      slots,
+      horizonStartMs,
+      boundaryMs,
+    );
+    if (intervalErr != null) {
+      return (mismatchReason: intervalErr, data: null);
     }
     final doses = [
       for (var i = 0; i < count; i++) _priorDoseAt(input.priorPlan!, slots[i].startMs),
@@ -206,10 +214,19 @@ class HierarchicalCircadianSolver {
     );
   }
 
-  String? _verifyFrozenPointOverlays(SolverInput input, int horizonStartMs, int boundaryMs) {
+  String? _verifyFrozenPointOverlays(
+    SolverInput input,
+    ClinicalGateResult gates,
+    int horizonStartMs,
+    int boundaryMs,
+  ) {
     for (final b in input.priorPlan!.blocks.where((x) => x.priority == 2 && x.isPointInTime)) {
       if (b.startUtcMs < horizonStartMs || b.startUtcMs >= boundaryMs) {
         continue;
+      }
+      final gateErr = _frozenOverlayGateError(input, gates, b);
+      if (gateErr != null) {
+        return gateErr;
       }
       final (lat, lon) = groundCoordsAt(input, b.startUtcMs);
       final env = ContextMask.forSlot(
@@ -221,6 +238,93 @@ class HierarchicalCircadianSolver {
       if (b.contextEnv != env) {
         return 'prior overlay ${b.type.dbValue} at ${b.startUtcMs} context mismatches ${env.dbValue}';
       }
+    }
+    return null;
+  }
+
+  String? _verifyFrozenIntervalOverlays(
+    SolverInput input,
+    ClinicalGateResult gates,
+    List<_Stage0Slot> slots,
+    int horizonStartMs,
+    int boundaryMs,
+  ) {
+    for (final block in input.priorPlan!.blocks.where((x) => x.priority == 2 && !x.isPointInTime)) {
+      final err = _verifyFrozenIntervalOverlay(
+        input,
+        gates,
+        slots,
+        horizonStartMs,
+        boundaryMs,
+        block,
+      );
+      if (err != null) {
+        return err;
+      }
+    }
+    return null;
+  }
+
+  String? _verifyFrozenIntervalOverlay(
+    SolverInput input,
+    ClinicalGateResult gates,
+    List<_Stage0Slot> slots,
+    int horizonStartMs,
+    int boundaryMs,
+    ActionBlock block,
+  ) {
+    if (block.endUtcMs <= horizonStartMs || block.startUtcMs >= boundaryMs) {
+      return null;
+    }
+    final clipStartMs = math.max(block.startUtcMs, horizonStartMs);
+    final gateErr = _frozenOverlayGateError(input, gates, block);
+    if (gateErr != null || clipStartMs != block.startUtcMs) {
+      return gateErr;
+    }
+    for (final slot in slots) {
+      if (!_slotInFrozenOverlayRange(slot, block, clipStartMs, boundaryMs)) {
+        continue;
+      }
+      final env = _contextAtMs(input, slot.startMs);
+      if (block.contextEnv != env) {
+        return 'prior interval overlay ${block.type.dbValue} at ${block.startUtcMs} '
+            'context ${block.contextEnv.dbValue} mismatches $env';
+      }
+    }
+    return null;
+  }
+
+  bool _slotInFrozenOverlayRange(
+    _Stage0Slot slot,
+    ActionBlock block,
+    int clipStartMs,
+    int boundaryMs,
+  ) => slot.startMs >= clipStartMs && slot.startMs < block.endUtcMs && slot.startMs < boundaryMs;
+
+  ContextEnv _contextAtMs(SolverInput input, int startMs) {
+    final (lat, lon) = groundCoordsAt(input, startMs);
+    return ContextMask.forSlot(
+      slotUtc: DateTime.fromMillisecondsSinceEpoch(startMs, isUtc: true),
+      legs: input.legs,
+      lat: lat,
+      lon: lon,
+    );
+  }
+
+  String? _frozenOverlayGateError(SolverInput input, ClinicalGateResult gates, ActionBlock block) {
+    if (block.type == ActionType.melatonin &&
+        (!gates.effectiveUseMelatonin || !input.profile.useMelatonin)) {
+      return 'prior frozen MELATONIN at ${block.startUtcMs} conflicts with current melatonin safety gates';
+    }
+    if ((block.type == ActionType.caffeineOk || block.type == ActionType.caffeineCutoff) &&
+        !input.profile.useCaffeine) {
+      return 'prior frozen ${block.type.dbValue} at ${block.startUtcMs} conflicts with useCaffeine=false';
+    }
+    if (block.type == ActionType.nap && !input.profile.useNaps) {
+      return 'prior frozen NAP at ${block.startUtcMs} conflicts with useNaps=false';
+    }
+    if (block.type == ActionType.seekLight && !gates.photicEntrainmentEnabled) {
+      return 'prior frozen SEEK_LIGHT at ${block.startUtcMs} conflicts with lightPerception=false';
     }
     return null;
   }
@@ -278,13 +382,13 @@ class HierarchicalCircadianSolver {
     required TurnaroundShape? turnaround,
     required bool complianceConfirmed,
   }) {
-    final osc = CircadianOscillator(tauXh: baseline.tauCH);
     final budget = sleepBudgetForWindow(
       sleepStartMin: input.profile.sleepStartMin,
       sleepEndMin: input.profile.sleepEndMin,
     );
     final mismatch = _verifyFrozenSleepPolicy(
       input,
+      gates,
       slots,
       frozen,
       budget,
@@ -295,195 +399,335 @@ class HierarchicalCircadianSolver {
     if (mismatch != null) {
       return (mismatchReason: mismatch, branch: null);
     }
-    final sigma0 = complianceConfirmed ? baseline.sigmaPhi0H : baseline.sigmaPhi0H + 0.5;
-    final targetAngles = _buildTargetAngles(
-      input,
-      slots,
-      initState.phaseRad,
-      targetDeltaPhi,
-      mode,
-      turnaround,
+    final ctx = _BranchContext(
+      input: input,
+      gates: gates,
+      baseline: baseline,
+      slots: slots,
+      frozen: frozen,
+      budget: budget,
+      initState: initState,
+      osc: CircadianOscillator(tauXh: baseline.tauCH),
+      sigma0: complianceConfirmed ? baseline.sigmaPhi0H : baseline.sigmaPhi0H + 0.5,
+      targetAngles: _buildTargetAngles(
+        input,
+        slots,
+        initState.phaseRad,
+        targetDeltaPhi,
+        mode,
+        turnaround,
+      ),
+      targetDeltaPhi: targetDeltaPhi,
+      mode: mode,
+      turnaround: turnaround,
+      seedDoses: [
+        for (var i = 0; i < slots.length; i++)
+          if (i < frozen.count) frozen.doses[i] else 0.0,
+      ],
     );
+    final best = _selectBestTrim(ctx);
+    final outcome = _finalizeBranch(ctx, best);
+    return (mismatchReason: outcome.mismatchReason, branch: outcome.branch);
+  }
 
-    // Stage 1 + Stage 3 coordinate sweep on sleep duration trim (0, 2, 4 slots from target)
-    final seedDoses = [
-      for (var i = 0; i < slots.length; i++)
-        if (i < frozen.count) frozen.doses[i] else 0.0,
-    ];
-    List<ActionType>? bestActions;
-    List<double>? bestDoses;
-    List<EngineState>? bestStates;
-    var bestObj = double.infinity;
-
+  _TrimOutcome _selectBestTrim(_BranchContext ctx) {
+    _TrimOutcome? best;
     for (final trimSlots in const [0, 2, 4]) {
-      final actions = _stage1MacroSleep(
-        input,
-        slots,
-        frozen,
-        budget,
-        targetDeltaPhi,
-        mode,
-        turnaround,
-        trimSlots,
-      );
-      final fwd1 = _forwardSimulate(
-        osc,
-        gates,
-        baseline,
-        slots,
-        actions,
-        seedDoses,
-        initState,
-        sigma0,
-      );
-      var protected = _applyAdjointLightPolicy(
-        gates,
-        slots,
-        frozen,
-        actions,
-        fwd1.states,
-        initState,
-        targetAngles,
-        sigma0,
-      );
-      final fwd2 = _forwardSimulate(
-        osc,
-        gates,
-        baseline,
-        slots,
-        actions,
-        seedDoses,
-        initState,
-        sigma0,
-      );
-      protected = _applyAdjointLightPolicy(
-        gates,
-        slots,
-        frozen,
-        actions,
-        fwd2.states,
-        initState,
-        targetAngles,
-        sigma0,
-      );
-      _enforceHysteresis(actions, slots, frozen, protected, _hysteresisMinSlots);
-      var smoothed = _smoothProtectedPipeline(
-        actions,
-        slots,
-        frozen,
-        budget,
-        input,
-        targetDeltaPhi,
-        mode,
-        turnaround,
-        protected,
-      );
-      final fwdPreMel = _forwardSimulate(
-        osc,
-        gates,
-        baseline,
-        slots,
-        smoothed,
-        seedDoses,
-        initState,
-        sigma0,
-      );
-      final doses = _computeMelatoninDoses(
-        gates,
-        slots,
-        frozen,
-        smoothed,
-        fwdPreMel.states,
-        targetAngles,
-      );
-      var fwdFinal = _forwardSimulate(
-        osc,
-        gates,
-        baseline,
-        slots,
-        smoothed,
-        doses,
-        initState,
-        sigma0,
-      );
-      if (_enforcePostDoseGuards(
-        gates,
-        slots,
-        frozen,
-        smoothed,
-        fwdFinal.states,
-        initState,
-        sigma0,
-        protected,
-      )) {
-        smoothed = _smoothProtectedPipeline(
-          smoothed,
-          slots,
-          frozen,
-          budget,
-          input,
-          targetDeltaPhi,
-          mode,
-          turnaround,
-          protected,
-        );
-        fwdFinal = _forwardSimulate(
-          osc,
-          gates,
-          baseline,
-          slots,
-          smoothed,
-          doses,
-          initState,
-          sigma0,
-        );
-      }
-      final obj = _cartesianObjective(fwdFinal.states, targetAngles);
-      if (obj < bestObj) {
-        bestObj = obj;
-        bestActions = smoothed;
-        bestDoses = doses;
-        bestStates = fwdFinal.states;
+      final outcome = _evaluateTrim(ctx, trimSlots);
+      if (best == null || outcome.objective < best.objective) {
+        best = outcome;
       }
     }
+    return best!;
+  }
 
-    final finalActions = _maybeInsertNaps(input, slots, frozen, bestActions!, bestStates!, budget);
-    final melErr = _frozenMelatoninSleepMismatch(slots, frozen, finalActions);
+  _TrimOutcome _evaluateTrim(_BranchContext ctx, int trimSlots) {
+    final actions = _stage1MacroSleep(
+      ctx.input,
+      ctx.slots,
+      ctx.frozen,
+      ctx.budget,
+      ctx.targetDeltaPhi,
+      ctx.mode,
+      ctx.turnaround,
+      trimSlots,
+    );
+    final lit = _applyTrimLightPolicy(ctx, actions);
+    final smoothed = _smoothProtectedPipeline(
+      actions,
+      ctx.slots,
+      ctx.frozen,
+      ctx.budget,
+      ctx.input,
+      ctx.targetDeltaPhi,
+      ctx.mode,
+      ctx.turnaround,
+      lit.protected,
+    );
+    final fwdPreMel = _forwardSimulate(
+      ctx.osc,
+      ctx.gates,
+      ctx.baseline,
+      ctx.slots,
+      smoothed,
+      ctx.seedDoses,
+      ctx.initState,
+      ctx.sigma0,
+    );
+    final doses = _computeMelatoninDoses(
+      ctx.gates,
+      ctx.slots,
+      ctx.frozen,
+      smoothed,
+      fwdPreMel.states,
+      ctx.targetAngles,
+      ctx.targetDeltaPhi,
+    );
+    final finalPass = _finalizeMelatoninGuards(ctx, smoothed, doses, lit.protected);
+    return (
+      objective: _cartesianObjective(finalPass.states, ctx.targetAngles),
+      actions: finalPass.actions,
+      doses: doses,
+      states: finalPass.states,
+    );
+  }
+
+  ({List<ActionType> actions, List<bool> protected}) _applyTrimLightPolicy(
+    _BranchContext ctx,
+    List<ActionType> actions,
+  ) {
+    final fwd1 = _forwardSimulate(
+      ctx.osc,
+      ctx.gates,
+      ctx.baseline,
+      ctx.slots,
+      actions,
+      ctx.seedDoses,
+      ctx.initState,
+      ctx.sigma0,
+    );
+    var protected = _applyAdjointLightPolicy(
+      ctx.gates,
+      ctx.slots,
+      ctx.frozen,
+      actions,
+      fwd1.states,
+      ctx.initState,
+      ctx.targetAngles,
+      ctx.sigma0,
+    );
+    final fwd2 = _forwardSimulate(
+      ctx.osc,
+      ctx.gates,
+      ctx.baseline,
+      ctx.slots,
+      actions,
+      ctx.seedDoses,
+      ctx.initState,
+      ctx.sigma0,
+    );
+    protected = _applyAdjointLightPolicy(
+      ctx.gates,
+      ctx.slots,
+      ctx.frozen,
+      actions,
+      fwd2.states,
+      ctx.initState,
+      ctx.targetAngles,
+      ctx.sigma0,
+    );
+    _enforceHysteresis(actions, ctx.slots, ctx.frozen, protected, _hysteresisMinSlots);
+    _extendSeekLightForAge(actions, ctx.slots, ctx.frozen, protected, ctx.gates);
+    return (actions: actions, protected: protected);
+  }
+
+  ({List<ActionType> actions, List<EngineState> states}) _finalizeMelatoninGuards(
+    _BranchContext ctx,
+    List<ActionType> smoothed,
+    List<double> doses,
+    List<bool> protected,
+  ) {
+    var actions = smoothed;
+    var fwd = _forwardSimulate(
+      ctx.osc,
+      ctx.gates,
+      ctx.baseline,
+      ctx.slots,
+      actions,
+      doses,
+      ctx.initState,
+      ctx.sigma0,
+    );
+    final changed = _enforcePostDoseGuards(
+      ctx.gates,
+      ctx.slots,
+      ctx.frozen,
+      actions,
+      fwd.states,
+      ctx.initState,
+      ctx.sigma0,
+      protected,
+    );
+    if (changed) {
+      actions = _smoothProtectedPipeline(
+        actions,
+        ctx.slots,
+        ctx.frozen,
+        ctx.budget,
+        ctx.input,
+        ctx.targetDeltaPhi,
+        ctx.mode,
+        ctx.turnaround,
+        protected,
+      );
+      fwd = _forwardSimulate(
+        ctx.osc,
+        ctx.gates,
+        ctx.baseline,
+        ctx.slots,
+        actions,
+        doses,
+        ctx.initState,
+        ctx.sigma0,
+      );
+    }
+    return (actions: actions, states: fwd.states);
+  }
+
+  ({String? mismatchReason, _SolvedBranch? branch}) _finalizeBranch(
+    _BranchContext ctx,
+    _TrimOutcome best,
+  ) {
+    final finalActions = _maybeInsertNaps(
+      ctx.input,
+      ctx.slots,
+      ctx.frozen,
+      best.actions,
+      best.states,
+      ctx.initState,
+      ctx.budget,
+    );
+    final finalDoses = _dosesWithoutSleep(best.doses, finalActions);
+    final firstSim = _forwardSimulate(
+      ctx.osc,
+      ctx.gates,
+      ctx.baseline,
+      ctx.slots,
+      finalActions,
+      finalDoses,
+      ctx.initState,
+      ctx.sigma0,
+    );
+    if (_hasAmplitudeAbort(firstSim.states)) {
+      return (mismatchReason: _amplitudeAbortReason, branch: null);
+    }
+    final caffeine = _applyFinalCaffeine(ctx, finalActions, finalDoses, firstSim.states);
+    if (caffeine.mismatchReason != null) {
+      return (mismatchReason: caffeine.mismatchReason, branch: null);
+    }
+    final melErr = _frozenMelatoninSleepMismatch(ctx.slots, ctx.frozen, finalActions);
     if (melErr != null) {
       return (mismatchReason: melErr, branch: null);
     }
     final blocks = _assembleBlocks(
-      input,
-      gates,
-      slots,
-      frozen,
+      ctx.input,
+      ctx.gates,
+      ctx.slots,
+      ctx.frozen,
       finalActions,
-      bestDoses!,
-      bestStates,
-      targetAngles,
-      targetDeltaPhi,
-      mode,
-      turnaround,
+      finalDoses,
+      caffeine.states,
+      ctx.targetAngles,
+      ctx.targetDeltaPhi,
+      ctx.mode,
+      ctx.turnaround,
+      caffeine.blocks,
     );
-    final checkpoints = _buildCheckpoints(slots, bestStates);
-    final strategy = mode == SolverTargetMode.homeAnchor
-        ? Strategy.quickTurnaroundAnchor
-        : shiftStrategyForDeltaPhi(targetDeltaPhi);
-
     return (
       mismatchReason: null,
       branch: _SolvedBranch(
-        objective: bestObj,
+        objective: best.objective,
         plan: PlanResult(
           blocks: blocks,
-          checkpoints: checkpoints,
-          strategy: strategy,
-          solvedDeltaPhiRad: targetDeltaPhi,
-          clinicalWarnings: gates.warnings,
+          checkpoints: _buildCheckpoints(ctx.slots, caffeine.states),
+          strategy: _strategyFor(ctx.mode, ctx.targetDeltaPhi),
+          solvedDeltaPhiRad: ctx.targetDeltaPhi,
+          clinicalWarnings: ctx.gates.warnings,
         ),
       ),
     );
   }
+
+  List<double> _dosesWithoutSleep(List<double> doses, List<ActionType> actions) {
+    final result = List<double>.of(doses);
+    for (var i = 0; i < result.length; i++) {
+      if (actions[i] == ActionType.sleep || actions[i] == ActionType.nap) {
+        result[i] = 0;
+      }
+    }
+    return result;
+  }
+
+  ({List<EngineState> states, List<ActionBlock> blocks, String? mismatchReason})
+  _applyFinalCaffeine(
+    _BranchContext ctx,
+    List<ActionType> actions,
+    List<double> doses,
+    List<EngineState> states,
+  ) {
+    if (!ctx.input.profile.useCaffeine) {
+      return (states: states, blocks: const [], mismatchReason: null);
+    }
+    final cores = PostPass.coreSleepWindows(
+      actions: actions,
+      slotStartsMs: [for (final s in ctx.slots) s.startMs],
+    );
+    final cutoffs = _buildCaffeineCutoffs(
+      ctx.input,
+      ctx.slots,
+      cores,
+      ctx.frozen.boundaryMs,
+      ctx.targetDeltaPhi,
+      ctx.mode,
+      ctx.turnaround,
+    );
+    final scheduled = _scheduleCaffeine(
+      ctx.input,
+      ctx.gates,
+      ctx.slots,
+      actions,
+      states,
+      cores,
+      cutoffs.cutoffs,
+      ctx.frozen.boundaryMs,
+    );
+    final blocks = [...cutoffs.blocks, ...scheduled.blocks];
+    if (!scheduled.doses.any((dose) => dose > 0)) {
+      return (states: states, blocks: blocks, mismatchReason: null);
+    }
+    final sim = _forwardSimulate(
+      ctx.osc,
+      ctx.gates,
+      ctx.baseline,
+      ctx.slots,
+      actions,
+      doses,
+      ctx.initState,
+      ctx.sigma0,
+      caffeineDoses: scheduled.doses,
+      metabolism: ctx.input.profile.caffeineMetabolism,
+      bodyWeightKg: ctx.input.profile.bodyWeightKg,
+    );
+    if (_hasAmplitudeAbort(sim.states)) {
+      return (states: states, blocks: blocks, mismatchReason: _amplitudeAbortReason);
+    }
+    return (states: sim.states, blocks: blocks, mismatchReason: null);
+  }
+
+  Strategy _strategyFor(SolverTargetMode mode, double targetDeltaPhi) =>
+      mode == SolverTargetMode.homeAnchor
+      ? Strategy.quickTurnaroundAnchor
+      : shiftStrategyForDeltaPhi(targetDeltaPhi);
 
   List<ActionType> _smoothProtectedPipeline(
     List<ActionType> actions,
@@ -555,6 +799,7 @@ class HierarchicalCircadianSolver {
 
   String? _verifyFrozenSleepPolicy(
     SolverInput input,
+    ClinicalGateResult gates,
     List<_Stage0Slot> slots,
     _FrozenData frozen,
     SleepBudget budget,
@@ -568,6 +813,7 @@ class HierarchicalCircadianSolver {
       final slotErr = _frozenSlotViolation(
         act,
         input,
+        gates,
         slots[i],
         budget,
         targetDeltaPhi,
@@ -588,12 +834,19 @@ class HierarchicalCircadianSolver {
   String? _frozenSlotViolation(
     ActionType act,
     SolverInput input,
+    ClinicalGateResult gates,
     _Stage0Slot slot,
     SleepBudget budget,
     double targetDeltaPhi,
     SolverTargetMode mode,
     TurnaroundShape? turnaround,
   ) {
+    if (act == ActionType.nap && !input.profile.useNaps) {
+      return 'frozen NAP conflicts with useNaps=false at ${slot.startMs}';
+    }
+    if (act == ActionType.seekLight && !gates.photicEntrainmentEnabled) {
+      return 'frozen SEEK_LIGHT conflicts with lightPerception=false at ${slot.startMs}';
+    }
     if (act == ActionType.sleep &&
         !_frozenSleepSlotOk(input, slot, budget, targetDeltaPhi, mode, turnaround)) {
       return 'frozen SLEEP violates sleep policy at ${slot.startMs}';
@@ -731,13 +984,15 @@ class HierarchicalCircadianSolver {
     _FrozenData frozen,
     List<ActionType> actions,
     List<EngineState> states,
+    EngineState initState,
     SleepBudget budget,
   ) {
     if (!input.profile.useNaps) {
       return actions;
     }
     final contexts = [for (final s in slots) s.feas.env];
-    final sAtStart = [for (final st in states) st.s];
+    // states[i] is the state AFTER slot i; nap eligibility needs slot-start S.
+    final sAtStart = [initState.s, for (var i = 0; i + 1 < states.length; i++) states[i].s];
     final sleepBlocked = <int>{
       for (var i = 0; i < slots.length; i++)
         if (slots[i].anchorWake) i,
@@ -763,20 +1018,51 @@ class HierarchicalCircadianSolver {
     List<ActionType> actions,
     List<double> doses,
     EngineState initState,
-    double sigma0,
-  ) {
+    double sigma0, {
+    List<double> caffeineDoses = const [],
+    CaffeineMetabolism metabolism = CaffeineMetabolism.normal,
+    double bodyWeightKg = 70,
+  }) {
     final states = <EngineState>[];
     var cur = initState;
     var wasLongSleep = false;
     var sleepRun = 0;
+    final originMs = slots.first.startMs;
+    final caffeineEvents = <CaffeineDose>[
+      for (var i = 0; i < caffeineDoses.length && i < slots.length; i++)
+        if (caffeineDoses[i] > 0)
+          CaffeineDose(atH: (slots[i].startMs - originMs) / _hourMs, mg: caffeineDoses[i]),
+    ];
     for (var i = 0; i < slots.length; i++) {
       final act = actions[i];
       final asleep = act == ActionType.sleep || act == ActionType.nap;
       sleepRun = asleep ? sleepRun + 1 : 0;
       final justWokeLong = !asleep && wasLongSleep;
       final effLux = _effectiveLuxFor(act, slots[i], gates, baseline, asleep);
-      cur = _advanceSlotPhysics(osc, cur, effLux, doses[i], asleep, justWokeLong);
-      final daysElapsed = (slots[i].startMs - slots.first.startMs) / _dayMs;
+      final t0H = (slots[i].startMs - originMs) / _hourMs;
+      cur = cur.copyWith(
+        caffeineMgL: caffeineEvents.isEmpty
+            ? 0
+            : SleepCaffeine.concentrationAt(
+                doses: caffeineEvents,
+                atH: t0H,
+                metabolism: metabolism,
+                bodyWeightKg: bodyWeightKg,
+              ),
+      );
+      cur = _advanceSlotPhysics(
+        osc,
+        cur,
+        effLux,
+        doses[i],
+        asleep,
+        justWokeLong,
+        caffeineEvents: caffeineEvents,
+        t0H: t0H,
+        metabolism: metabolism,
+        bodyWeightKg: bodyWeightKg,
+      );
+      final daysElapsed = (slots[i].startMs - originMs) / _dayMs;
       cur = cur.copyWith(
         phaseSigmaH: math.sqrt(sigma0 * sigma0 + _sigmaDiffusionH2PerDay * daysElapsed),
       );
@@ -792,8 +1078,12 @@ class HierarchicalCircadianSolver {
     double effLux,
     double doseMg,
     bool asleep,
-    bool justWokeLong,
-  ) {
+    bool justWokeLong, {
+    List<CaffeineDose> caffeineEvents = const [],
+    double t0H = 0,
+    CaffeineMetabolism metabolism = CaffeineMetabolism.normal,
+    double bodyWeightKg = 70,
+  }) {
     var cur = start;
     for (var s = 0; s < _subStepsPerSlot; s++) {
       final drive = CircadianOscillator.lightDrive(cur, effLux);
@@ -811,13 +1101,30 @@ class HierarchicalCircadianSolver {
         asleep: asleep,
       );
       cur = cur.copyWith(
-        s: SleepCaffeine.advanceSModulated(cur.s, asleep, _subStepH, oscX: cur.x),
+        s: SleepCaffeine.advanceSModulated(
+          cur.s,
+          asleep,
+          _subStepH,
+          oscX: cur.x,
+          caffeineMgL: cur.caffeineMgL,
+        ),
         sleepInertiaW: SleepCaffeine.advanceSleepInertia(
           cur.sleepInertiaW,
           asleep: asleep,
           justWokeFromLongSleep: justWokeLong && s == 0,
           dtH: _subStepH,
         ),
+      );
+      final tH = t0H + (s + 1) * _subStepH;
+      cur = cur.copyWith(
+        caffeineMgL: caffeineEvents.isEmpty
+            ? 0
+            : SleepCaffeine.concentrationAt(
+                doses: caffeineEvents,
+                atH: tH,
+                metabolism: metabolism,
+                bodyWeightKg: bodyWeightKg,
+              ),
       );
     }
     return cur;
@@ -984,6 +1291,99 @@ class HierarchicalCircadianSolver {
     return ActionType.neutral;
   }
 
+  /// Age >= 60 guidance: extend SEEK_LIGHT runs by [ClinicalGateResult.photicDurationMultiplier]
+  /// (1.35x) into adjacent unblocked neutral bright-light slots.
+  void _extendSeekLightForAge(
+    List<ActionType> actions,
+    List<_Stage0Slot> slots,
+    _FrozenData frozen,
+    List<bool> protected,
+    ClinicalGateResult gates,
+  ) {
+    final mult = gates.photicDurationMultiplier;
+    if (mult <= 1.0) {
+      return;
+    }
+    var i = frozen.count;
+    while (i < actions.length) {
+      if (actions[i] != ActionType.seekLight) {
+        i++;
+        continue;
+      }
+      final end = _seekRunEnd(actions, i);
+      final extra = ((end - i) * (mult - 1.0)).ceil();
+      final grown = _growSeekRun(
+        actions,
+        slots,
+        frozen.count,
+        protected,
+        start: i,
+        end: end,
+        extra: extra,
+      );
+      i = grown.end;
+    }
+  }
+
+  int _seekRunEnd(List<ActionType> actions, int start) {
+    var end = start + 1;
+    while (end < actions.length && actions[end] == ActionType.seekLight) {
+      end++;
+    }
+    return end;
+  }
+
+  ({int start, int end}) _growSeekRun(
+    List<ActionType> actions,
+    List<_Stage0Slot> slots,
+    int frozenCount,
+    List<bool> protected, {
+    required int start,
+    required int end,
+    required int extra,
+  }) {
+    var s = start;
+    var e = end;
+    var remaining = extra;
+    while (remaining > 0) {
+      if (_canExtendSeekRight(actions, slots, protected, e)) {
+        actions[e] = ActionType.seekLight;
+        e++;
+        remaining--;
+      } else if (_canExtendSeekLeft(actions, slots, frozenCount, protected, s)) {
+        s--;
+        actions[s] = ActionType.seekLight;
+        remaining--;
+      } else {
+        break;
+      }
+    }
+    return (start: s, end: e);
+  }
+
+  bool _canExtendSeekRight(
+    List<ActionType> actions,
+    List<_Stage0Slot> slots,
+    List<bool> protected,
+    int index,
+  ) =>
+      index < actions.length &&
+      actions[index] == ActionType.neutral &&
+      slots[index].feas.canBrightLight &&
+      !protected[index];
+
+  bool _canExtendSeekLeft(
+    List<ActionType> actions,
+    List<_Stage0Slot> slots,
+    int frozenCount,
+    List<bool> protected,
+    int index,
+  ) =>
+      index - 1 >= frozenCount &&
+      actions[index - 1] == ActionType.neutral &&
+      slots[index - 1].feas.canBrightLight &&
+      !protected[index - 1];
+
   void _enforceHysteresis(
     List<ActionType> actions,
     List<_Stage0Slot> slots,
@@ -1103,6 +1503,7 @@ class HierarchicalCircadianSolver {
     List<ActionType> actions,
     List<EngineState> states,
     List<double> targetAngles,
+    double targetDeltaPhi,
   ) {
     final doses = List<double>.filled(slots.length, 0);
     for (var i = 0; i < frozen.count; i++) {
@@ -1121,8 +1522,17 @@ class HierarchicalCircadianSolver {
         lastDoseMs = slots[i].startMs;
       }
     }
+    final isAdvanceShift = targetDeltaPhi <= 0;
     for (var i = frozen.count; i < slots.length; i++) {
-      final dose = _melatoninDoseAt(slots[i], states[i], targetAngles[i], cores, lastDoseMs);
+      final dose = _melatoninDoseAt(
+        slots[i],
+        states[i],
+        targetAngles[i],
+        actions[i],
+        cores,
+        lastDoseMs,
+        isAdvanceShift,
+      );
       if (dose > 0) {
         doses[i] = dose;
         lastDoseMs = slots[i].startMs;
@@ -1135,10 +1545,16 @@ class HierarchicalCircadianSolver {
     _Stage0Slot slot,
     EngineState state,
     double targetAngle,
+    ActionType action,
     List<CoreSleepWindow> cores,
     int? lastDoseMs,
+    bool isAdvanceShift,
   ) {
     if (!slot.feas.canMelatonin) {
+      return 0;
+    }
+    // Doses are only actionable while awake; never place one inside SLEEP/NAP.
+    if (action == ActionType.sleep || action == ActionType.nap) {
       return 0;
     }
     if (lastDoseMs != null && slot.startMs - lastDoseMs < _dayMs) {
@@ -1148,15 +1564,23 @@ class HierarchicalCircadianSolver {
     if (signedErr.abs() < math.pi / 12.0) {
       return 0;
     }
-    final hUntilCbt = ((state.phaseRad - math.pi) % (2 * math.pi)) * 24.0 / (2 * math.pi);
-    final isAdvance = signedErr > 0;
-    final targetH = isAdvance ? 10.5 : 22.5;
+    final nextCore = _nextCoreMs(cores, slot.startMs);
+    final nearSleep = nextCore != null && (nextCore - slot.startMs) <= _hourMs;
+    if (!isAdvanceShift) {
+      // Westward/delay: soporific-only at bedtime; no morning or pre-wake dose.
+      return nearSleep ? 3.0 : 0;
+    }
+    if (nearSleep) {
+      // Combined mode: 0.5-3 mg 30-60 min pre-bedtime (3 mg when close).
+      return 3;
+    }
+    final hUntilCbt = ((state.phaseRad - math.pi) % (2 * math.pi)) * 24 / (2 * math.pi);
+    // Chronobiotic mode: 0.5 mg IR at DLMO - 3.5 h (DLMO ~7 h before CBTmin).
+    const targetH = 10.5;
     if (_circDistH(hUntilCbt * math.pi / 12.0, targetH * math.pi / 12.0) > 0.25) {
       return 0;
     }
-    final nextCore = _nextCoreMs(cores, slot.startMs);
-    final nearSleep = nextCore != null && (nextCore - slot.startMs) <= 2 * _hourMs;
-    return nearSleep ? 3.0 : 0.5;
+    return 0.5;
   }
 
   double _signedAngleDiff(double a, double b) {
@@ -1187,6 +1611,7 @@ class HierarchicalCircadianSolver {
     double targetDeltaPhi,
     SolverTargetMode mode,
     TurnaroundShape? turnaround,
+    List<ActionBlock> caffeineBlocks,
   ) {
     final blocks = <ActionBlock>[];
     var i = 0;
@@ -1205,23 +1630,22 @@ class HierarchicalCircadianSolver {
       _addFrozenOverlays(blocks, input, frozen.boundaryMs);
     }
     _addPeakFatigueBlocks(blocks, slots, actions, states, frozen.boundaryMs);
-    _addMelatoninBlockList(blocks, slots, doses, actions, states, targetAngles, frozen.boundaryMs);
-    _addCaffeineOverlaysAndCutoffs(
-      input,
-      gates,
+    _addMelatoninBlockList(
       blocks,
       slots,
+      doses,
       actions,
       states,
+      targetAngles,
       targetDeltaPhi,
-      mode,
-      turnaround,
       frozen.boundaryMs,
     );
-    blocks.sort((a, b) {
-      final cmp = a.startUtcMs.compareTo(b.startUtcMs);
-      return cmp != 0 ? cmp : a.priority.compareTo(b.priority);
-    });
+    blocks
+      ..addAll(caffeineBlocks)
+      ..sort((a, b) {
+        final cmp = a.startUtcMs.compareTo(b.startUtcMs);
+        return cmp != 0 ? cmp : a.priority.compareTo(b.priority);
+      });
     return blocks;
   }
 
@@ -1247,6 +1671,7 @@ class HierarchicalCircadianSolver {
       luxMin = math.min(luxMin, lo);
       luxMax = math.max(luxMax, hi);
     }
+    final slotCount = endIdx - startIdx;
     return ActionBlock(
       startUtcMs: slots[startIdx].startMs,
       endUtcMs: slots[endIdx - 1].startMs + _slotMs,
@@ -1256,6 +1681,9 @@ class HierarchicalCircadianSolver {
       targetLuxMin: luxMin,
       targetLuxMax: luxMax,
       eyewearMode: _eyewearFor(act, env),
+      napTier: act == ActionType.nap
+          ? (slotCount >= PostPass.recoveryNapSlots ? NapTier.recovery75Min : NapTier.power15Min)
+          : null,
     );
   }
 
@@ -1318,7 +1746,11 @@ class HierarchicalCircadianSolver {
         xc: states[i].xc,
         sleepInertiaW: states[i].sleepInertiaW,
       );
-      final isFatigued = awake && baseA < SleepCaffeine.criticalAlertnessThreshold;
+      final effA = SleepCaffeine.effectiveAlertness(
+        baseAlertnessValue: baseA,
+        caffeineMgL: states[i].caffeineMgL,
+      );
+      final isFatigued = awake && effA < SleepCaffeine.criticalAlertnessThreshold;
       if (startIdx != -1 && (!isFatigued || slots[i].feas.env != slots[startIdx].feas.env)) {
         _emitPeakFatigue(blocks, slots, startIdx, i - 1);
         startIdx = -1;
@@ -1352,15 +1784,26 @@ class HierarchicalCircadianSolver {
     List<ActionType> actions,
     List<EngineState> states,
     List<double> targetAngles,
+    double targetDeltaPhi,
     int boundaryMs,
   ) {
     final cores = PostPass.coreSleepWindows(
       actions: actions,
       slotStartsMs: [for (final s in slots) s.startMs],
     );
+    final isAdvanceShift = targetDeltaPhi <= 0;
     for (var i = 0; i < slots.length; i++) {
       if (doses[i] > 0 && slots[i].startMs >= boundaryMs) {
-        blocks.add(_buildMelatoninBlock(slots[i], doses[i], cores, states[i], targetAngles[i]));
+        blocks.add(
+          _buildMelatoninBlock(
+            slots[i],
+            doses[i],
+            cores,
+            states[i],
+            targetAngles[i],
+            isAdvanceShift,
+          ),
+        );
       }
     }
   }
@@ -1371,14 +1814,14 @@ class HierarchicalCircadianSolver {
     List<CoreSleepWindow> cores,
     EngineState state,
     double targetAngle,
+    bool isAdvanceShift,
   ) {
     final nextCore = _nextCoreMs(cores, slot.startMs);
-    final nearSleep = nextCore != null && (nextCore - slot.startMs) <= 2 * _hourMs;
-    final isAdvance = _signedAngleDiff(state.phaseRad, targetAngle) > 0;
-    final mode = isAdvance
+    final nearSleep = nextCore != null && (nextCore - slot.startMs) <= _hourMs;
+    final mode = isAdvanceShift
         ? (nearSleep ? MelatoninMode.combined : MelatoninMode.chronobiotic)
-        : (nearSleep ? MelatoninMode.soporific : MelatoninMode.chronobiotic);
-    final effDose = nearSleep ? doseMg : 0.5;
+        : MelatoninMode.soporific;
+    final effDose = nearSleep ? doseMg.clamp(0.5, 3.0) : 0.5;
     return ActionBlock(
       startUtcMs: slot.startMs,
       endUtcMs: slot.startMs,
@@ -1392,37 +1835,117 @@ class HierarchicalCircadianSolver {
     );
   }
 
-  void _addCaffeineOverlaysAndCutoffs(
+  ({Map<int, int> cutoffs, List<ActionBlock> blocks}) _buildCaffeineCutoffs(
     SolverInput input,
-    ClinicalGateResult gates,
-    List<ActionBlock> blocks,
     List<_Stage0Slot> slots,
-    List<ActionType> actions,
-    List<EngineState> states,
+    List<CoreSleepWindow> cores,
+    int boundaryMs,
     double targetDeltaPhi,
     SolverTargetMode mode,
     TurnaroundShape? turnaround,
+  ) {
+    final cutoffs = <int, int>{};
+    final blocks = <ActionBlock>[];
+    final cutoffH = _baseCaffeineCutoffH(input);
+    final baseline = estimateBaselinePhase(input.profile);
+    for (final core in cores) {
+      var rawCutoffMs = core.startMs - (cutoffH * _hourMs).round();
+      if (_isEastwardAt(input, core.startMs, targetDeltaPhi, mode, turnaround)) {
+        rawCutoffMs = math.min(
+          rawCutoffMs,
+          _eastwardDlmoCutoffMs(input, core.startMs, baseline, targetDeltaPhi, mode, turnaround),
+        );
+      }
+      final aligned = math.max(slots.first.startMs, (rawCutoffMs ~/ _slotMs) * _slotMs);
+      cutoffs[core.startMs] = aligned;
+      final block = _caffeineCutoffBlock(aligned, boundaryMs, slots);
+      if (block != null) {
+        blocks.add(block);
+      }
+    }
+    return (cutoffs: cutoffs, blocks: blocks);
+  }
+
+  double _baseCaffeineCutoffH(SolverInput input) {
+    final doseMg = SleepCaffeine.recommendedDoseMg(input.profile.bodyWeightKg);
+    final cutoffH = SleepCaffeine.fr13CutoffH(
+      doseMg: doseMg,
+      metabolism: input.profile.caffeineMetabolism,
+      bodyWeightKg: input.profile.bodyWeightKg,
+    );
+    final cypOrPregnancy =
+        input.profile.caffeineMetabolism == CaffeineMetabolism.cyp1a2Inhibited ||
+        input.profile.caffeineMetabolism == CaffeineMetabolism.pregnancy ||
+        input.profile.clinicalScreen.pregnantOrNursing;
+    return cypOrPregnancy ? math.max(cutoffH, 12) : cutoffH;
+  }
+
+  bool _isEastwardAt(
+    SolverInput input,
+    int coreMs,
+    double targetDeltaPhi,
+    SolverTargetMode mode,
+    TurnaroundShape? turnaround,
+  ) {
+    final deltaSlope =
+        _targetDeltaAtMs(input, coreMs, targetDeltaPhi, mode, turnaround) -
+        _targetDeltaAtMs(input, coreMs - _dayMs, targetDeltaPhi, mode, turnaround);
+    return deltaSlope < -1e-4 || (mode == SolverTargetMode.finalDestination && targetDeltaPhi < 0);
+  }
+
+  int _eastwardDlmoCutoffMs(
+    SolverInput input,
+    int coreMs,
+    BaselinePhaseEstimate baseline,
+    double targetDeltaPhi,
+    SolverTargetMode mode,
+    TurnaroundShape? turnaround,
+  ) {
+    final deltaH =
+        _targetDeltaAtMs(input, coreMs, targetDeltaPhi, mode, turnaround) * 12.0 / math.pi;
+    final homeOffsetMin = input.legs.first.depTzOffsetMin;
+    final coreHomeLocalH = _mod24((coreMs + homeOffsetMin * 60000) / _hourMs);
+    final dlmoHomeLocalH = _mod24(baseline.dlmo0H + deltaH);
+    final diffH = _wrapHourDiff(dlmoHomeLocalH - coreHomeLocalH);
+    final dlmoMs = coreMs + (diffH * _hourMs).round();
+    return dlmoMs - 5 * _hourMs;
+  }
+
+  double _wrapHourDiff(double hours) {
+    if (hours > 12) return hours - 24;
+    if (hours < -12) return hours + 24;
+    return hours;
+  }
+
+  ActionBlock? _caffeineCutoffBlock(int aligned, int boundaryMs, List<_Stage0Slot> slots) {
+    if (aligned < boundaryMs) {
+      return null;
+    }
+    final idx = ((aligned - slots.first.startMs) ~/ _slotMs).clamp(0, slots.length - 1);
+    return ActionBlock(
+      startUtcMs: aligned,
+      endUtcMs: aligned,
+      type: ActionType.caffeineCutoff,
+      contextEnv: slots[idx].feas.env,
+      guidanceCode: caffeineCutoffGuidance,
+      priority: 2,
+    );
+  }
+
+  ({List<double> doses, List<ActionBlock> blocks}) _scheduleCaffeine(
+    SolverInput input,
+    ClinicalGateResult gates,
+    List<_Stage0Slot> slots,
+    List<ActionType> actions,
+    List<EngineState> states,
+    List<CoreSleepWindow> cores,
+    Map<int, int> cutoffs,
     int boundaryMs,
   ) {
-    if (!input.profile.useCaffeine) {
-      return;
-    }
-    final cores = PostPass.coreSleepWindows(
-      actions: actions,
-      slotStartsMs: [for (final s in slots) s.startMs],
-    );
-    final cutoffs = _emitCaffeineCutoffs(
-      input,
-      blocks,
-      slots,
-      cores,
-      boundaryMs,
-      targetDeltaPhi,
-      mode,
-      turnaround,
-    );
+    final doses = List<double>.filled(slots.length, 0);
+    final blocks = <ActionBlock>[];
     final doseMg = SleepCaffeine.recommendedDoseMg(input.profile.bodyWeightKg);
-    final history = _seedFrozenCaffeineHistory(blocks, doseMg, boundaryMs);
+    final history = _seedFrozenCaffeineHistory(input, doseMg, boundaryMs);
     var lastDoseMs = history.isEmpty ? -_dayMs : history.last.ms;
     for (var i = 0; i < slots.length; i++) {
       final tMs = slots[i].startMs;
@@ -1441,6 +1964,7 @@ class HierarchicalCircadianSolver {
         sleepInertiaW: states[i].sleepInertiaW,
       );
       if (baseA < SleepCaffeine.targetAlertnessThreshold && tMs - lastDoseMs >= 2 * _hourMs) {
+        doses[i] = doseMg;
         blocks.add(
           ActionBlock(
             startUtcMs: tMs,
@@ -1457,15 +1981,20 @@ class HierarchicalCircadianSolver {
         lastDoseMs = tMs;
       }
     }
+    return (doses: doses, blocks: blocks);
   }
 
   List<({int ms, double mg})> _seedFrozenCaffeineHistory(
-    List<ActionBlock> blocks,
+    SolverInput input,
     double fallbackDose,
     int boundaryMs,
   ) {
     final history = <({int ms, double mg})>[];
-    for (final b in blocks) {
+    final prior = input.priorPlan;
+    if (!input.replanFromNow || prior == null) {
+      return history;
+    }
+    for (final b in prior.blocks) {
       if (b.type == ActionType.caffeineOk && b.startUtcMs < boundaryMs) {
         final mg = b.doseMgMax ?? b.doseMgMin ?? fallbackDose;
         for (var t = b.startUtcMs; t < b.endUtcMs && t < boundaryMs; t += 2 * _hourMs) {
@@ -1477,48 +2006,9 @@ class HierarchicalCircadianSolver {
     return history;
   }
 
-  Map<int, int> _emitCaffeineCutoffs(
-    SolverInput input,
-    List<ActionBlock> blocks,
-    List<_Stage0Slot> slots,
-    List<CoreSleepWindow> cores,
-    int boundaryMs,
-    double targetDeltaPhi,
-    SolverTargetMode mode,
-    TurnaroundShape? turnaround,
-  ) {
-    final cutoffs = <int, int>{};
-    final cutoffH = SleepCaffeine.fr13CutoffH(
-      doseMg: PostPass.caffeineReferenceDoseMg,
-      metabolism: input.profile.caffeineMetabolism,
-      bodyWeightKg: input.profile.bodyWeightKg,
-    );
-    for (final core in cores) {
-      final deltaSlope =
-          _targetDeltaAtMs(input, core.startMs, targetDeltaPhi, mode, turnaround) -
-          _targetDeltaAtMs(input, core.startMs - _dayMs, targetDeltaPhi, mode, turnaround);
-      final isEastward =
-          deltaSlope < -1e-4 || (mode == SolverTargetMode.finalDestination && targetDeltaPhi < 0);
-      // Eastward shifts add an extra 5h pre-DLMO (~12h pre-sleep) guard.
-      final effectiveLeadH = isEastward ? math.max(cutoffH, 12) : cutoffH;
-      final rawMs = core.startMs - (effectiveLeadH * _hourMs).round();
-      final aligned = math.max(slots.first.startMs, (rawMs ~/ _slotMs) * _slotMs);
-      cutoffs[core.startMs] = aligned;
-      if (aligned >= boundaryMs) {
-        final idx = ((aligned - slots.first.startMs) ~/ _slotMs).clamp(0, slots.length - 1);
-        blocks.add(
-          ActionBlock(
-            startUtcMs: aligned,
-            endUtcMs: aligned,
-            type: ActionType.caffeineCutoff,
-            contextEnv: slots[idx].feas.env,
-            guidanceCode: caffeineCutoffGuidance,
-            priority: 2,
-          ),
-        );
-      }
-    }
-    return cutoffs;
+  double _mod24(double h) {
+    final r = h % 24.0;
+    return r < 0 ? r + 24.0 : r;
   }
 
   bool _afterCutoff(int ms, List<CoreSleepWindow> cores, Map<int, int> cutoffs) {
@@ -1563,9 +2053,14 @@ class HierarchicalCircadianSolver {
     final startMs = slots.first.startMs;
     return [
       for (final slot in slots)
-        phi0 -
-            2.0 * math.pi * (slot.startMs - startMs) / _dayMs +
-            _targetDeltaAtMs(input, slot.startMs, deltaPhi, mode, turnaround),
+        () {
+          // states[i] is the state at the END of slot i, so compare it against
+          // the target evaluated at the same slot-end instant (no 15-min bias).
+          final tMs = slot.startMs + _slotMs;
+          return phi0 -
+              2.0 * math.pi * (tMs - startMs) / _dayMs +
+              _targetDeltaAtMs(input, tMs, deltaPhi, mode, turnaround);
+        }(),
     ];
   }
 
@@ -1584,18 +2079,37 @@ class HierarchicalCircadianSolver {
       input.legs.first.depUtcMs - preDays * _dayMs,
       effectiveHorizonStartMs(input),
     );
-    final rampEnd = input.legs.last.arrUtcMs + 2 * _dayMs;
-    if (mode == SolverTargetMode.shiftExcursion && turnaround != null) {
-      final upEnd = turnaround.outboundArrivalMs + 2 * _dayMs;
-      final up = ((tMs - shiftStart) / math.max(1, upEnd - shiftStart)).clamp(0, 1);
-      final down =
-          ((tMs - turnaround.returnDepartureMs) /
-                  math.max(1, rampEnd - turnaround.returnDepartureMs))
-              .clamp(0, 1);
-      return deltaPhi * (up - down);
+    final deltaH = deltaPhi.abs() * 12.0 / math.pi;
+    if (deltaH < 1e-9) {
+      return 0;
     }
-    final frac = ((tMs - shiftStart) / math.max(1, rampEnd - shiftStart)).clamp(0, 1);
-    return deltaPhi * frac;
+    final departureMs = input.legs.first.depUtcMs;
+    if (mode == SolverTargetMode.shiftExcursion && turnaround != null) {
+      final returnDep = turnaround.returnDepartureMs;
+      if (tMs <= returnDep) {
+        final upH = cumulativeAllowedShiftH(
+          tMs: tMs,
+          startMs: shiftStart,
+          departureMs: departureMs,
+        );
+        return deltaPhi * (upH / deltaH).clamp(0.0, 1.0);
+      }
+      final peakH = cumulativeAllowedShiftH(
+        tMs: returnDep,
+        startMs: shiftStart,
+        departureMs: departureMs,
+      );
+      final upPeak = (peakH / deltaH).clamp(0.0, 1.0);
+      final downH = cumulativeAllowedShiftH(tMs: tMs, startMs: returnDep, departureMs: returnDep);
+      final down = (downH / deltaH).clamp(0.0, upPeak);
+      return deltaPhi * (upPeak - down);
+    }
+    final allowedH = cumulativeAllowedShiftH(
+      tMs: tMs,
+      startMs: shiftStart,
+      departureMs: departureMs,
+    );
+    return deltaPhi * (allowedH / deltaH).clamp(0.0, 1.0);
   }
 
   double _ambientLuxFor(ActionType act, _Stage0Slot slot, ClinicalGateResult gates) {
@@ -1652,6 +2166,58 @@ class HierarchicalCircadianSolver {
     final norm = localMin < 0 ? localMin + 1440 : localMin;
     return norm >= 540 && norm < 1080;
   }
+}
+
+bool _hasAmplitudeAbort(List<EngineState> states) {
+  for (final state in states) {
+    if (state.r < _rMinAbort) {
+      return true;
+    }
+  }
+  return false;
+}
+
+const String _amplitudeAbortReason = 'oscillator amplitude below safety floor r_min=0.45';
+
+typedef _TrimOutcome = ({
+  double objective,
+  List<ActionType> actions,
+  List<double> doses,
+  List<EngineState> states,
+});
+
+class _BranchContext {
+  const new({
+    required this.input,
+    required this.gates,
+    required this.baseline,
+    required this.slots,
+    required this.frozen,
+    required this.budget,
+    required this.initState,
+    required this.osc,
+    required this.sigma0,
+    required this.targetAngles,
+    required this.targetDeltaPhi,
+    required this.mode,
+    required this.turnaround,
+    required this.seedDoses,
+  });
+
+  final SolverInput input;
+  final ClinicalGateResult gates;
+  final BaselinePhaseEstimate baseline;
+  final List<_Stage0Slot> slots;
+  final _FrozenData frozen;
+  final SleepBudget budget;
+  final EngineState initState;
+  final CircadianOscillator osc;
+  final double sigma0;
+  final List<double> targetAngles;
+  final double targetDeltaPhi;
+  final SolverTargetMode mode;
+  final TurnaroundShape? turnaround;
+  final List<double> seedDoses;
 }
 
 class _Stage0Slot {

@@ -86,6 +86,11 @@ class UserProfiles extends Table {
   IntColumn get caffeineSensitive =>
       integer().withDefault(const Constant(0)).check(caffeineSensitive.isIn(const [0, 1]))();
 
+  /// Explicit pregnancy/lactation safety flag (independent of caffeine
+  /// metabolism phenotype): suppresses melatonin and caps caffeine at 200 mg.
+  IntColumn get pregnantOrNursing =>
+      integer().withDefault(const Constant(0)).check(pregnantOrNursing.isIn(const [0, 1]))();
+
   IntColumn get defaultUseMelatonin =>
       integer().withDefault(const Constant(0)).check(defaultUseMelatonin.isIn(const [0, 1]))();
 
@@ -256,6 +261,19 @@ class ActionBlocks extends Table {
   RealColumn get doseMgMin => real().nullable()();
 
   RealColumn get doseMgMax => real().nullable()();
+
+  /// Clinical metadata emitted by the v1 solver (lens safety, melatonin dosing
+  /// mode, nap tier), persisted so the UI can render the exact prescription.
+  TextColumn get eyewearMode => text().nullable().check(
+    eyewearMode.isIn(const ['NONE', 'CAT3_DRIVING', 'AMBER_INDOOR_530NM', 'BLACKOUT_MASK']),
+  )();
+
+  TextColumn get melatoninMode => text().nullable().check(
+    melatoninMode.isIn(const ['CHRONOBIOTIC', 'COMBINED', 'SOPORIFIC']),
+  )();
+
+  TextColumn get napTier =>
+      text().nullable().check(napTier.isIn(const ['POWER_15_MIN', 'RECOVERY_75_MIN']))();
 
   TextColumn get contextEnv => text().check(
     contextEnv.isIn(const [
@@ -528,7 +546,7 @@ class AppDatabase extends _$AppDatabase {
   }
 
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 4;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -557,6 +575,7 @@ class AppDatabase extends _$AppDatabase {
               userProfiles.melatoninContraindicationsJson,
               userProfiles.lightPerception,
               userProfiles.caffeineSensitive,
+              userProfiles.pregnantOrNursing,
             ],
           ),
         );
@@ -572,7 +591,30 @@ class AppDatabase extends _$AppDatabase {
             ],
           ),
         );
-        await migrator.alterTable(TableMigration(actionBlocks));
+        await migrator.alterTable(
+          TableMigration(
+            actionBlocks,
+            newColumns: [
+              actionBlocks.eyewearMode,
+              actionBlocks.melatoninMode,
+              actionBlocks.napTier,
+            ],
+          ),
+        );
+      } else if (from < 4) {
+        await migrator.alterTable(
+          TableMigration(userProfiles, newColumns: [userProfiles.pregnantOrNursing]),
+        );
+        await migrator.alterTable(
+          TableMigration(
+            actionBlocks,
+            newColumns: [
+              actionBlocks.eyewearMode,
+              actionBlocks.melatoninMode,
+              actionBlocks.napTier,
+            ],
+          ),
+        );
       }
     },
     // No beforeOpen pragmas: foreign_keys/journal_mode pragmas are no-ops

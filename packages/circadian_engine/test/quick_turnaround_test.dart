@@ -8,8 +8,8 @@ const _hourMs = 3600000;
 
 const _permissiveSleepBudget = SleepBudget(
   targetSleepMin: 480,
-  maxContinuousSleepSlots: 19,
-  maxRolling24hSleepSlots: 20,
+  maxContinuousSleepSlots: 38,
+  maxRolling24hSleepSlots: 40,
 );
 
 int _ms(DateTime t) => t.millisecondsSinceEpoch;
@@ -510,10 +510,9 @@ void main() {
       final ev = compareQuickTurnaround(_input(_roundTrip(stayH: 48)));
       expect(ev.eligible, isTrue);
       expect(ev.anchorToShiftRatio, isNotNull);
-      expect(
-        ev.strategy,
-        ev.anchorToShiftRatio! < 0.85 ? Strategy.quickTurnaroundAnchor : Strategy.shiftDelay,
-      );
+      expect(ev.anchorToShiftRatio, lessThan(0.85));
+      expect(ev.strategy, Strategy.quickTurnaroundAnchor);
+      expect(ev.anchorMisalignmentTotal, lessThan(0.85 * ev.shiftMisalignmentTotal!));
     });
   });
 

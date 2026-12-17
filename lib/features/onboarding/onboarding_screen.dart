@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:circadian_engine/circadian_engine.dart' as eng;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -54,7 +55,7 @@ enum CaffeineMetabolismChoice {
   normal(dbValue: 'NORMAL', label: 'Normal'),
   slow(dbValue: 'SLOW', label: 'Slow'),
   cyp1a2Inhibited(dbValue: 'CYP1A2_INHIBITED', label: 'Oral contraceptives / CYP1A2'),
-  pregnancy(dbValue: 'PREGNANCY', label: 'Pregnancy');
+  pregnancy(dbValue: 'PREGNANCY', label: 'Pregnancy (caffeine 12 h)');
 
   new({required this.dbValue, required this.label});
 
@@ -117,6 +118,43 @@ String? _validateAge(String? value) {
 String? _validateSleepTime(String? value) =>
     _parseMinutes(value ?? '') == null ? 'Enter time as HH:mm (00:00-23:59)' : null;
 
+String? _validateWeight(String? value) {
+  final parsed = double.tryParse((value ?? '').trim());
+  if (parsed == null || !parsed.isFinite || parsed <= 0 || parsed > 500) {
+    return 'Body weight must be a positive number (kg)';
+  }
+  return null;
+}
+
+String? _validateHabitualCaffeine(String? value) {
+  final parsed = double.tryParse((value ?? '').trim());
+  if (parsed == null || !parsed.isFinite || parsed < 0) {
+    return 'Habitual caffeine must be 0 or more (mg)';
+  }
+  return null;
+}
+
+String? _validateMeq(String? value) {
+  final text = (value ?? '').trim();
+  if (text.isEmpty) {
+    return null;
+  }
+  final parsed = int.tryParse(text);
+  if (parsed == null || parsed < 16 || parsed > 86) {
+    return 'MEQ score must be between 16 and 86';
+  }
+  return null;
+}
+
+bool _hasContraindicationsJson(String jsonStr) {
+  try {
+    final decoded = jsonDecode(jsonStr);
+    return decoded is List && decoded.isNotEmpty;
+  } on Object {
+    return false;
+  }
+}
+
 bool _isUnder18Text(String text) {
   final age = int.tryParse(text.trim());
   return age != null && age < 18;
@@ -167,15 +205,14 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   final _caffeineController = TextEditingController(text: '0');
   final _sleepStartController = TextEditingController(text: '23:00');
   final _sleepEndController = TextEditingController(text: '07:00');
+  final _workSleepStartController = TextEditingController(text: '23:00');
+  final _workSleepEndController = TextEditingController(text: '07:00');
+  final _freeSleepStartController = TextEditingController(text: '23:00');
+  final _freeSleepEndController = TextEditingController(text: '07:00');
+  final _meqController = TextEditingController();
 
   String? _profileId;
   int? _melatoninConsentUtc;
-  int? _workSleepStartMin;
-  int? _workSleepEndMin;
-  int? _freeSleepStartMin;
-  int? _freeSleepEndMin;
-  int? _meqScore;
-  String _melatoninContraindicationsJson = '[]';
   ChronotypeChoice? _chronotype;
   SexChoice? _sex;
   CaffeineMetabolismChoice _caffeineMetabolism = CaffeineMetabolismChoice.normal;
@@ -187,15 +224,18 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   bool _bipolarHistory = false;
   bool _retinalDisease = false;
   bool _photosensitizingMeds = false;
+  bool _melatoninContraindications = false;
+  bool _pregnantOrNursing = false;
   bool _lightPerception = true;
   bool _caffeineSensitive = false;
-  double _bodyWeightKg = 70;
-  double _habitualCaffeineMg = 0;
   bool _chronotypeError = false;
   bool _sexError = false;
   bool _sleepWindowError = false;
+  bool _mctqWindowError = false;
   bool _profileLoaded = false;
   bool _profileLoadFailed = false;
+
+  bool get _melatoninBlocked => _pregnantOrNursing || _melatoninContraindications;
 
   @override
   void initState() {
@@ -210,6 +250,11 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     _caffeineController.dispose();
     _sleepStartController.dispose();
     _sleepEndController.dispose();
+    _workSleepStartController.dispose();
+    _workSleepEndController.dispose();
+    _freeSleepStartController.dispose();
+    _freeSleepEndController.dispose();
+    _meqController.dispose();
     super.dispose();
   }
 
@@ -236,6 +281,19 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
         _profileId = profile.id;
         _sleepStartController.text = _formatMinutes(profile.sleepStartMin);
         _sleepEndController.text = _formatMinutes(profile.sleepEndMin);
+        _workSleepStartController.text = _formatMinutes(
+          profile.workSleepStartMin ?? profile.sleepStartMin,
+        );
+        _workSleepEndController.text = _formatMinutes(
+          profile.workSleepEndMin ?? profile.sleepEndMin,
+        );
+        _freeSleepStartController.text = _formatMinutes(
+          profile.freeSleepStartMin ?? profile.sleepStartMin,
+        );
+        _freeSleepEndController.text = _formatMinutes(
+          profile.freeSleepEndMin ?? profile.sleepEndMin,
+        );
+        _meqController.text = profile.meqScore == null ? '' : '${profile.meqScore}';
         _chronotype = ChronotypeChoice.values.firstWhere((c) => c.dbValue == profile.chronotype);
         _sex = SexChoice.values.firstWhere((s) => s.dbValue == profile.sex);
         _ageController.text = '${profile.ageYears}';
@@ -248,16 +306,12 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
         _photosensitizingMeds = profile.photosensitizingMeds == 1;
         _lightPerception = profile.lightPerception == 1;
         _caffeineSensitive = profile.caffeineSensitive == 1;
-        _bodyWeightKg = profile.bodyWeightKg;
-        _habitualCaffeineMg = profile.habitualCaffeineMg;
+        _melatoninContraindications = _hasContraindicationsJson(
+          profile.melatoninContraindicationsJson,
+        );
+        _pregnantOrNursing = profile.pregnantOrNursing == 1;
         _weightController.text = '${profile.bodyWeightKg.round()}';
         _caffeineController.text = '${profile.habitualCaffeineMg.round()}';
-        _workSleepStartMin = profile.workSleepStartMin;
-        _workSleepEndMin = profile.workSleepEndMin;
-        _freeSleepStartMin = profile.freeSleepStartMin;
-        _freeSleepEndMin = profile.freeSleepEndMin;
-        _meqScore = profile.meqScore;
-        _melatoninContraindicationsJson = profile.melatoninContraindicationsJson;
         _useMelatonin = profile.defaultUseMelatonin == 1;
         _melatoninConsentUtc = profile.melatoninConsentUtc;
         _useCaffeine = profile.defaultUseCaffeine == 1;
@@ -333,7 +387,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   /// contraindication sheet must be acknowledged first, which stamps
   /// `_melatoninConsentUtc` for the next save. Declining leaves it off.
   Future<void> _onMelatoninToggle(bool value) async {
-    if (!value) {
+    if (!value || _melatoninBlocked) {
       setState(() => _useMelatonin = false);
       return;
     }
@@ -344,6 +398,24 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     if (await _obtainMelatoninConsent()) {
       setState(() => _useMelatonin = true);
     }
+  }
+
+  void _setPregnantOrNursing(bool value) {
+    setState(() {
+      _pregnantOrNursing = value;
+      if (value) {
+        _useMelatonin = false;
+      }
+    });
+  }
+
+  void _setMelatoninContraindication(bool value) {
+    setState(() {
+      _melatoninContraindications = value;
+      if (value) {
+        _useMelatonin = false;
+      }
+    });
   }
 
   Future<void> _save() async {
@@ -362,6 +434,16 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
       return;
     }
     _sleepWindowError = false;
+    final workSleepStartMin = _parseMinutes(_workSleepStartController.text)!;
+    final workSleepEndMin = _parseMinutes(_workSleepEndController.text)!;
+    final freeSleepStartMin = _parseMinutes(_freeSleepStartController.text)!;
+    final freeSleepEndMin = _parseMinutes(_freeSleepEndController.text)!;
+    if (!eng.isValidSleepWindow(workSleepStartMin, workSleepEndMin) ||
+        !eng.isValidSleepWindow(freeSleepStartMin, freeSleepEndMin)) {
+      setState(() => _mctqWindowError = true);
+      return;
+    }
+    _mctqWindowError = false;
     if (_chronotype == null) {
       setState(() => _chronotypeError = true);
       return;
@@ -369,6 +451,9 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     if (_sex == null) {
       setState(() => _sexError = true);
       return;
+    }
+    if (_melatoninBlocked) {
+      _useMelatonin = false;
     }
     // Save-time consent invariant (FR-12): melatonin must never persist
     // without a consent timestamp, however the ON state arose — toggle,
@@ -381,6 +466,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
         return;
       }
     }
+    final meqText = _meqController.text.trim();
     await ref
         .read(profileRepositoryProvider)
         .upsert(
@@ -398,20 +484,22 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
             defaultUsePreTravel: _usePreTravel,
             defaultUseNaps: _useNaps,
             displayTzMode: _displayTzMode.dbValue,
-            workSleepStartMin: _workSleepStartMin,
-            workSleepEndMin: _workSleepEndMin,
-            freeSleepStartMin: _freeSleepStartMin,
-            freeSleepEndMin: _freeSleepEndMin,
-            meqScore: _meqScore,
-            bodyWeightKg: double.tryParse(_weightController.text.trim()) ?? _bodyWeightKg,
-            habitualCaffeineMg:
-                double.tryParse(_caffeineController.text.trim()) ?? _habitualCaffeineMg,
+            workSleepStartMin: workSleepStartMin,
+            workSleepEndMin: workSleepEndMin,
+            freeSleepStartMin: freeSleepStartMin,
+            freeSleepEndMin: freeSleepEndMin,
+            meqScore: meqText.isEmpty ? null : int.parse(meqText),
+            bodyWeightKg: double.parse(_weightController.text.trim()),
+            habitualCaffeineMg: double.parse(_caffeineController.text.trim()),
             bipolarHistory: _bipolarHistory,
             retinalDisease: _retinalDisease,
             photosensitizingMeds: _photosensitizingMeds,
-            melatoninContraindicationsJson: _melatoninContraindicationsJson,
+            melatoninContraindicationsJson: _melatoninContraindications
+                ? '["clinical_contraindication"]'
+                : '[]',
             lightPerception: _lightPerception,
             caffeineSensitive: _caffeineSensitive,
+            pregnantOrNursing: _pregnantOrNursing,
           ),
         );
     if (!mounted) {
@@ -457,10 +545,15 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     required String label,
     required bool value,
     required ValueChanged<bool> onChanged,
+    bool enabled = true,
   }) {
     return Semantics(
       identifier: id,
-      child: SwitchListTile(title: Text(label), value: value, onChanged: onChanged),
+      child: SwitchListTile(
+        title: Text(label),
+        value: value,
+        onChanged: enabled ? onChanged : null,
+      ),
     );
   }
 
@@ -597,20 +690,78 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
             Semantics(
               identifier: 'onboarding_body_weight',
               child: TextFormField(
+                key: const ValueKey('onboarding_body_weight'),
                 controller: _weightController,
                 keyboardType: TextInputType.number,
                 decoration: const InputDecoration(labelText: 'Body weight (kg)'),
+                validator: _validateWeight,
               ),
             ),
             const SizedBox(height: 12),
             Semantics(
               identifier: 'onboarding_habitual_caffeine',
               child: TextFormField(
+                key: const ValueKey('onboarding_habitual_caffeine'),
                 controller: _caffeineController,
                 keyboardType: TextInputType.number,
                 decoration: const InputDecoration(labelText: 'Habitual daily caffeine (mg)'),
+                validator: _validateHabitualCaffeine,
               ),
             ),
+            Text(
+              'Workday and free-day sleep (MCTQ)',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            _sleepField(
+              label: 'Workday sleep start',
+              controller: _workSleepStartController,
+              semanticsId: 'onboarding_work_sleep_start',
+              pickerId: 'onboarding_work_sleep_start_picker',
+            ),
+            const SizedBox(height: 8),
+            _sleepField(
+              label: 'Workday sleep end',
+              controller: _workSleepEndController,
+              semanticsId: 'onboarding_work_sleep_end',
+              pickerId: 'onboarding_work_sleep_end_picker',
+            ),
+            const SizedBox(height: 8),
+            _sleepField(
+              label: 'Free-day sleep start',
+              controller: _freeSleepStartController,
+              semanticsId: 'onboarding_free_sleep_start',
+              pickerId: 'onboarding_free_sleep_start_picker',
+            ),
+            const SizedBox(height: 8),
+            _sleepField(
+              label: 'Free-day sleep end',
+              controller: _freeSleepEndController,
+              semanticsId: 'onboarding_free_sleep_end',
+              pickerId: 'onboarding_free_sleep_end_picker',
+            ),
+            if (_mctqWindowError)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Semantics(
+                  identifier: 'onboarding_mctq_window_error',
+                  child: Text(sleepWindowErrorText, style: errorStyle),
+                ),
+              ),
+            const SizedBox(height: 8),
+            Semantics(
+              identifier: 'onboarding_meq_score',
+              child: TextFormField(
+                key: const ValueKey('onboarding_meq_score'),
+                controller: _meqController,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'Morning-Eveningness Questionnaire score (optional, 16-86)',
+                ),
+                validator: _validateMeq,
+              ),
+            ),
+            const SizedBox(height: 12),
             const SizedBox(height: 24),
             _selector<ChronotypeChoice>(
               title: 'Chronotype',
@@ -650,7 +801,13 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
               selected: _caffeineMetabolism,
               idFor: (c) => 'caffeine_metabolism_${c.dbValue.toLowerCase()}',
               labelFor: (c) => c.label,
-              onSelect: (c) => setState(() => _caffeineMetabolism = c),
+              onSelect: (c) => setState(() {
+                _caffeineMetabolism = c;
+                if (c == CaffeineMetabolismChoice.pregnancy) {
+                  _pregnantOrNursing = true;
+                  _useMelatonin = false;
+                }
+              }),
             ),
             _selector<DisplayTzModeChoice>(
               title: 'Clock labels',
@@ -663,9 +820,18 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
             _toggleRow(
               id: 'melatonin_toggle',
               label: 'Melatonin',
-              value: _useMelatonin,
+              value: _useMelatonin && !_melatoninBlocked,
               onChanged: (value) => unawaited(_onMelatoninToggle(value)),
+              enabled: !_melatoninBlocked,
             ),
+            if (_melatoninBlocked)
+              const Padding(
+                padding: EdgeInsets.only(left: 16, bottom: 8),
+                child: Text(
+                  'Melatonin is disabled because of your clinical screen '
+                  '(pregnancy/nursing or a contraindication).',
+                ),
+              ),
             _toggleRow(
               id: 'caffeine_toggle',
               label: 'Caffeine guidance',
@@ -703,6 +869,20 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
               label: 'Photosensitizing medications',
               value: _photosensitizingMeds,
               onChanged: (value) => setState(() => _photosensitizingMeds = value),
+            ),
+            _toggleRow(
+              id: 'clinical_pregnant_nursing_toggle',
+              label: 'Pregnant or nursing (melatonin off; caffeine cap 200 mg/day)',
+              value: _pregnantOrNursing,
+              onChanged: _setPregnantOrNursing,
+            ),
+            _toggleRow(
+              id: 'clinical_melatonin_contraindications_toggle',
+              label:
+                  'Melatonin contraindication (fluvoxamine, warfarin, epilepsy, '
+                  'autoimmune/transplant therapy)',
+              value: _melatoninContraindications,
+              onChanged: _setMelatoninContraindication,
             ),
             _toggleRow(
               id: 'clinical_caffeine_sensitive_toggle',
