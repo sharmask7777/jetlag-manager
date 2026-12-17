@@ -168,7 +168,7 @@ Emergency bypass: `git commit --no-verify` / `git push --no-verify` (CI still en
 | :--- | :--- | :--- |
 | `.github/workflows/ci.yml` | PR, push to `main` | gate self-tests + `scripts/check.sh` (ubuntu, engine goldens split out), engine goldens (macos-15), Android debug APK, iOS simulator build (macos-latest), **Maestro smoke (android emulator)** |
 | `.github/workflows/e2e.yml` | nightly 06:00 UTC, manual | Android emulator: `integration_test` + Maestro smoke/full; iOS simulator on manual dispatch: `integration_test` + Maestro smoke/full |
-| `.github/workflows/release.yml` | push to `main`, push tag `v*.*.*`, manual dispatch | auto-tag + signed Android AAB + APK, signature verification, checksums, GitHub Release (see "Release signing & publishing") |
+| `.github/workflows/release.yml` | push to `main`, nightly 02:00 UTC, push tag `v*.*.*`, manual dispatch | nightly auto-version bump when `main` has unreleased commits, auto-tag + signed Android AAB + APK, signature verification, checksums, GitHub Release (see "Release signing & publishing") |
 
 Branch protection on `main` requires all five CI checks by exact name
 (`format / analyze / tests / coverage / complexity`, `engine goldens (macos)`,
@@ -209,27 +209,41 @@ How signing is wired:
 
 How a release is cut:
 
-1. Bump `version:` in `pubspec.yaml` as part of the PR (e.g. `1.1.0+3`). The tag
-   mapping is `vX.Y.Z` == pubspec `X.Y.Z+<build>` — the build number does not
-   appear in the tag. PR CI fails if that version's GitHub Release already
-   exists, so merges cannot silently skip a version bump.
-2. Merge the PR to `main`. `.github/workflows/release.yml` runs automatically,
-   resolves `vX.Y.Z` from pubspec, creates the tag at the merge commit if it
-   is missing, and publishes the release. If the release already exists for
-   the current version, the workflow succeeds as a no-op without rebuilding.
-3. The workflow (ubuntu, JDK 17, Flutter stable) decodes the keystore secret,
-   writes `key.properties`, builds `appbundle --release` + `apk --release`,
-   verifies the APK signature with `apksigner`, computes `SHA256SUMS.txt`,
-   and creates a GitHub Release for the tag attaching the `.aab`, `.apk` and
-   `SHA256SUMS.txt`. Pushing a matching `v*.*.*` tag manually still works as
-   an explicit rebuild/backfill (it fails fast if the tag does not match the
-   pubspec version name). A manual `workflow_dispatch` with `dry_run=true`
-   builds and verifies the same signed artifacts but only uploads them as
-   workflow artifacts — no tag or GitHub Release is created.
+1. Merge PRs to `main`; no manual version bump is required. `version:` in
+   `pubspec.yaml` tracks the latest release (`X.Y.Z+<build>`), and the tag
+   mapping is `vX.Y.Z` — the build number does not appear in the tag. If a PR
+   does bump `version:` ahead of the latest release, the `main` push publishes
+   that version immediately.
+2. Nightly at 02:00 UTC, `.github/workflows/release.yml` compares `main` with
+   the latest GitHub Release tag. With no unreleased commits it is a clean
+   no-op (no bump, tag, build or release). With new commits it derives the next
+   semver from conventional commit messages since that tag (`!:`/`BREAKING
+   CHANGE:` major, `feat:` minor, otherwise patch), increments the build
+   number, commits `chore(release): vX.Y.Z` to `main`, and publishes that
+   version. If `pubspec.yaml` is already ahead of the latest release (for
+   example after a failed build retry), the existing version is reused without
+   bumping twice. Manual dispatch supports `auto_bump=true` to run the same path
+   on demand.
+3. The workflow (ubuntu, JDK 17, Flutter stable) checks out the prepared
+   commit, decodes the keystore secret, writes `key.properties`, builds
+   `appbundle --release` + `apk --release`, verifies the APK signature with
+   `apksigner`, computes `SHA256SUMS.txt`, and creates the missing tag plus a
+   GitHub Release attaching the `.aab`, `.apk` and `SHA256SUMS.txt`. Pushing a
+   matching `v*.*.*` tag manually still works as an explicit rebuild/backfill
+   (it fails fast if the tag does not match the pubspec version name). A manual
+   `workflow_dispatch` with `dry_run=true` builds and verifies the same signed
+   artifacts but only uploads them as workflow artifacts — no tag or GitHub
+   Release is created.
+
+GitHub's built-in `GITHUB_TOKEN` cannot bypass protected `main`, so the nightly
+auto-bump commit requires a `RELEASE_TOKEN` secret: a fine-grained PAT owned by
+the repo admin with Contents read/write for this repository. The workflow uses
+it only to push the version bump commit/tag; if no bump commit is needed the
+secret is not required.
 
 GitHub Secrets (names only; values live in the backup below, never in the
 repo): `KEYSTORE_BASE64` (base64 of the `.jks`), `KEYSTORE_PASSWORD`,
-`KEY_ALIAS`, `KEY_PASSWORD`.
+`KEY_ALIAS`, `KEY_PASSWORD`, `RELEASE_TOKEN`.
 
 Backup duties (critical): the upload keystore and its passwords are backed up
 outside the repo in `~/jetlag-manager-release/` on the maintainer's machine
