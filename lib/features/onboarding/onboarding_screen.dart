@@ -739,6 +739,39 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                   child: Text(under18NoticeText, style: errorStyle),
                 ),
               ),
+            const SizedBox(height: 24),
+            _selector<ChronotypeChoice>(
+              title: 'Chronotype',
+              options: ChronotypeChoice.values,
+              selected: _chronotype,
+              idFor: (c) => 'chronotype_${c.dbValue.toLowerCase()}',
+              labelFor: (c) => c.label,
+              onSelect: (c) => setState(() {
+                _chronotype = c;
+                _chronotypeError = false;
+              }),
+            ),
+            if (_chronotypeError)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: Text('Select a chronotype', style: errorStyle),
+              ),
+            _selector<SexChoice>(
+              title: 'Sex',
+              options: SexChoice.values,
+              selected: _sex,
+              idFor: (s) => 'sex_${s.dbValue.toLowerCase()}',
+              labelFor: (s) => s.label,
+              onSelect: (s) => setState(() {
+                _sex = s;
+                _sexError = false;
+              }),
+            ),
+            if (_sexError)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: Text('Select a sex', style: errorStyle),
+              ),
             const SizedBox(height: 12),
             Semantics(
               identifier: 'onboarding_body_weight',
@@ -815,39 +848,6 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
               ),
             ),
             const SizedBox(height: 12),
-            const SizedBox(height: 24),
-            _selector<ChronotypeChoice>(
-              title: 'Chronotype',
-              options: ChronotypeChoice.values,
-              selected: _chronotype,
-              idFor: (c) => 'chronotype_${c.dbValue.toLowerCase()}',
-              labelFor: (c) => c.label,
-              onSelect: (c) => setState(() {
-                _chronotype = c;
-                _chronotypeError = false;
-              }),
-            ),
-            if (_chronotypeError)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 16),
-                child: Text('Select a chronotype', style: errorStyle),
-              ),
-            _selector<SexChoice>(
-              title: 'Sex',
-              options: SexChoice.values,
-              selected: _sex,
-              idFor: (s) => 'sex_${s.dbValue.toLowerCase()}',
-              labelFor: (s) => s.label,
-              onSelect: (s) => setState(() {
-                _sex = s;
-                _sexError = false;
-              }),
-            ),
-            if (_sexError)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 16),
-                child: Text('Select a sex', style: errorStyle),
-              ),
             _selector<CaffeineMetabolismChoice>(
               title: 'Caffeine metabolism',
               options: CaffeineMetabolismChoice.values,
