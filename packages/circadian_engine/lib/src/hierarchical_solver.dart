@@ -72,8 +72,82 @@ class HierarchicalCircadianSolver {
       return (mismatchReason: frozenOut.mismatchReason, plan: null);
     }
     final frozen = frozenOut.data!;
-
     final branches = _candidateBranches(input, mode, baseline, turnaround);
+    return _attemptSolve(
+      input: input,
+      mode: mode,
+      gates: gates,
+      baseline: baseline,
+      slots: slots,
+      frozen: frozen,
+      initState: init.state,
+      branches: branches,
+      turnaround: turnaround,
+      complianceConfirmed: confirmed,
+    );
+  }
+
+  ({String? mismatchReason, PlanResult? plan}) _attemptSolve({
+    required SolverInput input,
+    required SolverTargetMode mode,
+    required ClinicalGateResult gates,
+    required BaselinePhaseEstimate baseline,
+    required List<_Stage0Slot> slots,
+    required _FrozenData frozen,
+    required EngineState initState,
+    required List<double> branches,
+    required TurnaroundShape? turnaround,
+    required bool complianceConfirmed,
+  }) {
+    for (final converge in const [false, true]) {
+      final solved = _solveBranches(
+        input: input,
+        gates: gates,
+        baseline: baseline,
+        slots: slots,
+        frozen: frozen,
+        initState: initState,
+        branches: branches,
+        mode: mode,
+        turnaround: turnaround,
+        complianceConfirmed: complianceConfirmed,
+        convergeMelatoninDoses: converge,
+      );
+      final branch = solved.branch;
+      if (branch == null) {
+        if (!converge) continue;
+        return (mismatchReason: solved.mismatchReason, plan: null);
+      }
+      if (_validateAttempt(branch.plan, input, mode, converge)) {
+        return (mismatchReason: null, plan: branch.plan);
+      }
+    }
+    return (mismatchReason: null, plan: null);
+  }
+
+  bool _validateAttempt(PlanResult plan, SolverInput input, SolverTargetMode mode, bool converged) {
+    try {
+      validatePlanResult(plan, input, overrideMode: mode);
+      return true;
+    } on Object catch (error) {
+      if (error is! PlanInvariantError || converged) rethrow;
+      return false;
+    }
+  }
+
+  ({_SolvedBranch? branch, String? mismatchReason}) _solveBranches({
+    required SolverInput input,
+    required ClinicalGateResult gates,
+    required BaselinePhaseEstimate baseline,
+    required List<_Stage0Slot> slots,
+    required _FrozenData frozen,
+    required EngineState initState,
+    required List<double> branches,
+    required SolverTargetMode mode,
+    required TurnaroundShape? turnaround,
+    required bool complianceConfirmed,
+    required bool convergeMelatoninDoses,
+  }) {
     _SolvedBranch? best;
     String? lastMismatchReason;
     for (final branchDelta in branches) {
@@ -83,11 +157,12 @@ class HierarchicalCircadianSolver {
         baseline: baseline,
         slots: slots,
         frozen: frozen,
-        initState: init.state,
+        initState: initState,
         targetDeltaPhi: branchDelta,
         mode: mode,
         turnaround: turnaround,
-        complianceConfirmed: confirmed,
+        complianceConfirmed: complianceConfirmed,
+        convergeMelatoninDoses: convergeMelatoninDoses,
       );
       if (outcome.branch != null) {
         final candidate = outcome.branch!;
@@ -98,12 +173,7 @@ class HierarchicalCircadianSolver {
         lastMismatchReason = outcome.mismatchReason;
       }
     }
-    if (best == null) {
-      return (mismatchReason: lastMismatchReason, plan: null);
-    }
-    final plan = best.plan;
-    validatePlanResult(plan, input, overrideMode: mode);
-    return (mismatchReason: null, plan: plan);
+    return (branch: best, mismatchReason: lastMismatchReason);
   }
 
   bool? _expectSoporificFor(SolverInput input, SolverTargetMode mode, TurnaroundShape? turnaround) {
@@ -218,17 +288,7 @@ class HierarchicalCircadianSolver {
     if (primaryErr != null) {
       return (mismatchReason: primaryErr, data: null);
     }
-    final overlayErr = _verifyFrozenPointOverlays(
-      input,
-      gates,
-      horizonStartMs,
-      boundaryMs,
-      expectSoporific,
-    );
-    if (overlayErr != null) {
-      return (mismatchReason: overlayErr, data: null);
-    }
-    final intervalErr = _verifyFrozenIntervalOverlays(
+    final overlayErr = _verifyFrozenOverlays(
       input,
       gates,
       slots,
@@ -236,8 +296,8 @@ class HierarchicalCircadianSolver {
       boundaryMs,
       expectSoporific,
     );
-    if (intervalErr != null) {
-      return (mismatchReason: intervalErr, data: null);
+    if (overlayErr != null) {
+      return (mismatchReason: overlayErr, data: null);
     }
     final doses = [
       for (var i = 0; i < count; i++) _priorDoseAt(input.priorPlan!, slots[i].startMs),
@@ -321,6 +381,34 @@ class HierarchicalCircadianSolver {
     return 0;
   }
 
+  String? _verifyFrozenOverlays(
+    SolverInput input,
+    ClinicalGateResult gates,
+    List<_Stage0Slot> slots,
+    int horizonStartMs,
+    int boundaryMs,
+    bool? expectSoporific,
+  ) {
+    final pointErr = _verifyFrozenPointOverlays(
+      input,
+      gates,
+      horizonStartMs,
+      boundaryMs,
+      expectSoporific,
+    );
+    if (pointErr != null) return pointErr;
+    final intervalErr = _verifyFrozenIntervalOverlays(
+      input,
+      gates,
+      slots,
+      horizonStartMs,
+      boundaryMs,
+      expectSoporific,
+    );
+    if (intervalErr != null) return intervalErr;
+    return _frozenCaffeineCapError(input, gates, boundaryMs);
+  }
+
   String? _verifyFrozenPointOverlays(
     SolverInput input,
     ClinicalGateResult gates,
@@ -387,23 +475,42 @@ class HierarchicalCircadianSolver {
     if (block.endUtcMs <= horizonStartMs || block.startUtcMs >= boundaryMs) {
       return null;
     }
-    final clipStartMs = math.max(block.startUtcMs, horizonStartMs);
     final gateErr = _frozenOverlayGateError(input, gates, block, expectSoporific);
-    if (gateErr != null || clipStartMs != block.startUtcMs) {
-      return gateErr;
-    }
+    if (gateErr != null) return gateErr;
+    final clipStartMs = math.max(block.startUtcMs, horizonStartMs);
+    return _frozenIntervalContextError(input, slots, block, clipStartMs, boundaryMs);
+  }
+
+  String? _frozenIntervalContextError(
+    SolverInput input,
+    List<_Stage0Slot> slots,
+    ActionBlock block,
+    int clipStartMs,
+    int boundaryMs,
+  ) {
+    final clipped = clipStartMs != block.startUtcMs;
+    ContextEnv? clippedEnv;
     for (final slot in slots) {
       if (!_slotInFrozenOverlayRange(slot, block, clipStartMs, boundaryMs)) {
         continue;
       }
       final env = _contextAtMs(input, slot.startMs);
-      if (block.contextEnv != env) {
-        return 'prior interval overlay ${block.type.dbValue} at ${block.startUtcMs} '
-            'context ${block.contextEnv.dbValue} mismatches $env';
+      if (!clipped) {
+        if (block.contextEnv != env) return _intervalContextMismatch(block, env);
+        continue;
+      }
+      clippedEnv ??= env;
+      if (env != clippedEnv) {
+        return 'prior clipped interval overlay ${block.type.dbValue} at ${block.startUtcMs} '
+            'spans multiple contexts; regenerate the plan from scratch';
       }
     }
     return null;
   }
+
+  static String _intervalContextMismatch(ActionBlock block, ContextEnv env) =>
+      'prior interval overlay ${block.type.dbValue} at ${block.startUtcMs} '
+      'context ${block.contextEnv.dbValue} mismatches $env';
 
   bool _slotInFrozenOverlayRange(
     _Stage0Slot slot,
@@ -459,7 +566,11 @@ class HierarchicalCircadianSolver {
       return 'prior frozen MELATONIN at ${block.startUtcMs} conflicts with current melatonin safety gates';
     }
     final mode = block.melatoninMode;
-    if (mode == null || expectSoporific == null) {
+    if (mode == null) {
+      return 'prior frozen MELATONIN at ${block.startUtcMs} is missing its dosing mode; '
+          'regenerate the plan from scratch';
+    }
+    if (expectSoporific == null) {
       return null;
     }
     if (expectSoporific && mode != MelatoninMode.soporific) {
@@ -469,6 +580,23 @@ class HierarchicalCircadianSolver {
       return 'prior frozen SOPORIFIC MELATONIN at ${block.startUtcMs} conflicts with the current eastward direction';
     }
     return null;
+  }
+
+  String? _frozenCaffeineCapError(SolverInput input, ClinicalGateResult gates, int boundaryMs) {
+    if (!input.profile.useCaffeine) {
+      return null;
+    }
+    final exceeded = caffeineRollingCapExceeded(
+      blocks: input.priorPlan!.blocks,
+      boundaryMs: boundaryMs,
+      capMg: gates.dailyCaffeineCapMg,
+      fallbackDoseMg: SleepCaffeine.recommendedDoseMg(input.profile.bodyWeightKg),
+    );
+    if (!exceeded) {
+      return null;
+    }
+    return 'prior frozen CAFFEINE_OK prefix exceeds the current '
+        '${gates.dailyCaffeineCapMg} mg rolling 24h cap; regenerate the plan from scratch';
   }
 
   String? _caffeineOverlayGateError(SolverInput input, ActionBlock block) {
@@ -540,6 +668,7 @@ class HierarchicalCircadianSolver {
     required SolverTargetMode mode,
     required TurnaroundShape? turnaround,
     required bool complianceConfirmed,
+    required bool convergeMelatoninDoses,
   }) {
     final budget = sleepBudgetForWindow(
       sleepStartMin: input.profile.sleepStartMin,
@@ -583,6 +712,7 @@ class HierarchicalCircadianSolver {
         for (var i = 0; i < slots.length; i++)
           if (i < frozen.count) frozen.doses[i] else 0.0,
       ],
+      convergeMelatoninDoses: convergeMelatoninDoses,
     );
     final best = _selectBestTrim(ctx);
     final outcome = _finalizeBranch(ctx, best);
@@ -623,6 +753,28 @@ class HierarchicalCircadianSolver {
       ctx.turnaround,
       lit.protected,
     );
+    final finalPass = ctx.convergeMelatoninDoses
+        ? _convergedMelatoninPass(ctx, smoothed, lit.protected)
+        : _legacyMelatoninPass(ctx, smoothed, lit.protected);
+    return (
+      objective: _cartesianObjective(finalPass.states, ctx.targetAngles),
+      actions: finalPass.actions,
+      doses: finalPass.doses,
+      states: finalPass.states,
+    );
+  }
+
+  ({List<ActionType> actions, List<double> doses, List<EngineState> states})
+  _convergedMelatoninPass(_BranchContext ctx, List<ActionType> smoothed, List<bool> protected) {
+    final converged = _convergeMelatoninDoses(ctx, smoothed);
+    return _finalizeMelatoninGuards(ctx, smoothed, converged.doses, converged.states, protected);
+  }
+
+  ({List<ActionType> actions, List<double> doses, List<EngineState> states}) _legacyMelatoninPass(
+    _BranchContext ctx,
+    List<ActionType> smoothed,
+    List<bool> protected,
+  ) {
     final fwdPreMel = _simulateBranch(ctx, smoothed, ctx.seedDoses);
     final doses = _computeMelatoninDoses(
       ctx.gates,
@@ -633,13 +785,8 @@ class HierarchicalCircadianSolver {
       ctx.targetAngles,
       ctx.targetDeltaPhi,
     );
-    final finalPass = _finalizeMelatoninGuards(ctx, smoothed, doses, lit.protected);
-    return (
-      objective: _cartesianObjective(finalPass.states, ctx.targetAngles),
-      actions: finalPass.actions,
-      doses: doses,
-      states: finalPass.states,
-    );
+    final fwd = _simulateBranch(ctx, smoothed, doses);
+    return _finalizeMelatoninGuards(ctx, smoothed, doses, fwd.states, protected);
   }
 
   ({List<ActionType> actions, List<bool> protected}) _applyTrimLightPolicy(
@@ -682,39 +829,91 @@ class HierarchicalCircadianSolver {
     return (actions: actions, protected: protected);
   }
 
-  ({List<ActionType> actions, List<EngineState> states}) _finalizeMelatoninGuards(
+  ({List<ActionType> actions, List<double> doses, List<EngineState> states})
+  _finalizeMelatoninGuards(
     _BranchContext ctx,
     List<ActionType> smoothed,
     List<double> doses,
+    List<EngineState> statesBeforeGuards,
     List<bool> protected,
   ) {
     var actions = smoothed;
-    var fwd = _simulateBranch(ctx, actions, doses);
     final changed = _enforcePostDoseGuards(
       ctx.gates,
       ctx.slots,
       ctx.frozen,
       actions,
-      fwd.states,
+      statesBeforeGuards,
       ctx.initState,
       ctx.sigma0,
       protected,
     );
-    if (changed) {
-      actions = _smoothProtectedPipeline(
-        actions,
+    if (!changed) return (actions: actions, doses: doses, states: statesBeforeGuards);
+    actions = _smoothProtectedPipeline(
+      actions,
+      ctx.slots,
+      ctx.frozen,
+      ctx.budget,
+      ctx.input,
+      ctx.targetDeltaPhi,
+      ctx.mode,
+      ctx.turnaround,
+      protected,
+    );
+    if (!ctx.convergeMelatoninDoses) {
+      final fwd = _simulateBranch(ctx, actions, doses);
+      return (actions: actions, doses: doses, states: fwd.states);
+    }
+    final reconverged = _convergeMelatoninDoses(ctx, actions, initialDoses: doses);
+    return (actions: actions, doses: reconverged.doses, states: reconverged.states);
+  }
+
+  /// Iterates dose placement against the state trajectory that already
+  /// includes earlier non-frozen doses. Earlier doses shift the oscillator,
+  /// so a single pass against the pre-dose trajectory can place later doses
+  /// outside the DLMO-3.5 h window enforced by the validator.
+  ({List<double> doses, List<EngineState> states}) _convergeMelatoninDoses(
+    _BranchContext ctx,
+    List<ActionType> actions, {
+    List<double>? initialDoses,
+  }) {
+    var doses =
+        initialDoses ??
+        _computeMelatoninDoses(
+          ctx.gates,
+          ctx.slots,
+          ctx.frozen,
+          actions,
+          _simulateBranch(ctx, actions, ctx.seedDoses).states,
+          ctx.targetAngles,
+          ctx.targetDeltaPhi,
+        );
+    var states = _simulateBranch(ctx, actions, doses).states;
+    for (var iter = 0; iter < 8; iter++) {
+      final next = _computeMelatoninDoses(
+        ctx.gates,
         ctx.slots,
         ctx.frozen,
-        ctx.budget,
-        ctx.input,
+        actions,
+        states,
+        ctx.targetAngles,
         ctx.targetDeltaPhi,
-        ctx.mode,
-        ctx.turnaround,
-        protected,
       );
-      fwd = _simulateBranch(ctx, actions, doses);
+      if (_sameDoses(next, doses)) {
+        return (doses: doses, states: states);
+      }
+      doses = next;
+      states = _simulateBranch(ctx, actions, doses).states;
     }
-    return (actions: actions, states: fwd.states);
+    return (doses: doses, states: states);
+  }
+
+  static bool _sameDoses(List<double> a, List<double> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 
   ({List<EngineState> states}) _simulateBranch(
@@ -751,8 +950,13 @@ class HierarchicalCircadianSolver {
       ctx.initState,
       ctx.budget,
     );
-    final finalDoses = _dosesWithoutSleep(best.doses, finalActions);
-    final firstSim = _simulateBranch(ctx, finalActions, finalDoses);
+    var finalDoses = _dosesWithoutSleep(best.doses, finalActions);
+    var firstSim = _simulateBranch(ctx, finalActions, finalDoses);
+    if (ctx.convergeMelatoninDoses) {
+      final reconverged = _convergeMelatoninDoses(ctx, finalActions, initialDoses: best.doses);
+      finalDoses = _dosesWithoutSleep(reconverged.doses, finalActions);
+      firstSim = _simulateBranch(ctx, finalActions, finalDoses);
+    }
     if (_hasAmplitudeAbort(firstSim.states)) {
       return (mismatchReason: _amplitudeAbortReason, branch: null);
     }
@@ -2406,6 +2610,7 @@ class _BranchContext {
     required this.mode,
     required this.turnaround,
     required this.seedDoses,
+    required this.convergeMelatoninDoses,
   });
 
   final SolverInput input;
@@ -2422,6 +2627,7 @@ class _BranchContext {
   final SolverTargetMode mode;
   final TurnaroundShape? turnaround;
   final List<double> seedDoses;
+  final bool convergeMelatoninDoses;
 }
 
 class _Stage0Slot {

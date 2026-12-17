@@ -65,7 +65,7 @@ Where:
 * $n(t) \in [0, 1]$ is the fraction of activated retinal photoreceptors.
 * $\alpha(I) = \alpha_0 \left( \frac{I}{I_0} \right)^p$ is the light activation rate for illuminance $I$ in lux (forced to $0$ during `SLEEP` when eyelids are closed).
 * $B = G \, \alpha(I)(1 - n)(1 - 0.4x)(1 - 0.4x_c)$ is the photic drive modulated by circadian phase sensitivity.
-* **Published constants**: $\mu = 0.23$, $\tau_x = 24.2\text{ h}$ (nudged by $\pm 0.15\text{ h}$ for extreme chronotypes), $k = 0.55$, $\alpha_0 = 0.05\text{ min}^{-1}$, $\beta = 0.0075\text{ min}^{-1}$, $I_0 = 9500\text{ lux}$, $p = 0.5$, $G = 33.75$.
+* **v1 constants (engine 0.3.0)**: the production `CircadianOscillator` uses the St. Hilaire (2007b) 7th-order limit-cycle model with CIE S 026 melanopic preprocessing (see §2.6 and `jfk_oscillator.dart`): $\mu = 0.13$, $\alpha_0 = 0.1\text{ min}^{-1}$, $\beta = 0.007\text{ min}^{-1}$, $I_0 = 9500\text{ lux}$, $I_1 = 100\text{ lux}$, $p = 0.5$, $G = 37$, period correction $0.99729$, RK4 $\delta = 0.05\text{ h}$ ($\tau_x = 24.2\text{ h}$ nudged by chronotype/MEQ female prior). The cubic equations above are retained as historical background.
 * **Integration**: Fixed-step 4th-order Runge-Kutta (RK4) at $\Delta t = 0.1\text{ h}$ (6 minutes) gives high numerical stability with negligible CPU cost.
 
 ### 2.2 Exogenous & Endogenous Melatonin Kinetics (St. Hilaire 2007 / Breslow 2013)
@@ -123,7 +123,7 @@ Replace unconstrained optimal control with a **Context-Constrained Receding-Hori
 
    $$J = w_\phi \cdot \text{ang\_dist}\!\left(\phi(h), \phi_{\text{target}}(h)\right)^2 + w_r \cdot \max\!\left(0, 0.6 - r(h)\right)^2 + w_s \cdot \text{SleepDebt}(h)^2 + w_c \cdot \text{ContextPenalty}(h) + w_{\text{sw}} \cdot \text{SwitchPenalty} + w_{\text{wakeInOpportunity}} \cdot \text{WakeInOpportunity}(h) + w_{\text{oversleep}} \cdot \max\!\left(0, \text{RollingSleepH}(h) - \text{TargetSleepH}\right)$$
 
-   * **Sleep accounting state**: `_BeamNode` carries `sleepRunSlots` (current consecutive core `SLEEP` slot count; reset on wake, `NAP` excluded) and `rollingSleepSlots` (number of `SLEEP`/`NAP` slots in the trailing 48 slots, maintained compactly). Pruning bucket keys add coarse sleep-run and rolling-sleep dimensions so feasible sleep strategies are not pruned away by near-identical phase/radius/`S` states.
+   * **Sleep accounting state**: `_BeamNode` carries `sleepRunSlots` (current consecutive core `SLEEP` slot count; reset on wake, `NAP` excluded) and `rollingSleepSlots` (number of `SLEEP`/`NAP` slots in the trailing 96 slots = 24 h at 15-min steps, maintained compactly). Pruning bucket keys add coarse sleep-run and rolling-sleep dimensions so feasible sleep strategies are not pruned away by near-identical phase/radius/`S` states.
    * **Opportunity/wake term** ($w_{\text{wakeInOpportunity}}$): penalizes wake actions (`SEEK_LIGHT`/`AVOID_LIGHT`/`NEUTRAL`) during a sleep-opportunity slot where sleep is allowed, so the optimizer actively schedules sleep in the target window instead of relying on ties; zero where sleep is context-forbidden. The old solar-daytime `GROUND_DAY` sleep penalty/ramp is removed; `SLEEP` carries only a mild `IN_FLIGHT` discomfort penalty and other context penalties.
    * **Oversleep term** ($w_{\text{oversleep}}$): penalizes `max(0, rollingSleepH - targetSleepH)` in addition to the hard caps so the objective never prefers extra sleep once the target is met. `SleepDebt` is retained for high-pressure wakefulness.
    * **Dark wakefulness**: `AVOID_LIGHT` adds no penalty of its own; it remains a valid non-sleep way to sit in darkness for circadian phase control, explicitly distinct from bounded `SLEEP`.
@@ -357,7 +357,9 @@ The production engine is `packages/circadian_engine` 0.3.0 (15-minute control gr
 `δ=0.05 h`, exact closed-form photoreceptor `n` update). Key v1 rules superseding earlier text:
 
 - **Phase estimation (Module 1)**: MCTQ `MSF`, `MSF_sc`, social jetlag; `DLMO_0 = (0.80·W_free +
-  15.17) mod 24` with a canonical 15:00 branch cut (continuous across midnight and 02:00); `CBTmin_0 =
+  15.17) mod 24` with a canonical 15:00 branch cut (continuous across midnight and 02:00;
+  the residual ~4.8 h step at 15:00 is an accepted domain boundary outside the fitted habitual
+  wake range <=15:00); `CBTmin_0 =
   (DLMO_0 + 7) mod 24`; `sigma_phi_0 = 2.0 h` if social jetlag >2 h else 1.5 h; `tau_c` mapped
   from MEQ/chronotype with female −0.09 h prior; age ocular transmittance; onboarding exposes
   work/free sleep windows, optional MEQ, and validates 4–12 h windows.

@@ -1376,6 +1376,83 @@ void main() {
       },
     );
 
+    testWidgets('fresh bipolar plan keeps phase-delay seek-light without override banner', (
+      tester,
+    ) async {
+      clockMs = depMs - hourMs;
+      final trip = await makeTrip();
+      await seedPlan(
+        trip.id,
+        profileSnapshotJson: jsonEncode({
+          'profile': {
+            'clinical_screen': {'bipolar_history': true, 'light_perception': true},
+          },
+        }),
+        blocks: [blk(depMs, depMs + hourMs, 'SEEK_LIGHT', 'GROUND_DAY', 'seek_light')],
+      );
+      await ProfileRepository(db).upsert(
+        ProfileUpsert(
+          id: profile.id,
+          sleepStartMin: 1380,
+          sleepEndMin: 420,
+          chronotype: 'INTERMEDIATE',
+          ageYears: 30,
+          sex: 'FEMALE',
+          bipolarHistory: true,
+        ),
+      );
+      await pumpPlan(tester, trip);
+      expect(byId('light_safety_override_banner'), findsNothing);
+      expect(
+        tester
+            .widget<PlanVisual>(find.byType(PlanVisual))
+            .blocks
+            .where((b) => b.actionType == 'SEEK_LIGHT'),
+        isNotEmpty,
+      );
+    });
+
+    testWidgets('long interval caffeine block triggers pregnancy cap override', (tester) async {
+      clockMs = depMs - hourMs;
+      final trip = await makeTrip();
+      await seedPlan(
+        trip.id,
+        blocks: [
+          blk(depMs, depMs + hourMs, 'SEEK_LIGHT', 'GROUND_DAY', 'seek_light'),
+          BlockUpsert(
+            startUtcMs: depMs + hourMs,
+            endUtcMs: depMs + hourMs + 18 * hourMs,
+            actionType: 'CAFFEINE_OK',
+            contextEnv: 'GROUND_DAY',
+            guidanceCode: 'caffeine_ok',
+            priority: 2,
+            doseMgMin: 42,
+            doseMgMax: 42,
+          ),
+        ],
+      );
+      await ProfileRepository(db).upsert(
+        ProfileUpsert(
+          id: profile.id,
+          sleepStartMin: 1380,
+          sleepEndMin: 420,
+          chronotype: 'INTERMEDIATE',
+          ageYears: 30,
+          sex: 'FEMALE',
+          pregnantOrNursing: true,
+        ),
+      );
+      await pumpPlan(tester, trip);
+      expect(byId('caffeine_safety_override_banner'), findsOneWidget);
+      expect(
+        tester
+            .widget<PlanVisual>(find.byType(PlanVisual))
+            .blocks
+            .where((b) => b.actionType == 'CAFFEINE_OK'),
+        isEmpty,
+      );
+    });
+
     testWidgets('existing plan suppresses over-cap caffeine blocks after pregnancy edit', (
       tester,
     ) async {

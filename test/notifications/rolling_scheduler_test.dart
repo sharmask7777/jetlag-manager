@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:drift/drift.dart' show OrderingTerm;
 import 'package:flutter_test/flutter_test.dart';
@@ -190,6 +191,7 @@ void main() {
     String planId,
     List<BlockUpsert> blocks, {
     String segmentType = 'OUTBOUND',
+    String profileSnapshotJson = '{}',
   }) {
     final start = blocks.first.startUtcMs;
     final end = blocks.map((b) => b.endUtcMs).reduce((a, b) => a > b ? a : b);
@@ -200,7 +202,7 @@ void main() {
         segmentType: segmentType,
         strategy: 'SHIFT_ADVANCE',
         engineVersion: 'test-engine',
-        profileSnapshotJson: '{}',
+        profileSnapshotJson: profileSnapshotJson,
         horizonStartUtcMs: start,
         horizonEndUtcMs: end,
       ),
@@ -462,6 +464,32 @@ void main() {
     );
     await scheduler.reconcileQueue();
     expect(gateway.scheduled, isEmpty);
+  });
+
+  test('fresh bipolar plan keeps allowed phase-delay seek-light notifications', () async {
+    await seedPlan(
+      'plan-1',
+      [blk('s', t0 + _hourMs, t0 + _hourMs + 30 * _minuteMs, 'SEEK_LIGHT')],
+      profileSnapshotJson: jsonEncode({
+        'profile': {
+          'clinical_screen': {'bipolar_history': true, 'light_perception': true},
+        },
+      }),
+    );
+    await ProfileRepository(db).upsert(
+      const ProfileUpsert(
+        id: 'profile-1',
+        sleepStartMin: 1380,
+        sleepEndMin: 420,
+        chronotype: 'INTERMEDIATE',
+        ageYears: 30,
+        sex: 'FEMALE',
+        bipolarHistory: true,
+      ),
+    );
+    await scheduler.reconcileQueue();
+    expect(gateway.scheduled, hasLength(1));
+    expect(gateway.scheduled.single.title, 'Seek light');
   });
 
   test('reconcile is idempotent: identical desired set cancels/schedules nothing', () async {

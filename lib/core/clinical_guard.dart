@@ -36,6 +36,38 @@ bool isLightRestrictedProfile(UserProfile? profile) =>
 bool isLightSeekingSuppressedProfile(UserProfile? profile) =>
     profile != null && (profile.bipolarHistory == 1 || profile.lightPerception == 0);
 
+bool? _snapshotClinicalBool(String snapshotJson, String key) {
+  try {
+    final decoded = jsonDecode(snapshotJson);
+    if (decoded is! Map<String, dynamic>) return null;
+    final profile = decoded['profile'];
+    if (profile is! Map<String, dynamic>) return null;
+    final screen = profile['clinical_screen'];
+    if (screen is! Map<String, dynamic>) return null;
+    final value = screen[key];
+    return value is bool ? value : null;
+  } on Object {
+    return null;
+  }
+}
+
+/// True when the persisted plan snapshot predates a current-profile bipolar
+/// history or absent light perception flag. Fresh plans generated under a
+/// bipolar profile can legitimately contain phase-delay SEEK_LIGHT blocks
+/// outside the advance zone, so they must not be blanket-overridden (which
+/// would also trap the user in a regenerate-banner loop). Legacy/malformed
+/// snapshots without a matching clinical screen are treated as stale.
+bool isStaleLightSafetySnapshot(UserProfile profile, String snapshotJson) {
+  if (profile.bipolarHistory == 1 &&
+      _snapshotClinicalBool(snapshotJson, 'bipolar_history') != true) {
+    return true;
+  }
+  if (profile.lightPerception == 0) {
+    return _snapshotClinicalBool(snapshotJson, 'light_perception') != false;
+  }
+  return false;
+}
+
 /// Pregnancy/nursing, pregnancy phenotype or caffeine sensitivity lowers the
 /// daily caffeine cap to 200 mg (existing plans above that must be overridden).
 bool isCaffeineCap200Profile(UserProfile? profile) =>
@@ -45,12 +77,27 @@ bool isCaffeineCap200Profile(UserProfile? profile) =>
         profile.caffeineSensitive == 1);
 
 /// Whether a rolling 24 h window of persisted CAFFEINE_OK doses exceeds [capMg].
+///
+/// Interval-style `CAFFEINE_OK` blocks represent repeated doses every 2 h
+/// across `[start, end)` (matching the engine validator); legacy zero-duration
+/// markers count once.
 bool exceedsDailyCaffeineCap(List<ActionBlock> blocks, double capMg) {
-  final doses = <({int ms, double mg})>[
-    for (final block in blocks)
-      if (block.actionType == 'CAFFEINE_OK' && block.priority == 2)
-        (ms: block.startUtcMs, mg: block.doseMgMax ?? block.doseMgMin ?? 0),
-  ]..sort((a, b) => a.ms.compareTo(b.ms));
+  const cadenceMs = 2 * Duration.millisecondsPerHour;
+  final doses = <({int ms, double mg})>[];
+  for (final block in blocks) {
+    if (block.actionType != 'CAFFEINE_OK' || block.priority != 2) {
+      continue;
+    }
+    final mg = block.doseMgMax ?? block.doseMgMin ?? 0;
+    if (block.endUtcMs <= block.startUtcMs) {
+      doses.add((ms: block.startUtcMs, mg: mg));
+      continue;
+    }
+    for (var t = block.startUtcMs; t < block.endUtcMs; t += cadenceMs) {
+      doses.add((ms: t, mg: mg));
+    }
+  }
+  doses.sort((a, b) => a.ms.compareTo(b.ms));
   final active = <({int ms, double mg})>[];
   for (final dose in doses) {
     active

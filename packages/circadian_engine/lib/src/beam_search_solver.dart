@@ -752,6 +752,18 @@ class CircadianBeamSolver {
       _ensurePriorOverlayLegal(input, gates, specs.target, block);
       overlays.add(_resolvePriorOverlayContext(input, block, clipped));
     }
+    if (input.profile.useCaffeine &&
+        caffeineRollingCapExceeded(
+          blocks: input.priorPlan!.blocks,
+          boundaryMs: boundaryMs,
+          capMg: gates.dailyCaffeineCapMg,
+          fallbackDoseMg: SleepCaffeine.recommendedDoseMg(input.profile.bodyWeightKg),
+        )) {
+      throw PriorPlanMismatchError(
+        'prior frozen CAFFEINE_OK prefix exceeds the current '
+        '${gates.dailyCaffeineCapMg} mg rolling 24h cap; regenerate the plan from scratch',
+      );
+    }
     return overlays;
   }
 
@@ -795,9 +807,13 @@ class CircadianBeamSolver {
       );
     }
     final mode = block.melatoninMode;
-    if (mode == null ||
-        target.mode == SolverTargetMode.homeAnchor ||
-        target.deltaPhi.abs() < 1e-9) {
+    if (mode == null) {
+      throw PriorPlanMismatchError(
+        'prior frozen MELATONIN at ${block.startUtcMs} is missing its dosing mode; '
+        'regenerate the plan from scratch',
+      );
+    }
+    if (target.mode == SolverTargetMode.homeAnchor || target.deltaPhi.abs() < 1e-9) {
       return;
     }
     final expectSoporific = target.deltaPhi > 0;
@@ -842,6 +858,16 @@ class CircadianBeamSolver {
     ActionBlock clipped,
   ) {
     final expectedEnv = _expectedSlotEnv(input, clipped.startUtcMs);
+    if (!clipped.isPointInTime) {
+      for (var t = clipped.startUtcMs + _slotMs; t < clipped.endUtcMs; t += _slotMs) {
+        if (_expectedSlotEnv(input, t) != expectedEnv) {
+          throw PriorPlanMismatchError(
+            'prior interval overlay ${block.type.dbValue} at ${block.startUtcMs} spans '
+            'multiple contexts; regenerate the plan from scratch',
+          );
+        }
+      }
+    }
     if (clipped.contextEnv == expectedEnv) {
       return clipped;
     }
@@ -1305,9 +1331,11 @@ class CircadianBeamSolver {
     }
     final deltaH = _hoursUntilPhase(node.state.phaseRad, math.pi);
     if (signedError > 0) {
-      // Advance: chronobiotic DLMO-3.5h window; combined/near-bedtime is
-      // emitted by the hierarchical production solver with exact core timing.
-      return deltaH >= 10.5 && deltaH <= 17.5;
+      // Advance: chronobiotic 0.5 mg is timed at DLMO-3.5 h, i.e. 10.5 h
+      // before CBTmin (validator tolerance ±1 h). Near-bedtime combined dosing
+      // is emitted only by the hierarchical production solver with exact core
+      // timing; PostPass skips the 0-30 min pre-core gap.
+      return deltaH >= 10.0 && deltaH <= 11.0;
     }
     // Delay/westward: soporific-only shortly before target bedtime; no morning
     // or pre-wake phase-delay dosing.
@@ -2482,6 +2510,16 @@ void _validateOverlayPlacement(ActionBlock block, _PlanValidationContext ctx) {
       'overlay ${block.type.dbValue} at $startMs context ${block.contextEnv.dbValue} '
       'mismatches slot context ${expectedEnv.dbValue}',
     );
+  }
+  if (!block.isPointInTime) {
+    for (var t = startMs + _slotMs; t < block.endUtcMs; t += _slotMs) {
+      if (_expectedSlotEnv(ctx.input, t) != expectedEnv) {
+        throw PlanInvariantError(
+          'overlay interval ${block.type.dbValue} [${block.startUtcMs}, ${block.endUtcMs}) '
+          'spans multiple contexts at $t',
+        );
+      }
+    }
   }
 }
 

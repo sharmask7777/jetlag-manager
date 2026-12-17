@@ -429,6 +429,9 @@ final class RollingScheduler {
   /// run end, all keyed by the run's first block id.
   Future<List<_Candidate>> _candidates(int now) async {
     final withBlocks = await planRepository.getAllCurrentPlansWithBlocks();
+    final snapshotByPlanId = {
+      for (final entry in withBlocks) entry.plan.id: entry.plan.profileSnapshotJson,
+    };
     final byTrip = <String, List<({String planId, ActionBlock block})>>{};
     for (final entry in withBlocks) {
       final records = byTrip.putIfAbsent(entry.plan.tripId, () => []);
@@ -446,15 +449,21 @@ final class RollingScheduler {
       final profile = trip == null ? null : profileById[trip.profileId];
       final melatoninBlocked = profile != null && isMelatoninContraindicatedProfile(profile);
       final lightRestricted = isLightRestrictedProfile(profile);
-      final suppressSeekLight = isLightSeekingSuppressedProfile(profile);
       final records = entry.value..sort(_comparePlanRecords);
+      final suppressSeekLightByPlan = <String, bool>{
+        for (final record in records)
+          record.planId:
+              profile != null &&
+              isLightSeekingSuppressedProfile(profile) &&
+              isStaleLightSafetySnapshot(profile, snapshotByPlanId[record.planId] ?? '{}'),
+      };
       _collectTripCandidates(
         records,
         now,
         candidates,
         melatoninBlocked: melatoninBlocked,
         lightRestricted: lightRestricted,
-        suppressSeekLight: suppressSeekLight,
+        suppressSeekLightByPlan: suppressSeekLightByPlan,
       );
     }
     candidates.sort(_compareCandidates);
@@ -479,7 +488,7 @@ final class RollingScheduler {
     List<_Candidate> out, {
     required bool melatoninBlocked,
     required bool lightRestricted,
-    required bool suppressSeekLight,
+    required Map<String, bool> suppressSeekLightByPlan,
   }) {
     String? runPlanId;
     ActionBlock? runFirst;
@@ -503,6 +512,7 @@ final class RollingScheduler {
         _addSleepRunCandidates(runPlanId!, runFirst, runEnd, now, out, lightRestricted);
         runFirst = null;
       }
+      final suppressSeekLight = suppressSeekLightByPlan[record.planId] ?? false;
       if (_shouldSkipCandidateBlock(block, melatoninBlocked, suppressSeekLight)) {
         continue;
       }

@@ -206,7 +206,7 @@ List<_SlotInfo> _primarySlots(PlanResult plan) {
   return slots;
 }
 
-/// Asserts every primary block is single-context over its own 30-min slots
+/// Asserts every primary block is single-context over its own 15-minute slots
 /// and its `contextEnv` matches the `ContextMask` value at every slot.
 void _expectContextUniformPrimaries(PlanResult plan, SolverInput input) {
   for (final block in plan.blocks.where((b) => b.priority == 1)) {

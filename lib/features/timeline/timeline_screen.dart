@@ -269,6 +269,7 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
       final lightOverride =
           profile != null &&
           isLightSeekingSuppressedProfile(profile) &&
+          plans.any((plan) => isStaleLightSafetySnapshot(profile, plan.profileSnapshotJson)) &&
           blocks.any((b) => b.actionType == 'SEEK_LIGHT');
       final caffeineOverride =
           profile != null &&

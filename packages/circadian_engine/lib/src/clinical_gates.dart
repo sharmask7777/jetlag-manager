@@ -70,3 +70,55 @@ ClinicalGateResult evaluateClinicalGates(ProfileSnapshot profile) {
     warnings: List.unmodifiable(warnings),
   );
 }
+
+/// Whether frozen/persisted CAFFEINE_OK blocks in a replan prefix exceed the
+/// current profile's rolling 24 h cap. Interval blocks count one dose every
+/// 2 h from their start (matching solver/validator cadence); a zero-duration
+/// legacy marker counts as one dose. Doses before [boundaryMs] are included
+/// so an old over-cap prefix cannot replay into a new plan and fail with an
+/// opaque invariant error instead of the typed fresh-regeneration flow.
+bool caffeineRollingCapExceeded({
+  required List<ActionBlock> blocks,
+  required int boundaryMs,
+  required double capMg,
+  required double fallbackDoseMg,
+}) {
+  final doses = <({int ms, double mg})>[];
+  for (final block in blocks) {
+    if (block.type == ActionType.caffeineOk && block.priority == 2) {
+      _addCaffeineBlockDoses(doses, block, boundaryMs, fallbackDoseMg);
+    }
+  }
+  doses.sort((a, b) => a.ms.compareTo(b.ms));
+  return _rollingDosesExceedCap(doses, capMg);
+}
+
+void _addCaffeineBlockDoses(
+  List<({int ms, double mg})> out,
+  ActionBlock block,
+  int boundaryMs,
+  double fallbackDoseMg,
+) {
+  if (block.startUtcMs >= boundaryMs) return;
+  final mg = block.doseMgMax ?? block.doseMgMin ?? fallbackDoseMg;
+  if (block.endUtcMs <= block.startUtcMs) {
+    out.add((ms: block.startUtcMs, mg: mg));
+    return;
+  }
+  final endMs = block.endUtcMs < boundaryMs ? block.endUtcMs : boundaryMs;
+  for (var t = block.startUtcMs; t < endMs; t += 2 * 3600000) {
+    out.add((ms: t, mg: mg));
+  }
+}
+
+bool _rollingDosesExceedCap(List<({int ms, double mg})> sortedDoses, double capMg) {
+  final active = <({int ms, double mg})>[];
+  for (final dose in sortedDoses) {
+    active
+      ..removeWhere((prior) => dose.ms - prior.ms >= 24 * 3600000)
+      ..add(dose);
+    final total = active.fold<double>(0, (sum, d) => sum + d.mg);
+    if (total > capMg + 1e-6) return true;
+  }
+  return false;
+}

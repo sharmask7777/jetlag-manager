@@ -75,6 +75,62 @@ SolverInput _lhrJfk({ProfileSnapshot? profile}) => SolverInput(
   airportLocations: _locs,
 );
 
+({List<String> failures, int chronobioticCount}) _runFreshSolveMatrix() {
+  final failures = <String>[];
+  var chronobioticCount = 0;
+  for (final chrono in Chronotype.values) {
+    for (final sleep in const [(0, 420), (120, 540), (1380, 420)]) {
+      for (final sex in const [Sex.female, Sex.male]) {
+        for (final pre in const [true, false]) {
+          final count = _checkFreshSolveCell(chrono, sleep, sex, pre, failures);
+          chronobioticCount += count;
+        }
+      }
+    }
+  }
+  return (failures: failures, chronobioticCount: chronobioticCount);
+}
+
+int _checkFreshSolveCell(
+  Chronotype chrono,
+  (int, int) sleep,
+  Sex sex,
+  bool pre,
+  List<String> failures,
+) {
+  const solver = HierarchicalCircadianSolver();
+  const beam = CircadianBeamSolver();
+  final input = _blrSfo(
+    profile: ProfileSnapshot(
+      sleepStartMin: sleep.$1,
+      sleepEndMin: sleep.$2,
+      chronotype: chrono,
+      ageYears: 35,
+      sex: sex,
+      useMelatonin: true,
+      usePreTravel: pre,
+    ),
+  );
+  var chronobioticCount = 0;
+  for (final (name, solve) in <(String, PlanResult Function())>[
+    ('hierarchical', () => solver.solve(input)),
+    ('beam', () => beam.solve(input)),
+  ]) {
+    try {
+      final plan = solve();
+      validatePlanResult(plan, input);
+      chronobioticCount += plan.blocks
+          .where((b) => b.melatoninMode == MelatoninMode.chronobiotic)
+          .length;
+    } on Object catch (error) {
+      failures.add(
+        '$name ${chrono.dbValue} ${sleep.$1}-${sleep.$2} ${sex.dbValue} pre=$pre: $error',
+      );
+    }
+  }
+  return chronobioticCount;
+}
+
 void main() {
   const solver = HierarchicalCircadianSolver();
 
@@ -248,31 +304,79 @@ void main() {
       final base = solver.solve(input);
       final prim = base.blocks.where((b) => b.priority == 1).toList()
         ..sort((a, b) => a.startUtcMs.compareTo(b.startUtcMs));
-      final first = prim.first;
-      ActionBlock napBlock(int slots, NapTier tier, {int offsetSlots = 0}) => ActionBlock(
-        startUtcMs: first.startUtcMs + offsetSlots * _slotMs,
-        endUtcMs: first.startUtcMs + (offsetSlots + slots) * _slotMs,
-        type: ActionType.nap,
-        contextEnv: first.contextEnv,
-        guidanceCode: napGuidance,
-        napTier: tier,
-      );
-      PlanResult withNap(List<ActionBlock> naps) => PlanResult(
-        blocks: [
-          ...base.blocks.where((b) => b.priority != 1),
-          ...prim.where((b) => b.startUtcMs >= first.startUtcMs + 6 * _slotMs),
-          ...naps,
-          ...prim.where((b) => b.startUtcMs < first.startUtcMs),
-        ],
-        checkpoints: base.checkpoints,
-        strategy: base.strategy,
-        solvedDeltaPhiRad: base.solvedDeltaPhiRad,
-      );
-      // 3 slots = 45 min is neither power nor recovery; reject.
+      final target = prim.firstWhere((b) => (b.endUtcMs - b.startUtcMs) ~/ _slotMs >= 8);
+      PlanResult replaceSlice(int slotCount, NapTier? tier) {
+        final blocks = <ActionBlock>[...base.blocks.where((b) => b.priority != 1)];
+        final sliceStart = target.startUtcMs;
+        final sliceEnd = sliceStart + slotCount * _slotMs;
+        for (final block in prim) {
+          if (block != target) {
+            blocks.add(block);
+            continue;
+          }
+          if (sliceStart > block.startUtcMs) {
+            blocks.add(
+              ActionBlock(
+                startUtcMs: block.startUtcMs,
+                endUtcMs: sliceStart,
+                type: block.type,
+                contextEnv: block.contextEnv,
+                guidanceCode: block.guidanceCode,
+                targetLuxMin: block.targetLuxMin,
+                targetLuxMax: block.targetLuxMax,
+                eyewearMode: block.eyewearMode,
+              ),
+            );
+          }
+          blocks.add(
+            ActionBlock(
+              startUtcMs: sliceStart,
+              endUtcMs: sliceEnd,
+              type: ActionType.nap,
+              contextEnv: block.contextEnv,
+              guidanceCode: napGuidance,
+              napTier: tier,
+            ),
+          );
+          if (sliceEnd < block.endUtcMs) {
+            blocks.add(
+              ActionBlock(
+                startUtcMs: sliceEnd,
+                endUtcMs: block.endUtcMs,
+                type: block.type,
+                contextEnv: block.contextEnv,
+                guidanceCode: block.guidanceCode,
+                targetLuxMin: block.targetLuxMin,
+                targetLuxMax: block.targetLuxMax,
+                eyewearMode: block.eyewearMode,
+              ),
+            );
+          }
+        }
+        return PlanResult(
+          blocks: blocks,
+          checkpoints: base.checkpoints,
+          strategy: base.strategy,
+          solvedDeltaPhiRad: base.solvedDeltaPhiRad,
+        );
+      }
+
+      // 3 slots = 45 min is neither power (<=20 min) nor recovery (60-90 min).
       expect(
-        () => validatePlanResult(withNap([napBlock(3, NapTier.recovery75Min)]), input),
+        () => validatePlanResult(replaceSlice(3, NapTier.recovery75Min), input),
         throwsA(isA<PlanInvariantError>()),
       );
+      // 5 slots = 75 min is a recovery run; power-tier metadata is rejected
+      // and the matching recovery tier validates.
+      expect(
+        () => validatePlanResult(replaceSlice(5, NapTier.power15Min), input),
+        throwsA(isA<PlanInvariantError>()),
+      );
+      expect(
+        () => validatePlanResult(replaceSlice(5, null), input),
+        throwsA(isA<PlanInvariantError>()),
+      );
+      validatePlanResult(replaceSlice(5, NapTier.recovery75Min), input);
     });
   });
 
@@ -685,8 +789,6 @@ void main() {
         ),
       );
       final base = solver.solve(baseInput);
-      final prim = base.blocks.where((b) => b.priority == 1).toList()
-        ..sort((a, b) => a.startUtcMs.compareTo(b.startUtcMs));
       final caffeinated = base.checkpoints.firstWhere((cp) => cp.state.caffeineMgL > 0);
       final nowMs = caffeinated.timestampUtcMs + _hourMs;
       final replan = SolverInput(
@@ -711,7 +813,10 @@ void main() {
       );
       expect(nextCp.state.caffeineMgL, closeTo(priorCp.state.caffeineMgL, 1e-6));
       expect(nextCp.state.s, closeTo(priorCp.state.s, 1e-6));
-      expect(prim.first.startUtcMs, isNonNegative);
+      expect(priorCp.state.melatoninH2, greaterThan(0));
+      expect(nextCp.state.melatoninH1, closeTo(priorCp.state.melatoninH1, 1e-6));
+      expect(nextCp.state.melatoninH2, closeTo(priorCp.state.melatoninH2, 1e-6));
+      expect(nextCp.state.melatoninH3, closeTo(priorCp.state.melatoninH3, 1e-6));
     });
 
     test('frozen bipolar/retinal and melatonin-direction conflicts map to typed mismatch', () {
@@ -819,6 +924,149 @@ void main() {
       );
       expect(() => solver.solve(eastReplan), throwsA(isA<PriorPlanMismatchError>()));
     });
+
+    test('fresh solves across chronotype/sleep-window/sex/pre-travel matrix all validate', () {
+      final result = _runFreshSolveMatrix();
+      expect(result.failures, isEmpty, reason: result.failures.take(5).join('\n'));
+      expect(result.chronobioticCount, greaterThan(0));
+    });
+
+    test('frozen legacy null-mode melatonin maps to typed mismatch in both solvers', () {
+      final baseInput = _blrSfo();
+      final base = solver.solve(baseInput);
+      final prim = base.blocks.where((b) => b.priority == 1).toList()
+        ..sort((a, b) => a.startUtcMs.compareTo(b.startUtcMs));
+      final start = prim.first.startUtcMs;
+      final prior = PlanResult(
+        blocks: [
+          ...base.blocks,
+          ActionBlock(
+            startUtcMs: start,
+            endUtcMs: start,
+            type: ActionType.melatonin,
+            contextEnv: prim.first.contextEnv,
+            guidanceCode: melatoninGuidance,
+            priority: 2,
+            doseMgMin: 0.5,
+            doseMgMax: 0.5,
+          ),
+        ],
+        checkpoints: base.checkpoints,
+        strategy: base.strategy,
+        solvedDeltaPhiRad: base.solvedDeltaPhiRad,
+      );
+      final replan = SolverInput(
+        profile: baseInput.profile,
+        legs: baseInput.legs,
+        nowUtcMs: start + 2 * _hourMs,
+        replanFromNow: true,
+        priorPlan: prior,
+        airportLocations: _locs,
+      );
+      expect(() => solver.solve(replan), throwsA(isA<PriorPlanMismatchError>()));
+      expect(
+        () => const CircadianBeamSolver().solve(replan),
+        throwsA(isA<PriorPlanMismatchError>()),
+      );
+    });
+
+    test('clipped prior interval overlay spanning contexts is a typed mismatch', () {
+      final baseInput = _blrSfo();
+      final base = solver.solve(baseInput);
+      final prim = base.blocks.where((b) => b.priority == 1).toList()
+        ..sort((a, b) => a.startUtcMs.compareTo(b.startUtcMs));
+      final start = prim.first.startUtcMs;
+      final prior = PlanResult(
+        blocks: [
+          ...base.blocks,
+          ActionBlock(
+            startUtcMs: start - 4 * _slotMs,
+            endUtcMs: start + 12 * _hourMs,
+            type: ActionType.caffeineOk,
+            contextEnv: prim.first.contextEnv,
+            guidanceCode: caffeineOkGuidance,
+            priority: 2,
+            doseMgMin: 40,
+            doseMgMax: 40,
+          ),
+        ],
+        checkpoints: base.checkpoints,
+        strategy: base.strategy,
+        solvedDeltaPhiRad: base.solvedDeltaPhiRad,
+      );
+      final replan = SolverInput(
+        profile: baseInput.profile,
+        legs: baseInput.legs,
+        nowUtcMs: start + 12 * _hourMs,
+        replanFromNow: true,
+        priorPlan: prior,
+        airportLocations: _locs,
+      );
+      expect(() => solver.solve(replan), throwsA(isA<PriorPlanMismatchError>()));
+      expect(
+        () => const CircadianBeamSolver().solve(replan),
+        throwsA(isA<PriorPlanMismatchError>()),
+      );
+    });
+
+    test(
+      'frozen over-cap caffeine prefix with pregnancy/caffeine-sensitivity is typed mismatch',
+      () {
+        const baseProfile = ProfileSnapshot(
+          sleepStartMin: 1380,
+          sleepEndMin: 420,
+          chronotype: Chronotype.intermediate,
+          ageYears: 35,
+          sex: Sex.female,
+          usePreTravel: false,
+        );
+        final baseInput = _lhrJfk(profile: baseProfile);
+        final base = solver.solve(baseInput);
+        final prim = base.blocks.where((b) => b.priority == 1).toList()
+          ..sort((a, b) => a.startUtcMs.compareTo(b.startUtcMs));
+        final start = prim.first.startUtcMs;
+        final prior = PlanResult(
+          blocks: [
+            ...base.blocks,
+            ActionBlock(
+              startUtcMs: start,
+              endUtcMs: start + 12 * _hourMs,
+              type: ActionType.caffeineOk,
+              contextEnv: prim.first.contextEnv,
+              guidanceCode: caffeineOkGuidance,
+              priority: 2,
+              doseMgMin: 42,
+              doseMgMax: 42,
+            ),
+          ],
+          checkpoints: base.checkpoints,
+          strategy: base.strategy,
+          solvedDeltaPhiRad: base.solvedDeltaPhiRad,
+        );
+        const restrictedProfile = ProfileSnapshot(
+          sleepStartMin: 1380,
+          sleepEndMin: 420,
+          chronotype: Chronotype.intermediate,
+          ageYears: 35,
+          sex: Sex.female,
+          usePreTravel: false,
+          clinicalScreen: ClinicalScreen(pregnantOrNursing: true, caffeineSensitive: true),
+        );
+        final replan = SolverInput(
+          profile: restrictedProfile,
+          legs: baseInput.legs,
+          nowUtcMs: start + 12 * _hourMs,
+          replanFromNow: true,
+          priorPlan: prior,
+          airportLocations: _locs,
+        );
+        expect(() => solver.solve(replan), throwsA(isA<PriorPlanMismatchError>()));
+        expect(
+          () => const CircadianBeamSolver().solve(replan),
+          throwsA(isA<PriorPlanMismatchError>()),
+        );
+      },
+    );
 
     test('age >= 60 non-bipolar plan extends its seek-light runs and validates', () {
       final input = _blrSfo(

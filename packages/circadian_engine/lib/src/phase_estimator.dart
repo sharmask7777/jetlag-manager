@@ -120,8 +120,9 @@ BaselinePhaseEstimate estimateBaselinePhase(ProfileSnapshot profile) {
       : profile.freeSleepEndMin / 60.0;
   // A linear 0.8 slope is not 24 h-periodic, so the regression has one
   // canonical branch cut. Shift post-15:00 wakes back a day so the cut sits
-  // at 15:00 (outside the fitted habitual wake domain) and the regression is
-  // continuous across midnight and 02:00.
+  // at 15:00 and the regression is continuous across midnight and 02:00.
+  // The residual ~4.8 h step at 15:00 is an accepted domain limitation
+  // outside the fitted habitual wake range (<=15:00).
   final canonicalWake = rawWakeFree > 15.0 ? rawWakeFree - 24.0 : rawWakeFree;
   final dlmo0 = _mod24(0.80 * canonicalWake + 15.17);
   final cbtMin0 = _mod24(dlmo0 + 7.0);

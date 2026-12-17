@@ -85,8 +85,8 @@ SolverInput _input({
 T? _firstOrNull<T>(Iterable<T> items) => items.isEmpty ? null : items.first;
 
 /// Fragment invariant (I2): no priority-1 action run shorter than 60 min
-/// except NAP (30 or 90 min). Context-uniform block emission splits a run at
-/// a 30-min context boundary (e.g. TAKEOFF_LANDING) without changing the
+/// except NAP (15 or 75 min). Context-uniform block emission splits a run at
+/// a context boundary (e.g. the 30-min TAKEOFF_LANDING window) without changing the
 /// underlying per-slot action run, so adjacent same-action primary blocks are
 /// coalesced before checking the run duration. Applied to every solver e2e
 /// fixture below.
