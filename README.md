@@ -168,7 +168,7 @@ Emergency bypass: `git commit --no-verify` / `git push --no-verify` (CI still en
 | :--- | :--- | :--- |
 | `.github/workflows/ci.yml` | PR, push to `main` | gate self-tests + `scripts/check.sh` (ubuntu, engine goldens split out), engine goldens (macos-15), Android debug APK, iOS simulator build (macos-latest), **Maestro smoke (android emulator)** |
 | `.github/workflows/e2e.yml` | nightly 06:00 UTC, manual | Android emulator: `integration_test` + Maestro smoke/full; iOS simulator on manual dispatch: `integration_test` + Maestro smoke/full |
-| `.github/workflows/release.yml` | push tag `v*.*.*`, manual dispatch | signed Android AAB + APK, signature verification, checksums, GitHub Release (see "Release signing & publishing") |
+| `.github/workflows/release.yml` | push to `main`, push tag `v*.*.*`, manual dispatch | auto-tag + signed Android AAB + APK, signature verification, checksums, GitHub Release (see "Release signing & publishing") |
 
 Branch protection on `main` requires all five CI checks by exact name
 (`format / analyze / tests / coverage / complexity`, `engine goldens (macos)`,
@@ -209,19 +209,23 @@ How signing is wired:
 
 How a release is cut:
 
-1. Bump `version:` in `pubspec.yaml` (e.g. `1.0.0+1`). The tag mapping is
-   `vX.Y.Z` == pubspec `X.Y.Z+<build>` — the build number does not appear in
-   the tag.
-2. Push a tag matching `v*.*.*` (e.g. `git tag v1.0.0 && git push origin v1.0.0`).
-   `.github/workflows/release.yml` fails fast if the tag does not match the
-   pubspec version name.
+1. Bump `version:` in `pubspec.yaml` as part of the PR (e.g. `1.1.0+3`). The tag
+   mapping is `vX.Y.Z` == pubspec `X.Y.Z+<build>` — the build number does not
+   appear in the tag. PR CI fails if that version's GitHub Release already
+   exists, so merges cannot silently skip a version bump.
+2. Merge the PR to `main`. `.github/workflows/release.yml` runs automatically,
+   resolves `vX.Y.Z` from pubspec, creates the tag at the merge commit if it
+   is missing, and publishes the release. If the release already exists for
+   the current version, the workflow succeeds as a no-op without rebuilding.
 3. The workflow (ubuntu, JDK 17, Flutter stable) decodes the keystore secret,
    writes `key.properties`, builds `appbundle --release` + `apk --release`,
    verifies the APK signature with `apksigner`, computes `SHA256SUMS.txt`,
    and creates a GitHub Release for the tag attaching the `.aab`, `.apk` and
-   `SHA256SUMS.txt`. A manual `workflow_dispatch` with `dry_run=true` builds
-   and verifies the same signed artifacts but only uploads them as workflow
-   artifacts — no GitHub Release is created.
+   `SHA256SUMS.txt`. Pushing a matching `v*.*.*` tag manually still works as
+   an explicit rebuild/backfill (it fails fast if the tag does not match the
+   pubspec version name). A manual `workflow_dispatch` with `dry_run=true`
+   builds and verifies the same signed artifacts but only uploads them as
+   workflow artifacts — no tag or GitHub Release is created.
 
 GitHub Secrets (names only; values live in the backup below, never in the
 repo): `KEYSTORE_BASE64` (base64 of the `.jks`), `KEYSTORE_PASSWORD`,
