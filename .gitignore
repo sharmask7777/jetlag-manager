@@ -46,6 +46,7 @@ app.*.map.json
 
 # Project workspace (specs/task briefs/reports authored outside the repo history)
 .superpowers/
+.worktrees/
 
 # Maestro run artefacts
 ~/.maestro/

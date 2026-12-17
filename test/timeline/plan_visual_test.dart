@@ -157,12 +157,18 @@ final class _FakeDisplayTzStore implements DisplayTzModeStore {
   }
 }
 
-/// X fraction of [finder]'s center within [trackFinder]'s rect.
-double centerFraction(WidgetTester tester, Finder trackFinder, Finder finder) {
+/// Y fraction of [finder]'s center within [trackFinder]'s rect.
+double yCenterFraction(WidgetTester tester, Finder trackFinder, Finder finder) {
   final track = tester.getRect(trackFinder);
   final center = tester.getCenter(finder);
-  return (center.dx - track.left) / track.width;
+  return (center.dy - track.top) / track.height;
 }
+
+/// Finder for the 24h vertical track container inside a day section.
+Finder dayTrackOf(String dayKey) => find.descendant(
+  of: byId('plan_visual_day_$dayKey'),
+  matching: byId('plan_visual_track_$dayKey'),
+);
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -254,11 +260,14 @@ void main() {
       expect(parts, findsNWidgets(2));
       expect(labelOf(tester, parts.first), contains('Sleep 22:00–02:00'));
 
-      // Each clipped part is 2 h of its 24 h row.
+      // Each clipped part is 2 h of its 24 h vertical track.
       final day20 = tester.getRect(byId('plan_visual_day_2026-12-20'));
       final day21 = tester.getRect(byId('plan_visual_day_2026-12-21'));
-      expect(tester.getSize(parts.first).width / day20.width, closeTo(2 / 24, 0.02));
-      expect(tester.getSize(parts.last).width / day21.width, closeTo(2 / 24, 0.02));
+      expect(day21.top, greaterThan(day20.top));
+      final track20 = tester.getRect(dayTrackOf('2026-12-20'));
+      final track21 = tester.getRect(dayTrackOf('2026-12-21'));
+      expect(tester.getSize(parts.first).height / track20.height, closeTo(2 / 24, 0.02));
+      expect(tester.getSize(parts.last).height / track21.height, closeTo(2 / 24, 0.02));
 
       await tester.tap(parts.first);
       await tester.pump();
@@ -289,13 +298,17 @@ void main() {
       }
     });
 
-    testWidgets('(b) overlay markers sit at their instants and tap their blocks', (tester) async {
+    testWidgets('(b) composable vertical bars & overlay zones sit at their instants and columns', (
+      tester,
+    ) async {
       final tapped = <ActionBlock>[];
       await pumpVisual(
         tester,
         blocks: [
           blk('fly1', at(0, 5), at(0, 7), 'NEUTRAL', context: 'IN_FLIGHT'),
           blk('s1', at(0, 8), at(0, 16), 'SEEK_LIGHT'),
+          blk('av1', at(0, 10), at(0, 14), 'AVOID_LIGHT'),
+          blk('sl1', at(0, 20), at(0, 23), 'SLEEP', context: 'GROUND_NIGHT'),
           blk('caf1', at(0, 9), at(0, 12), 'CAFFEINE_OK', priority: 2),
           blk('cut1', at(0, 15), at(0, 15), 'CAFFEINE_CUTOFF', priority: 2),
           blk('mel1', at(0, 18), at(0, 18), 'MELATONIN', priority: 2),
@@ -304,14 +317,39 @@ void main() {
         tapped: tapped,
       );
 
-      final day = byId('plan_visual_day_2026-12-20');
-      expect(day, findsOneWidget);
+      final track = dayTrackOf('2026-12-20');
+      expect(track, findsOneWidget);
 
+      // Day (sun) and Night (moon) icons on primary vertical bars.
+      expect(
+        find.descendant(of: byId('plan_segment_s1'), matching: find.byIcon(Icons.wb_sunny)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: byId('plan_segment_sl1'),
+          matching: find.byIcon(Icons.nightlight_round),
+        ),
+        findsOneWidget,
+      );
+
+      // Separate parallel vertical columns left-to-right:
+      // Primary (s1) < Avoid (av1) < Caffeine (caf1) < Melatonin (mel1).
+      final s1Rect = tester.getRect(byId('plan_segment_s1'));
+      final av1Rect = tester.getRect(byId('plan_segment_av1'));
+      final caf1Rect = tester.getRect(byId('plan_marker_caf1'));
+      final mel1Rect = tester.getRect(byId('plan_marker_mel1'));
+      expect(av1Rect.left, greaterThanOrEqualTo(s1Rect.right - 1));
+      expect(caf1Rect.left, greaterThanOrEqualTo(av1Rect.right - 1));
+      expect(mel1Rect.left, greaterThanOrEqualTo(caf1Rect.right - 1));
+
+      // CAFFEINE_OK spans a vertical duration bar (3h = 3/24 of track height).
       expect(
         find.descendant(of: byId('plan_marker_caf1'), matching: find.byIcon(Icons.coffee)),
         findsOneWidget,
       );
-      expect(centerFraction(tester, day, byId('plan_marker_caf1')), closeTo(9 / 24, 0.02));
+      expect(caf1Rect.height / tester.getRect(track).height, closeTo(3 / 24, 0.02));
+      expect(yCenterFraction(tester, track, byId('plan_marker_caf1')), closeTo(10.5 / 24, 0.02));
       expect(labelOf(tester, byId('plan_marker_caf1')), contains('caf1'));
       expect(labelOf(tester, byId('plan_marker_caf1')), contains('09:00'));
 
@@ -319,21 +357,23 @@ void main() {
         find.descendant(of: byId('plan_marker_cut1'), matching: find.byIcon(Icons.coffee_outlined)),
         findsOneWidget,
       );
-      expect(centerFraction(tester, day, byId('plan_marker_cut1')), closeTo(15 / 24, 0.02));
+      expect(yCenterFraction(tester, track, byId('plan_marker_cut1')), closeTo(15 / 24, 0.02));
       expect(labelOf(tester, byId('plan_marker_cut1')), contains('cut1'));
 
       expect(
         find.descendant(of: byId('plan_marker_mel1'), matching: find.byIcon(Icons.medication)),
         findsOneWidget,
       );
-      expect(centerFraction(tester, day, byId('plan_marker_mel1')), closeTo(18 / 24, 0.02));
+      expect(yCenterFraction(tester, track, byId('plan_marker_mel1')), closeTo(18 / 24, 0.02));
       expect(labelOf(tester, byId('plan_marker_mel1')), contains('mel1'));
       expect(labelOf(tester, byId('plan_marker_mel1')), contains('18:00'));
 
       // Flight-context segment carries the plane icon at its start.
       expect(find.byIcon(Icons.flight), findsOneWidget);
-      expect(centerFraction(tester, day, find.byIcon(Icons.flight)), closeTo(5 / 24, 0.02));
+      expect(yCenterFraction(tester, track, find.byIcon(Icons.flight)), closeTo(5 / 24, 0.03));
 
+      await tester.ensureVisible(byId('plan_marker_mel1'));
+      await tester.pump();
       await tester.tap(byId('plan_marker_mel1'));
       await tester.pump();
       expect(tapped.map((b) => b.id), ['mel1']);
@@ -361,13 +401,10 @@ void main() {
       expect(byId('plan_visual_day_2026-12-20'), findsOneWidget);
       final segment = byId('plan_segment_warp1');
       expect(segment, findsOneWidget);
-      // Clamped to the 2dp minimum width.
-      expect(tester.getSize(segment).width, closeTo(2, 0.01));
+      // Clamped to the 2dp minimum height.
+      expect(tester.getSize(segment).height, closeTo(2, 0.01));
       // Bucketed by the projected local date of the segment start.
-      expect(
-        centerFraction(tester, byId('plan_visual_day_2026-12-20'), segment),
-        closeTo(15.5 / 24, 0.02),
-      );
+      expect(yCenterFraction(tester, dayTrackOf('2026-12-20'), segment), closeTo(15.5 / 24, 0.02));
     });
 
     testWidgets('(c2) date-crossing inverted AUTO segment clamps to 2dp (review §5a.2)', (
@@ -394,8 +431,8 @@ void main() {
       expect(byId('plan_visual_day_2026-12-21'), findsOneWidget);
       final segment = byId('plan_segment_warpX');
       expect(segment, findsOneWidget);
-      expect(tester.getSize(segment).width, lessThanOrEqualTo(2.01));
-      expect(tester.getSize(segment).width, closeTo(2, 0.01));
+      expect(tester.getSize(segment).height, lessThanOrEqualTo(2.01));
+      expect(tester.getSize(segment).height, closeTo(2, 0.01));
     });
 
     testWidgets('(d) AVOID segments carry the hatch painter (light and dark)', (tester) async {
@@ -437,17 +474,17 @@ void main() {
         tapped: tapped,
       );
 
+      final track = dayTrackOf('2026-12-20');
       expect(byId('plan_now_line'), findsOneWidget);
-      expect(
-        centerFraction(tester, byId('plan_visual_day_2026-12-20'), byId('plan_now_line')),
-        closeTo(10 / 24, 0.02),
-      );
+      expect(yCenterFraction(tester, track, byId('plan_now_line')), closeTo(10 / 24, 0.02));
       expect(byId('plan_past_dim'), findsOneWidget);
       expect(
-        tester.getSize(byId('plan_past_dim')).width /
-            tester.getRect(byId('plan_visual_day_2026-12-20')).width,
+        tester.getSize(byId('plan_past_dim')).height / tester.getRect(track).height,
         closeTo(10 / 24, 0.02),
       );
+      // Horizontal now-line spans wider than its 2dp thickness.
+      expect(tester.getSize(byId('plan_now_line')).height, closeTo(2, 0.01));
+      expect(tester.getSize(byId('plan_now_line')).width, greaterThan(100));
       // The now-line container uses the error color.
       final line = tester.widget<Container>(
         find.descendant(of: byId('plan_now_line'), matching: find.byType(Container)).first,
@@ -470,18 +507,47 @@ void main() {
         clock: () => clock,
         tapped: tapped,
       );
-      final day = byId('plan_visual_day_2026-12-20');
-      expect(centerFraction(tester, day, byId('plan_now_line')), closeTo(10 / 24, 0.02));
+      final track = dayTrackOf('2026-12-20');
+      expect(yCenterFraction(tester, track, byId('plan_now_line')), closeTo(10 / 24, 0.02));
 
       clock = at(0, 12);
       await tester.pump(const Duration(minutes: 60));
       await tester.pump();
-      expect(centerFraction(tester, day, byId('plan_now_line')), closeTo(12 / 24, 0.02));
+      expect(yCenterFraction(tester, track, byId('plan_now_line')), closeTo(12 / 24, 0.02));
 
       // Disposing cancels the periodic timer: advancing time is inert.
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(minutes: 120));
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('auto-scrolls on load to bring the current time into view and scrolls vertically', (
+      tester,
+    ) async {
+      final tapped = <ActionBlock>[];
+      await pumpVisual(
+        tester,
+        blocks: [
+          blk('d0', at(0, 8), at(0, 16), 'SEEK_LIGHT'),
+          blk('d1', at(1, 8), at(1, 16), 'SEEK_LIGHT'),
+          blk('d2', at(2, 8), at(2, 16), 'SEEK_LIGHT'),
+        ],
+        nowMs: at(2, 14),
+        tapped: tapped,
+      );
+      await tester.pumpAndSettle();
+
+      // Now line on day 2 must be scrolled into the visible 1200px viewport.
+      final nowRect = tester.getRect(byId('plan_now_line'));
+      expect(nowRect.top, greaterThanOrEqualTo(0));
+      expect(nowRect.bottom, lessThanOrEqualTo(1200));
+
+      // Dragging down scrolls back toward earlier days.
+      final beforeTop = tester.getRect(byId('plan_visual_day_2026-12-22')).top;
+      await tester.drag(byId('plan_visual_grid'), const Offset(0, 400));
+      await tester.pump();
+      final afterTop = tester.getRect(byId('plan_visual_day_2026-12-22')).top;
+      expect(afterTop, greaterThan(beforeTop));
     });
 
     testWidgets('empty block list still renders the grid shell and legend', (tester) async {
@@ -821,6 +887,68 @@ void main() {
       final stored = await ProfileRepository(db).getSingle();
       expect(stored!.displayTzMode, 'DESTINATION');
       expect(stored.ageYears, 41);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('Visual mode scrolls vertically and auto-scrolls to current time on load', (
+      tester,
+    ) async {
+      // Save a multi-day plan and set clock to day 3 (14:00) so the now-line
+      // is far below the top of the trip.
+      final planRepo = PlanRepository(db);
+      final day0 = DateTime.utc(2026, 12, 20).millisecondsSinceEpoch;
+      clockMs = day0 + 2 * 24 * hourMs + 14 * hourMs;
+      await planRepo.savePlan(
+        PlanUpsert(
+          tripId: trip.id,
+          segmentType: 'OUTBOUND',
+          strategy: 'SHIFT_ADVANCE',
+          engineVersion: 'test-engine',
+          profileSnapshotJson: '{}',
+          horizonStartUtcMs: day0,
+          horizonEndUtcMs: day0 + 3 * 24 * hourMs,
+        ),
+        blocks: [
+          BlockUpsert(
+            startUtcMs: day0 + 8 * hourMs,
+            endUtcMs: day0 + 16 * hourMs,
+            actionType: 'SEEK_LIGHT',
+            contextEnv: 'GROUND_DAY',
+            guidanceCode: 'seek_light',
+          ),
+          BlockUpsert(
+            startUtcMs: day0 + 24 * hourMs + 8 * hourMs,
+            endUtcMs: day0 + 24 * hourMs + 16 * hourMs,
+            actionType: 'SEEK_LIGHT',
+            contextEnv: 'GROUND_DAY',
+            guidanceCode: 'seek_light',
+          ),
+          BlockUpsert(
+            startUtcMs: day0 + 48 * hourMs + 8 * hourMs,
+            endUtcMs: day0 + 48 * hourMs + 16 * hourMs,
+            actionType: 'SEEK_LIGHT',
+            contextEnv: 'GROUND_DAY',
+            guidanceCode: 'seek_light',
+          ),
+        ],
+      );
+
+      await pumpScreen(tester);
+      await tester.pumpAndSettle();
+
+      // Now line must be visible within the 2400px viewport on initial load.
+      final nowRect = tester.getRect(byId('plan_now_line'));
+      expect(nowRect.top, greaterThanOrEqualTo(0));
+      expect(nowRect.bottom, lessThanOrEqualTo(2400));
+
+      // Dragging vertically on the visual plan scrolls the timeline.
+      final beforeTop = tester.getRect(byId('plan_now_line')).top;
+      await tester.drag(byId('plan_visual_grid'), const Offset(0, 400));
+      await tester.pump();
+      final afterTop = tester.getRect(byId('plan_now_line')).top;
+      expect(afterTop, greaterThan(beforeTop));
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(seconds: 1));
