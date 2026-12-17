@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:circadian_engine/src/beam_search_solver.dart';
 import 'package:circadian_engine/src/models.dart';
 import 'package:circadian_engine/src/sleep_caffeine.dart';
+import 'package:circadian_engine/src/sleep_policy.dart';
 import 'package:circadian_engine/src/trip_segments.dart';
 
 /// Weight of the daytime-sleepiness term in the §2.5 integrated
@@ -18,11 +19,21 @@ import 'package:circadian_engine/src/trip_segments.dart';
 /// (<=40% of peak phase term) and cannot by itself flip the comparison.
 const double quickTurnaroundLambda = math.pi / 6;
 
+/// Weight of the rolling-24 h sleep-excess term in the §2.5 integrated
+/// misalignment (radians per hour of sleep above the profile target).
+///
+/// Calibration (builder call, design §5.7): one hour of rolling sleep above
+/// `targetSleepMin` is weighted as a 1 h phase error — the same angular
+/// normalization as [quickTurnaroundLambda], `2π/24 = π/12 ≈ 0.2618` rad —
+/// so a candidate cannot win merely by sleeping longer than its target. The
+/// excess is measured from primary SLEEP/NAP blocks in the trailing 24 h at
+/// each checkpoint and capped at the profile's `maxRolling24hSleepMs`.
+const double quickTurnaroundSleepExcessWeight = math.pi / 12;
+
 /// Anchor-selection threshold (spec §2.5 / FR-14): Home-Anchor ships iff
 /// `M_anchor < 0.85 * M_shift` (at least 15% lower integrated misalignment).
 const double quickTurnaroundAnchorRatioThreshold = 0.85;
 
-const _slotMs = 1800000;
 const _hourMs = 3600000;
 const _dayMs = 86400000;
 const _businessStartMin = 540; // 09:00 local
@@ -96,9 +107,10 @@ Strategy _directionStrategy(SolverInput input, TurnaroundShape? shape) {
 /// The two runs share one identical [SolverInput] snapshot except for
 /// `targetMode`: Shift = [SolverTargetMode.shiftExcursion] (φ_target
 /// excursion to the destination and back), Anchor =
-/// [SolverTargetMode.homeAnchor] (φ_target home-locked plus the
-/// 09:00–18:00 destination wakefulness penalty). Costs are
-/// [integratedMisalignmentTotal] over first-departure → return+72 h.
+/// [SolverTargetMode.homeAnchor] (φ_target home-locked plus a hard
+/// SLEEP/NAP exclusion during 09:00–18:00 destination business hours).
+/// Costs are [integratedMisalignmentTotal] over first-departure →
+/// return+72 h.
 ///
 /// Winner selection: [QuickTurnaroundOverride.forceAnchor] /
 /// [QuickTurnaroundOverride.forceShift] from [override] (or the input's
@@ -163,7 +175,9 @@ Strategy evaluateQuickTurnaround(
 ///
 /// ```text
 /// M = ∫[dep, ret+72h] ( angdist(φ(t), φ_env(t))
-///                      + λ · DaytimeSleepiness(t) ) dt      [rad·h]
+///                      + λ · DaytimeSleepiness(t)
+///                      + w_sleep · max(0, rollingSleepH(t) − targetSleepH) ) dt
+///                                                                  [rad·h]
 /// ```
 ///
 /// Definitions (builder calls, documented):
@@ -183,17 +197,28 @@ Strategy evaluateQuickTurnaround(
 ///   checkpoint state (beam plans carry `C = 0`, so `S_eff = S`), counted
 ///   only when the local clock at the current location reads
 ///   09:00–18:00; zero at other local times.
+/// * `rollingSleepH(t)`: hours of primary SLEEP/NAP blocks overlapping
+///   `(t − 24 h, t]`, using [sleepBudgetForWindow] from the profile and
+///   `targetSleepH = targetSleepMin / 60`; capped at the profile's
+///   `maxRolling24hSleepMs` before taking the excess. The excess term is a
+///   soft comparator calibration ([quickTurnaroundSleepExcessWeight]).
 double integratedMisalignmentTotal(PlanResult plan, SolverInput input) {
   final legs = input.legs;
   final shape = describeTurnaround(legs);
   final homeOffsetMin = legs.first.depTzOffsetMin;
-  final preDays = input.profile.usePreTravel ? input.preTravelDays : 0;
-  final horizonStartMs = _floorSlot(legs.first.depUtcMs - preDays * _dayMs);
+  final horizonStartMs = effectiveHorizonStartMs(input);
   final phi0 = spinUpCircadian(
     profile: input.profile,
     homeOffsetMin: homeOffsetMin,
     horizonStartMs: horizonStartMs,
   ).state.phaseRad;
+  final windows = _primarySleepWindows(plan.blocks);
+  final budget = sleepBudgetForWindow(
+    sleepStartMin: input.profile.sleepStartMin,
+    sleepEndMin: input.profile.sleepEndMin,
+  );
+  final targetSleepH = budget.targetSleepMin / 60;
+  final capSleepH = budget.maxRolling24hSleepMs / _hourMs;
   final windowStartMs = legs.first.depUtcMs;
   final windowEndMs = legs.last.arrUtcMs + 72 * _hourMs;
   var total = 0.0;
@@ -201,9 +226,59 @@ double integratedMisalignmentTotal(PlanResult plan, SolverInput input) {
     if (cp.timestampUtcMs <= windowStartMs || cp.timestampUtcMs > windowEndMs) {
       continue;
     }
-    total += _integrandAt(cp, input, shape, phi0, horizonStartMs) * 1.0;
+    final excess = _sleepExcessCost(
+      cp.timestampUtcMs,
+      windows,
+      targetSleepH: targetSleepH,
+      capSleepH: capSleepH,
+    );
+    total += (_integrandAt(cp, input, shape, phi0, horizonStartMs) + excess) * 1.0;
   }
   return total;
+}
+
+List<({int startMs, int endMs})> _primarySleepWindows(List<ActionBlock> blocks) {
+  final windows = <({int startMs, int endMs})>[];
+  for (final block in blocks) {
+    if (block.priority != 1 || block.endUtcMs <= block.startUtcMs) {
+      continue;
+    }
+    if (block.type != ActionType.sleep && block.type != ActionType.nap) {
+      continue;
+    }
+    windows.add((startMs: block.startUtcMs, endMs: block.endUtcMs));
+  }
+  windows.sort((a, b) => a.startMs.compareTo(b.startMs));
+  return windows;
+}
+
+double _sleepExcessCost(
+  int tsMs,
+  List<({int startMs, int endMs})> windows, {
+  required double targetSleepH,
+  required double capSleepH,
+}) {
+  final rollingSleepH = _rollingSleepHAt(tsMs, windows, capSleepH);
+  return quickTurnaroundSleepExcessWeight * math.max(0.0, rollingSleepH - targetSleepH);
+}
+
+double _rollingSleepHAt(int tsMs, List<({int startMs, int endMs})> windows, double capSleepH) {
+  final windowStartMs = tsMs - _dayMs;
+  var overlapMs = 0;
+  for (final w in windows) {
+    if (w.endMs <= windowStartMs) {
+      continue;
+    }
+    if (w.startMs >= tsMs) {
+      break;
+    }
+    final start = math.max(w.startMs, windowStartMs);
+    final end = math.min(w.endMs, tsMs);
+    if (end > start) {
+      overlapMs += end - start;
+    }
+  }
+  return math.min(capSleepH, overlapMs / _hourMs);
 }
 
 double _integrandAt(
@@ -256,5 +331,3 @@ int _localMinuteOfDay(int utcMs, int offsetMin) {
   final m = ((utcMs + offsetMin * 60000) ~/ 60000) % 1440;
   return m < 0 ? m + 1440 : m;
 }
-
-int _floorSlot(int ms) => (ms ~/ _slotMs) * _slotMs;

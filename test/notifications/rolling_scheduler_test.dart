@@ -167,25 +167,37 @@ void main() {
     );
   });
 
-  BlockUpsert blk(String id, int startMs, int endMs, String type) {
+  BlockUpsert blk(
+    String id,
+    int startMs,
+    int endMs,
+    String type, {
+    String context = 'GROUND_DAY',
+    int priority = 1,
+  }) {
     return BlockUpsert(
       id: id,
       startUtcMs: startMs,
       endUtcMs: endMs,
       actionType: type,
-      contextEnv: 'GROUND_DAY',
+      contextEnv: context,
       guidanceCode: 'test_guidance',
+      priority: priority,
     );
   }
 
-  Future<CircadianPlan> seedPlan(String planId, List<BlockUpsert> blocks) {
+  Future<CircadianPlan> seedPlan(
+    String planId,
+    List<BlockUpsert> blocks, {
+    String segmentType = 'OUTBOUND',
+  }) {
     final start = blocks.first.startUtcMs;
     final end = blocks.map((b) => b.endUtcMs).reduce((a, b) => a > b ? a : b);
     return plans.savePlan(
       PlanUpsert(
         id: planId,
         tripId: 'trip-1',
-        segmentType: 'OUTBOUND',
+        segmentType: segmentType,
         strategy: 'SHIFT_ADVANCE',
         engineVersion: 'test-engine',
         profileSnapshotJson: '{}',
@@ -265,7 +277,8 @@ void main() {
 
     final result = await scheduler.reconcileQueue();
 
-    expect(result.pendingCount, 8); // 6 START + 2 PRE_ALERT, no sentinel.
+    // 6 START + 2 PRE_ALERT + 1 WAKE (SLEEP), no sentinel.
+    expect(result.pendingCount, 9);
     expect(result.sentinelScheduled, isFalse);
     final rows = await pendingRows();
     final startsByBlock = {
@@ -283,6 +296,9 @@ void main() {
       final block = blocks.singleWhere((b) => b.id == row.blockId);
       expect(row.triggerUtcMs, block.startUtcMs - 15 * _minuteMs);
     }
+    final wake = rows.singleWhere((row) => row.notifKind == 'WAKE');
+    expect(wake.blockId, 'b2');
+    expect(wake.triggerUtcMs, blocks[2].endUtcMs);
   });
 
   test('heavy pre-alert load still caps at 56 pending (55 candidates + sentinel)', () async {
@@ -296,15 +312,19 @@ void main() {
 
     expect(result.pendingCount, 56);
     expect(gateway.scheduled, hasLength(56));
-    // Candidate stream interleaves pre-alerts and starts; the sentinel sits
-    // 30 min before candidate index 55.
+    // Each separate SLEEP run emits a pre-alert, START and WAKE; the sentinel
+    // sits 30 min before candidate index 55 and the 56th row is the sentinel.
     final candidates = <int>[
-      for (final b in blocks) ...[b.startUtcMs - 15 * _minuteMs, b.startUtcMs],
+      for (final b in blocks) ...[b.startUtcMs - 15 * _minuteMs, b.startUtcMs, b.endUtcMs],
     ]..sort();
     final sentinel = gateway.scheduled.singleWhere(
       (entry) => entry.body == 'Open app to load your next jet lag alerts',
     );
     expect(sentinel.triggerUtcMs, candidates[55] - 30 * _minuteMs);
+    final rows = await pendingRows();
+    expect(rows, hasLength(56));
+    expect(rows.where((row) => row.notifKind == 'SENTINEL'), hasLength(1));
+    expect(rows.where((row) => row.notifKind == 'WAKE'), isNotEmpty);
   });
 
   test('regeneration cancels prior pending ids and allocates fresh stable ids', () async {
@@ -314,7 +334,7 @@ void main() {
     ]);
     await scheduler.reconcileQueue();
     final oldIds = (await pendingRows()).map((row) => row.osNotifId).toSet();
-    expect(oldIds, hasLength(3)); // 2 START + 1 PRE_ALERT.
+    expect(oldIds, hasLength(4)); // 2 START + 1 PRE_ALERT + 1 WAKE.
 
     // Regenerate: savePlan demotes plan-1 and inserts entirely new blocks.
     await seedPlan('plan-2', [
@@ -365,6 +385,121 @@ void main() {
     expect(second.canceledCount, 0);
     expect(gateway.scheduled, hasLength(scheduledAfterFirst));
     expect((await pendingRows()).map((row) => row.osNotifId).toSet(), idsAfterFirst);
+    expect((await pendingRows()).where((row) => row.notifKind == 'WAKE'), hasLength(1));
+  });
+
+  test('split core SLEEP run emits one START/pre-alert and one WAKE at run end', () async {
+    await seedPlan('plan-1', [
+      blk('sleep-a', t0 + _hourMs, t0 + 2 * _hourMs, 'SLEEP', context: 'GROUND_NIGHT'),
+      blk('sleep-b', t0 + 2 * _hourMs, t0 + 3 * _hourMs, 'SLEEP', context: 'IN_FLIGHT'),
+      blk('after', t0 + 3 * _hourMs, t0 + 4 * _hourMs, 'NEUTRAL'),
+    ]);
+
+    final result = await scheduler.reconcileQueue();
+
+    expect(result.pendingCount, 3);
+    final rows = await pendingRows();
+    expect(rows.map((row) => row.notifKind), ['PRE_ALERT', 'START', 'WAKE']);
+    expect(rows.every((row) => row.blockId == 'sleep-a'), isTrue);
+    expect(rows[0].triggerUtcMs, t0 + _hourMs - 15 * _minuteMs);
+    expect(rows[1].triggerUtcMs, t0 + _hourMs);
+    expect(rows[2].triggerUtcMs, t0 + 3 * _hourMs);
+    expect(rows.where((row) => row.blockId == 'sleep-b'), isEmpty);
+    final wake = gateway.scheduled.singleWhere((entry) => entry.id == rows[2].osNotifId);
+    expect(wake.title, 'Time to wake');
+    expect(
+      wake.body,
+      'Your planned sleep block has ended. Get up and start the next block of your plan.',
+    );
+    final payload = NotificationPayload.decode(wake.payload);
+    expect(payload.planId, 'plan-1');
+    expect(payload.blockId, 'sleep-a');
+  });
+
+  test('core SLEEP run coalesces across contiguous segment plan rows', () async {
+    await seedPlan('plan-out', [blk('sleep-a', t0 + _hourMs, t0 + 2 * _hourMs, 'SLEEP')]);
+    await seedPlan('plan-home', [
+      blk('sleep-b', t0 + 2 * _hourMs, t0 + 3 * _hourMs, 'SLEEP', context: 'IN_FLIGHT'),
+      blk('after', t0 + 3 * _hourMs, t0 + 4 * _hourMs, 'NEUTRAL'),
+    ], segmentType: 'HOMEBOUND');
+
+    final result = await scheduler.reconcileQueue();
+
+    expect(result.pendingCount, 3);
+    final rows = await pendingRows();
+    expect(rows.map((row) => row.notifKind), ['PRE_ALERT', 'START', 'WAKE']);
+    expect(rows.every((row) => row.blockId == 'sleep-a'), isTrue);
+    expect(rows.every((row) => row.planId == 'plan-out'), isTrue);
+    expect(rows[0].triggerUtcMs, t0 + _hourMs - 15 * _minuteMs);
+    expect(rows[1].triggerUtcMs, t0 + _hourMs);
+    expect(rows[2].triggerUtcMs, t0 + 3 * _hourMs);
+    expect(rows.where((row) => row.planId == 'plan-home'), isEmpty);
+  });
+
+  test('SLEEP followed by NEUTRAL yields WAKE at sleep end', () async {
+    await seedPlan('plan-1', [
+      blk('sleep', t0 + _hourMs, t0 + 2 * _hourMs, 'SLEEP'),
+      blk('neutral', t0 + 2 * _hourMs, t0 + 3 * _hourMs, 'NEUTRAL'),
+    ]);
+
+    await scheduler.reconcileQueue();
+
+    final rows = await pendingRows();
+    expect(rows.map((row) => row.notifKind), ['PRE_ALERT', 'START', 'WAKE']);
+    final wake = rows.singleWhere((row) => row.notifKind == 'WAKE');
+    expect(wake.blockId, 'sleep');
+    expect(wake.triggerUtcMs, t0 + 2 * _hourMs);
+  });
+
+  test('NAP never emits WAKE', () async {
+    await seedPlan('plan-1', [blk('nap', t0 + _hourMs, t0 + 2 * _hourMs, 'NAP')]);
+
+    final result = await scheduler.reconcileQueue();
+
+    expect(result.pendingCount, 1);
+    final rows = await pendingRows();
+    expect(rows.single.notifKind, 'START');
+    expect(rows.single.blockId, 'nap');
+  });
+
+  test('WAKE ignores overlay markers and breaks on a gap between SLEEP blocks', () async {
+    await seedPlan('plan-1', [
+      blk('s1', t0 + _hourMs, t0 + 2 * _hourMs, 'SLEEP'),
+      blk('marker', t0 + 2 * _hourMs, t0 + 2 * _hourMs, 'MELATONIN', priority: 2),
+      blk('s2', t0 + 2 * _hourMs, t0 + 3 * _hourMs, 'SLEEP'),
+      blk('gap', t0 + 3 * _hourMs, t0 + 3 * _hourMs + 30 * _minuteMs, 'NEUTRAL'),
+      blk('s3', t0 + 4 * _hourMs, t0 + 5 * _hourMs, 'SLEEP'),
+    ]);
+
+    await scheduler.reconcileQueue();
+
+    final rows = await pendingRows();
+    final wakes = rows.where((row) => row.notifKind == 'WAKE').toList();
+    expect(wakes.map((row) => row.blockId), ['s1', 's3']);
+    expect(wakes.map((row) => row.triggerUtcMs), [t0 + 3 * _hourMs, t0 + 5 * _hourMs]);
+    final starts = rows.where((row) => row.notifKind == 'START').toList();
+    expect(starts.map((row) => row.blockId), containsAll(['s1', 'marker', 's3']));
+    expect(starts.where((row) => row.blockId == 's2'), isEmpty);
+  });
+
+  test('regeneration cancels old WAKE and schedules a new WAKE at new sleep end', () async {
+    await seedPlan('plan-1', [blk('old-sleep', t0 + _hourMs, t0 + 2 * _hourMs, 'SLEEP')]);
+    await scheduler.reconcileQueue();
+    final oldWake = (await pendingRows()).singleWhere((row) => row.notifKind == 'WAKE');
+
+    await seedPlan('plan-2', [blk('new-sleep', t0 + 4 * _hourMs, t0 + 5 * _hourMs, 'SLEEP')]);
+    final result = await scheduler.reconcileQueue();
+
+    expect(result.canceledCount, 3);
+    final oldWakeRow = await (db.select(
+      db.scheduledNotifications,
+    )..where((row) => row.osNotifId.equals(oldWake.osNotifId))).getSingle();
+    expect(oldWakeRow.status, 'CANCELED');
+    expect(gateway.canceled, contains(oldWake.osNotifId));
+    final newWake = (await pendingRows()).singleWhere((row) => row.notifKind == 'WAKE');
+    expect(newWake.blockId, 'new-sleep');
+    expect(newWake.triggerUtcMs, t0 + 5 * _hourMs);
+    expect(newWake.osNotifId, isNot(oldWake.osNotifId));
   });
 
   test('past blocks ignored; pre-alert dropped when its trigger already passed', () async {
@@ -375,11 +510,12 @@ void main() {
 
     final result = await scheduler.reconcileQueue();
 
-    // Only the imminent SLEEP START (pre-alert would be t0-5m, in the past).
-    expect(result.pendingCount, 1);
+    // The imminent SLEEP START (pre-alert would be t0-5m, in the past) and
+    // its WAKE at the block end.
+    expect(result.pendingCount, 2);
     final rows = await pendingRows();
-    expect(rows.single.notifKind, 'START');
-    expect(rows.single.blockId, 'soon');
+    expect(rows.map((row) => row.notifKind), ['START', 'WAKE']);
+    expect(rows.every((row) => row.blockId == 'soon'), isTrue);
   });
 
   test('pending rows past their trigger are marked FIRED, not re-canceled', () async {

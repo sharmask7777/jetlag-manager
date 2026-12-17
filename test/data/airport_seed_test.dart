@@ -134,6 +134,28 @@ void main() {
       }
     });
 
+    test('every SLEEP card carries the early-wake escape guidance tip', () {
+      const earlyWake =
+          "If you wake early, get up and continue the next plan block; don't force extra sleep";
+      final sleepCards = cards.entries
+          .where((entry) => entry.key == 'sleep_dark_fallback' || entry.key.startsWith('SLEEP'))
+          .toList();
+      expect(sleepCards, isNotEmpty);
+      for (final entry in sleepCards) {
+        final card = entry.value as Map<String, dynamic>;
+        final tips = (card['tips'] as List<dynamic>).cast<String>();
+        expect(tips, contains(earlyWake), reason: entry.key);
+      }
+    });
+
+    test('SLEEP_GROUND_DAY why-now explains bounded shifted-window sleep', () {
+      final card = cards['SLEEP_GROUND_DAY'] as Map<String, dynamic>;
+      final whyNow = (card['why_now'] as String).toLowerCase();
+      expect(whyNow, contains('bounded'));
+      expect(whyNow, contains('shifted'));
+      expect(whyNow, contains('sleep window'));
+    });
+
     // Pinned engine emission matrix. The root package has no engine
     // dependency, so the 8 engine-emitted guidance codes are pinned here
     // verbatim from their engine sources:

@@ -236,24 +236,96 @@ double _round2(double value) => (value * 100).round() / 100;
 
 int _primaryCount(PlanResult plan) => plan.blocks.where((block) => block.priority == 1).length;
 
+/// Longest contiguous core SLEEP run (adjacent primary SLEEP blocks are
+/// coalesced across context/frozen splits so the reported max is the real
+/// sleep opportunity length, not one emitted fragment).
+int _maxContinuousSleepMs(PlanResult plan) {
+  final sleepBlocks = [
+    for (final block in plan.blocks)
+      if (block.priority == 1 &&
+          block.type == ActionType.sleep &&
+          block.endUtcMs > block.startUtcMs)
+        block,
+  ]..sort((a, b) => a.startUtcMs.compareTo(b.startUtcMs));
+  var maxMs = 0;
+  int? runStart;
+  int? runEnd;
+  for (final block in sleepBlocks) {
+    if (runEnd != null && block.startUtcMs <= runEnd) {
+      if (block.endUtcMs > runEnd) {
+        runEnd = block.endUtcMs;
+      }
+    } else {
+      runStart = block.startUtcMs;
+      runEnd = block.endUtcMs;
+    }
+    final duration = runEnd - runStart!;
+    if (duration > maxMs) {
+      maxMs = duration;
+    }
+  }
+  return maxMs;
+}
+
+/// Runs the shared plan invariant validator (design §5.6/§5.11) and captures
+/// the failure message so the harness reports it instead of crashing.
+({bool ok, String? error}) _validateGoldenPlan(PlanResult plan, SolverInput input) {
+  try {
+    validatePlanResult(plan, input);
+    return (ok: true, error: null);
+    // PlanInvariantError extends StateError; catching it is the validator's
+    // documented fail-closed contract for this harness.
+    // ignore: avoid_catching_errors
+  } on PlanInvariantError catch (error) {
+    return (ok: false, error: error.toString());
+  }
+}
+
 int _runGolden() {
   final summaries = <Map<String, Object?>>[];
+  final budget = sleepBudgetForWindow(
+    sleepStartMin: _profile.sleepStartMin,
+    sleepEndMin: _profile.sleepEndMin,
+  );
+  final capHours = budget.maxContinuousSleepMs / Duration.millisecondsPerHour;
   var allOk = true;
+  var allSleepOk = true;
+  var allValidatorOk = true;
+  var overallMaxSleepMs = 0;
   for (final scenario in _goldenScenarios()) {
-    final first = solveTrip(scenario.buildInput()).stitchedPlan;
+    final input = scenario.buildInput();
+    final first = solveTrip(input).stitchedPlan;
     final second = solveTrip(scenario.buildInput()).stitchedPlan;
     final deterministic = _samePlan(first, second);
     final adaptationH = _adaptationH(first, scenario);
     final inBand =
         adaptationH >= scenario.minAdaptationH! && adaptationH <= scenario.maxAdaptationH!;
-    final ok = deterministic && inBand && first.strategy == scenario.expectedStrategy;
+    final maxSleepMs = _maxContinuousSleepMs(first);
+    final maxSleepH = maxSleepMs / Duration.millisecondsPerHour;
+    final sleepOk = maxSleepMs <= budget.maxContinuousSleepMs;
+    final validation = _validateGoldenPlan(first, input);
+    final validatorOk = validation.ok;
+    final ok =
+        deterministic &&
+        inBand &&
+        first.strategy == scenario.expectedStrategy &&
+        sleepOk &&
+        validatorOk;
     allOk = allOk && ok;
+    allSleepOk = allSleepOk && sleepOk;
+    allValidatorOk = allValidatorOk && validatorOk;
+    if (maxSleepMs > overallMaxSleepMs) {
+      overallMaxSleepMs = maxSleepMs;
+    }
+    final validatorDetail = validation.error == null ? '' : ' validator_error=${validation.error}';
     stdout.writeln(
       '${ok ? 'PASS' : 'FAIL'} ${scenario.name} '
       'strategy=${first.strategy.dbValue} '
       'adaptation=${adaptationH.toStringAsFixed(2)}h '
       '(band [${scenario.minAdaptationH}, ${scenario.maxAdaptationH}]) '
-      'blocks=${first.blocks.length} deterministic=$deterministic',
+      'blocks=${first.blocks.length} deterministic=$deterministic '
+      'max_sleep_hours=${_round2(maxSleepH)} '
+      'sleep_ok=$sleepOk validator_ok=$validatorOk$validatorDetail',
     );
     summaries.add(<String, Object?>{
       'name': scenario.name,
@@ -263,9 +335,24 @@ int _runGolden() {
       'blocks': first.blocks.length,
       'checkpoints': first.checkpoints.length,
       'deterministic': deterministic,
+      'max_sleep_hours': _round2(maxSleepH),
+      'max_sleep_cap_hours': _round2(capHours),
+      'sleep_ok': sleepOk,
+      'validator_ok': validatorOk,
+      if (validation.error != null) 'validator_error': validation.error,
     });
   }
-  stdout.writeln(jsonEncode({'command': 'golden', 'ok': allOk, 'scenarios': summaries}));
+  stdout.writeln(
+    jsonEncode(<String, Object?>{
+      'command': 'golden',
+      'ok': allOk,
+      'max_sleep_hours': _round2(overallMaxSleepMs / Duration.millisecondsPerHour),
+      'max_sleep_cap_hours': _round2(capHours),
+      'sleep_ok': allSleepOk,
+      'validator_ok': allValidatorOk,
+      'scenarios': summaries,
+    }),
+  );
   return allOk ? 0 : 1;
 }
 

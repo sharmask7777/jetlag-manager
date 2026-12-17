@@ -303,7 +303,7 @@ class ScheduledNotifications extends Table {
       text().nullable().references(ActionBlocks, #id, onDelete: KeyAction.cascade)();
 
   TextColumn get notifKind =>
-      text().check(notifKind.isIn(const ['PRE_ALERT', 'START', 'SENTINEL']))();
+      text().check(notifKind.isIn(const ['PRE_ALERT', 'START', 'SENTINEL', 'WAKE']))();
 
   IntColumn get triggerUtcMs => integer()();
 
@@ -352,20 +352,6 @@ class SyncOutbox extends Table {
   Set<Column> get primaryKey => {id};
 }
 
-@DriftDatabase(
-  tables: [
-    UserProfiles,
-    Trips,
-    FlightLegs,
-    CircadianPlans,
-    ActionBlocks,
-    CircadianStateCheckpoints,
-    PostTripSurveys,
-    ScheduledNotifications,
-    ClockAnchors,
-    SyncOutbox,
-  ],
-)
 // coverage:ignore-end
 /// Production mobile-platform detection for the NFR-06 foreground key
 /// probe: true on Android/iOS, false on desktop/test hosts (where the
@@ -392,6 +378,20 @@ void assertSqlCipherVersion(Object? cipherVersion) {
   );
 }
 
+@DriftDatabase(
+  tables: [
+    UserProfiles,
+    Trips,
+    FlightLegs,
+    CircadianPlans,
+    ActionBlocks,
+    CircadianStateCheckpoints,
+    PostTripSurveys,
+    ScheduledNotifications,
+    ClockAnchors,
+    SyncOutbox,
+  ],
+)
 class AppDatabase extends _$AppDatabase {
   new(super.e);
 
@@ -484,12 +484,20 @@ class AppDatabase extends _$AppDatabase {
   }
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onCreate: (migrator) async {
       await migrator.createAll();
+    },
+    onUpgrade: (migrator, from, to) async {
+      if (from < 2) {
+        // v2 adds 'WAKE' to scheduled_notifications.notif_kind; SQLite cannot
+        // alter a CHECK constraint in place, so rebuild the ledger table and
+        // copy every existing row (TableMigration preserves its index too).
+        await migrator.alterTable(TableMigration(scheduledNotifications));
+      }
     },
     // No beforeOpen pragmas: foreign_keys/journal_mode pragmas are no-ops
     // inside drift's migration transaction, so both factories above apply

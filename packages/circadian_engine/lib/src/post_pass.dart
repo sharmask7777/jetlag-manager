@@ -1,6 +1,9 @@
+import 'dart:math' as math;
+
 import 'package:circadian_engine/src/context_mask.dart';
 import 'package:circadian_engine/src/models.dart';
 import 'package:circadian_engine/src/sleep_caffeine.dart';
+import 'package:circadian_engine/src/sleep_policy.dart';
 
 /// Exact FR-10 dark-fallback instruction attached to every SLEEP block via
 /// [sleepDarkFallbackGuidance] (spec FR-10; design §9a item 4).
@@ -93,20 +96,34 @@ abstract final class PostPass {
   /// Merges fragments shorter than 60 min into a neighbouring run.
   ///
   /// Slots before [lockedPrefixSlots] are never flipped (FR-07 replan
-  /// preservation). A flip never assigns SLEEP to a sleep-forbidden context
-  /// or to a slot in [sleepBlockedSlots] (quick-turnaround anchor
-  /// destination-business-hours wakefulness, §2.5);
-  /// when the previous run is the locked prefix, the fragment flips forward
-  /// (or to NEUTRAL) instead of extending the preserved block.
+  /// preservation). A flip never assigns SLEEP to a sleep-forbidden context,
+  /// a slot outside the target sleep opportunity ([inSleepOpportunity] /
+  /// [sleepAllowed]), a slot in [sleepBlockedSlots] (quick-turnaround anchor
+  /// destination-business-hours wakefulness, §2.5), or a slot that would push
+  /// the resulting contiguous SLEEP run or rolling 24 h total past
+  /// [sleepBudget]; when the preferred neighbour is infeasible the next
+  /// neighbour or NEUTRAL is used. When the previous run is the locked prefix,
+  /// the fragment flips forward instead of extending the preserved block.
   static List<ActionType> smoothPrimary({
     required List<ActionType> actions,
     required List<ContextEnv> contexts,
+    required List<bool> sleepAllowed,
+    required List<bool> inSleepOpportunity,
+    required SleepBudget sleepBudget,
     int lockedPrefixSlots = 0,
     Set<int> sleepBlockedSlots = const {},
   }) {
     final result = List<ActionType>.of(actions);
     for (var pass = 0; pass < result.length; pass++) {
-      if (!_smoothOnePass(result, contexts, lockedPrefixSlots, sleepBlockedSlots)) {
+      if (!_smoothOnePass(
+        result,
+        contexts,
+        lockedPrefixSlots,
+        sleepBlockedSlots,
+        sleepAllowed,
+        inSleepOpportunity,
+        sleepBudget,
+      )) {
         break;
       }
     }
@@ -123,13 +140,23 @@ abstract final class PostPass {
   /// locked-prefix boundary counts as a run break for the left neighbours.
   /// Consecutive naps are spaced at least 4 h apart (builder call: the beam
   /// S trajectory does not reflect nap decay, so stacking naps on stale S
-  /// would over-prescribe). Locked prefix slots and [sleepBlockedSlots]
-  /// (anchor business-hours wakefulness) are never rewritten.
+  /// would over-prescribe). Every inserted NAP counts toward the rolling 24 h
+  /// sleep budget ([sleepBudget]), together with core SLEEP and any earlier
+  /// inserted NAP, so a nap is skipped when it would exceed the cap. NAP
+  /// insertion remains governed by the FR-11/NAP rules (S > 0.65, >= 4 h
+  /// before next core SLEEP, context permits sleep) and is available outside
+  /// the core sleep opportunity; [sleepAllowed] and [inSleepOpportunity] are
+  /// accepted for a uniform post-pass policy signature. Locked prefix slots
+  /// and [sleepBlockedSlots] (anchor business-hours wakefulness) are never
+  /// rewritten.
   static List<ActionType> insertNaps({
     required List<ActionType> actions,
     required List<ContextEnv> contexts,
     required List<int> slotStartsMs,
     required List<double> sleepPressureAtSlotStart,
+    required List<bool> sleepAllowed,
+    required List<bool> inSleepOpportunity,
+    required SleepBudget sleepBudget,
     int lockedPrefixSlots = 0,
     Set<int> sleepBlockedSlots = const {},
   }) {
@@ -147,6 +174,7 @@ abstract final class PostPass {
         lastNapStartMs,
         lockedPrefixSlots,
         sleepBlockedSlots,
+        sleepBudget,
       )) {
         continue;
       }
@@ -246,6 +274,9 @@ abstract final class PostPass {
     List<ContextEnv> contexts,
     int locked,
     Set<int> sleepBlockedSlots,
+    List<bool> sleepAllowed,
+    List<bool> inSleepOpportunity,
+    SleepBudget sleepBudget,
   ) {
     final runs = _runs(actions);
     for (var r = 0; r < runs.length; r++) {
@@ -253,7 +284,17 @@ abstract final class PostPass {
       if (run.length >= 2 || run.start < locked) {
         continue;
       }
-      final replacement = _replacementFor(actions, runs, r, contexts, locked, sleepBlockedSlots);
+      final replacement = _replacementFor(
+        actions,
+        runs,
+        r,
+        contexts,
+        locked,
+        sleepBlockedSlots,
+        sleepAllowed,
+        inSleepOpportunity,
+        sleepBudget,
+      );
       if (replacement == null || replacement == run.action) {
         continue;
       }
@@ -272,6 +313,9 @@ abstract final class PostPass {
     List<ContextEnv> contexts,
     int locked,
     Set<int> sleepBlockedSlots,
+    List<bool> sleepAllowed,
+    List<bool> inSleepOpportunity,
+    SleepBudget sleepBudget,
   ) {
     final run = runs[runIndex];
     final candidates = <ActionType>[];
@@ -283,7 +327,16 @@ abstract final class PostPass {
     }
     candidates.add(ActionType.neutral);
     for (final candidate in candidates) {
-      if (_allowedAtRun(candidate, actions, run, contexts, sleepBlockedSlots)) {
+      if (_allowedAtRun(
+        candidate,
+        actions,
+        run,
+        contexts,
+        sleepBlockedSlots,
+        sleepAllowed,
+        inSleepOpportunity,
+        sleepBudget,
+      )) {
         return candidate;
       }
     }
@@ -296,16 +349,80 @@ abstract final class PostPass {
     _Run run,
     List<ContextEnv> contexts,
     Set<int> sleepBlockedSlots,
+    List<bool> sleepAllowed,
+    List<bool> inSleepOpportunity,
+    SleepBudget sleepBudget,
   ) {
     if (candidate != ActionType.sleep) {
       return true;
     }
+    if (!_sleepFlipSlotsAllowed(
+      run,
+      contexts,
+      sleepBlockedSlots,
+      sleepAllowed,
+      inSleepOpportunity,
+    )) {
+      return false;
+    }
+    return _sleepCapsAllowRun(actions, run, sleepBudget);
+  }
+
+  static bool _sleepFlipSlotsAllowed(
+    _Run run,
+    List<ContextEnv> contexts,
+    Set<int> sleepBlockedSlots,
+    List<bool> sleepAllowed,
+    List<bool> inSleepOpportunity,
+  ) {
     for (var i = run.start; i < run.start + run.length; i++) {
-      if (ContextMask.sleepForbidden(contexts[i]) || sleepBlockedSlots.contains(i)) {
+      if (ContextMask.sleepForbidden(contexts[i]) ||
+          sleepBlockedSlots.contains(i) ||
+          !sleepAllowed[i] ||
+          !inSleepOpportunity[i]) {
         return false;
       }
     }
     return true;
+  }
+
+  static bool _sleepCapsAllowRun(List<ActionType> actions, _Run run, SleepBudget budget) {
+    var left = run.start - 1;
+    while (left >= 0 && actions[left] == ActionType.sleep) {
+      left--;
+    }
+    var right = run.start + run.length;
+    while (right < actions.length && actions[right] == ActionType.sleep) {
+      right++;
+    }
+    if (right - left - 1 > budget.maxContinuousSleepSlots) {
+      return false;
+    }
+    return _rollingCapAllowRun(actions, run, budget.maxRolling24hSleepSlots);
+  }
+
+  static bool _rollingCapAllowRun(List<ActionType> actions, _Run run, int maxRolling) {
+    final firstStart = math.max(0, run.start - (rollingSleepWindowSlots - 1));
+    final lastStart = math.min(run.start + run.length - 1, actions.length - 1);
+    for (var start = firstStart; start <= lastStart; start++) {
+      final end = math.min(actions.length, start + rollingSleepWindowSlots);
+      if (_asleepCountInWindow(actions, run, start, end) > maxRolling) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  static int _asleepCountInWindow(List<ActionType> actions, _Run run, int start, int end) {
+    var count = 0;
+    for (var i = start; i < end; i++) {
+      if ((i >= run.start && i < run.start + run.length) ||
+          actions[i] == ActionType.sleep ||
+          actions[i] == ActionType.nap) {
+        count++;
+      }
+    }
+    return count;
   }
 
   static bool _napEligible(
@@ -318,6 +435,7 @@ abstract final class PostPass {
     int? lastNapStartMs,
     int lockedPrefixSlots,
     Set<int> sleepBlockedSlots,
+    SleepBudget sleepBudget,
   ) {
     if (actions[i] != ActionType.neutral ||
         ContextMask.sleepForbidden(contexts[i]) ||
@@ -337,7 +455,30 @@ abstract final class PostPass {
     if (lastNapStartMs != null && slotStartsMs[i] - lastNapStartMs < 4 * _hourMs) {
       return false;
     }
+    return _napWithinRollingCap(actions, i, sleepBudget.maxRolling24hSleepSlots);
+  }
+
+  static bool _napWithinRollingCap(List<ActionType> actions, int slotIndex, int maxRollingSlots) {
+    final firstStart = math.max(0, slotIndex - (rollingSleepWindowSlots - 1));
+    final lastStart = math.min(slotIndex, actions.length - 1);
+    for (var start = firstStart; start <= lastStart; start++) {
+      final end = math.min(actions.length, start + rollingSleepWindowSlots);
+      if (_napAsleepCount(actions, slotIndex, start, end) > maxRollingSlots) {
+        return false;
+      }
+    }
     return true;
+  }
+
+  static int _napAsleepCount(List<ActionType> actions, int napIndex, int start, int end) {
+    var count = 0;
+    for (var i = start; i < end; i++) {
+      final action = actions[i];
+      if (i == napIndex || action == ActionType.sleep || action == ActionType.nap) {
+        count++;
+      }
+    }
+    return count;
   }
 
   /// The freeze boundary is a run break for emitted blocks (the solver

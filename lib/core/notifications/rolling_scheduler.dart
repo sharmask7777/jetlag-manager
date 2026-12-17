@@ -406,40 +406,140 @@ final class RollingScheduler {
     return desired;
   }
 
-  /// All future START (and due PRE_ALERT) candidates from current plans,
-  /// sorted by trigger, PRE_ALERT before START at equal instants, then by
-  /// block id for determinism.
+  /// All future START, due PRE_ALERT and core-run WAKE candidates from
+  /// current plans, sorted by trigger, PRE_ALERT before START before WAKE at
+  /// equal instants, then by block id for determinism.
+  ///
+  /// Adjacent stored primary SLEEP blocks with no gap belong to one core
+  /// SLEEP run (they can be split by a context change or frozen boundary):
+  /// they produce one START/PRE_ALERT at the run start and one WAKE at the
+  /// run end, all keyed by the run's first block id.
   Future<List<_Candidate>> _candidates(int now) async {
     final withBlocks = await planRepository.getAllCurrentPlansWithBlocks();
-    final candidates = <_Candidate>[];
+    final byTrip = <String, List<({String planId, ActionBlock block})>>{};
     for (final entry in withBlocks) {
+      final records = byTrip.putIfAbsent(entry.plan.tripId, () => []);
       for (final block in entry.blocks) {
-        if (!_notifiedTypes.contains(block.actionType)) {
-          continue;
-        }
-        if (block.startUtcMs > now) {
-          candidates.add((
-            planId: entry.plan.id,
-            blockId: block.id,
-            actionType: block.actionType,
-            kind: 'START',
-            triggerUtcMs: block.startUtcMs,
-          ));
-        }
-        final preAlertTrigger = block.startUtcMs - _preAlertLeadMs;
-        if (_preAlertTypes.contains(block.actionType) && preAlertTrigger > now) {
-          candidates.add((
-            planId: entry.plan.id,
-            blockId: block.id,
-            actionType: block.actionType,
-            kind: 'PRE_ALERT',
-            triggerUtcMs: preAlertTrigger,
-          ));
-        }
+        records.add((planId: entry.plan.id, block: block));
       }
+    }
+    final candidates = <_Candidate>[];
+    for (final records in byTrip.values) {
+      records.sort(_comparePlanRecords);
+      _collectTripCandidates(records, now, candidates);
     }
     candidates.sort(_compareCandidates);
     return candidates;
+  }
+
+  static int _comparePlanRecords(
+    ({String planId, ActionBlock block}) a,
+    ({String planId, ActionBlock block}) b,
+  ) {
+    final byStart = a.block.startUtcMs.compareTo(b.block.startUtcMs);
+    if (byStart != 0) {
+      return byStart;
+    }
+    final byPriority = a.block.priority.compareTo(b.block.priority);
+    return byPriority != 0 ? byPriority : a.block.id.compareTo(b.block.id);
+  }
+
+  void _collectTripCandidates(
+    List<({String planId, ActionBlock block})> records,
+    int now,
+    List<_Candidate> out,
+  ) {
+    String? runPlanId;
+    ActionBlock? runFirst;
+    var runEnd = 0;
+    for (final record in records) {
+      final block = record.block;
+      if (_isCoreSleep(block)) {
+        if (runFirst != null && block.startUtcMs == runEnd) {
+          runEnd = block.endUtcMs;
+          continue;
+        }
+        if (runFirst != null) {
+          _addSleepRunCandidates(runPlanId!, runFirst, runEnd, now, out);
+        }
+        runPlanId = record.planId;
+        runFirst = block;
+        runEnd = block.endUtcMs;
+        continue;
+      }
+      if (block.priority == 1 && runFirst != null) {
+        _addSleepRunCandidates(runPlanId!, runFirst, runEnd, now, out);
+        runFirst = null;
+      }
+      _addBlockCandidates(record.planId, block, now, out);
+    }
+    if (runFirst != null) {
+      _addSleepRunCandidates(runPlanId!, runFirst, runEnd, now, out);
+    }
+  }
+
+  static bool _isCoreSleep(ActionBlock block) => block.actionType == 'SLEEP' && block.priority == 1;
+
+  void _addSleepRunCandidates(
+    String planId,
+    ActionBlock firstBlock,
+    int runEndUtcMs,
+    int now,
+    List<_Candidate> out,
+  ) {
+    if (firstBlock.startUtcMs > now) {
+      out.add((
+        planId: planId,
+        blockId: firstBlock.id,
+        actionType: 'SLEEP',
+        kind: 'START',
+        triggerUtcMs: firstBlock.startUtcMs,
+      ));
+    }
+    final preAlertTrigger = firstBlock.startUtcMs - _preAlertLeadMs;
+    if (preAlertTrigger > now) {
+      out.add((
+        planId: planId,
+        blockId: firstBlock.id,
+        actionType: 'SLEEP',
+        kind: 'PRE_ALERT',
+        triggerUtcMs: preAlertTrigger,
+      ));
+    }
+    if (runEndUtcMs > now) {
+      out.add((
+        planId: planId,
+        blockId: firstBlock.id,
+        actionType: 'SLEEP',
+        kind: 'WAKE',
+        triggerUtcMs: runEndUtcMs,
+      ));
+    }
+  }
+
+  void _addBlockCandidates(String planId, ActionBlock block, int now, List<_Candidate> out) {
+    if (!_notifiedTypes.contains(block.actionType)) {
+      return;
+    }
+    if (block.startUtcMs > now) {
+      out.add((
+        planId: planId,
+        blockId: block.id,
+        actionType: block.actionType,
+        kind: 'START',
+        triggerUtcMs: block.startUtcMs,
+      ));
+    }
+    final preAlertTrigger = block.startUtcMs - _preAlertLeadMs;
+    if (_preAlertTypes.contains(block.actionType) && preAlertTrigger > now) {
+      out.add((
+        planId: planId,
+        blockId: block.id,
+        actionType: block.actionType,
+        kind: 'PRE_ALERT',
+        triggerUtcMs: preAlertTrigger,
+      ));
+    }
   }
 
   static int _compareCandidates(_Candidate a, _Candidate b) {
@@ -455,9 +555,20 @@ final class RollingScheduler {
     return byBlock != 0 ? byBlock : a.planId.compareTo(b.planId);
   }
 
-  static int _kindRank(String kind) => kind == 'PRE_ALERT' ? 0 : 1;
+  static int _kindRank(String kind) => switch (kind) {
+    'PRE_ALERT' => 0,
+    'START' => 1,
+    'WAKE' => 2,
+    _ => 3,
+  };
 
   ({String title, String body}) _copyFor(String actionType, String kind) {
+    if (kind == 'WAKE') {
+      return (
+        title: 'Time to wake',
+        body: 'Your planned sleep block has ended. Get up and start the next block of your plan.',
+      );
+    }
     if (kind == 'PRE_ALERT') {
       return switch (actionType) {
         'AVOID_LIGHT' => (

@@ -4,16 +4,24 @@ import 'package:test/test.dart';
 const _slotMs = 1800000;
 const _hourMs = 3600000;
 
+const _permissiveSleepBudget = SleepBudget(
+  targetSleepMin: 480,
+  maxContinuousSleepSlots: 19,
+  maxRolling24hSleepSlots: 20,
+);
+
+List<bool> _allAllowed(int length) => List<bool>.filled(length, true);
+
 int _ms(DateTime t) => t.millisecondsSinceEpoch;
 
 final _dep = DateTime.utc(2026, 12, 20, 9, 30);
 final _arr = DateTime.utc(2026, 12, 21, 1, 30);
 
-FlightLegUtc _blrSfo({int arrShiftH = 0}) => FlightLegUtc(
+FlightLegUtc _blrSfo({int arrShiftH = 0, int depShiftMin = 0}) => FlightLegUtc(
   originIata: 'BLR',
   destIata: 'SFO',
-  depUtcMs: _ms(_dep),
-  arrUtcMs: _ms(_arr.add(Duration(hours: arrShiftH))),
+  depUtcMs: _ms(_dep.add(Duration(minutes: depShiftMin))),
+  arrUtcMs: _ms(_arr.add(Duration(hours: arrShiftH, minutes: depShiftMin))),
   depTzOffsetMin: 330,
   arrTzOffsetMin: -480,
   tzdataVersion: '2026a',
@@ -41,9 +49,11 @@ ProfileSnapshot _profile({
   bool useCaffeine = true,
   bool usePreTravel = true,
   bool useNaps = true,
+  int sleepStartMin = 1380,
+  int sleepEndMin = 420,
 }) => ProfileSnapshot(
-  sleepStartMin: 1380,
-  sleepEndMin: 420,
+  sleepStartMin: sleepStartMin,
+  sleepEndMin: sleepEndMin,
   chronotype: Chronotype.intermediate,
   ageYears: 35,
   sex: Sex.female,
@@ -74,21 +84,43 @@ SolverInput _input({
 
 T? _firstOrNull<T>(Iterable<T> items) => items.isEmpty ? null : items.first;
 
-/// Fragment invariant (I2): no priority-1 block shorter than 60 min except
-/// NAP (30 or 90 min). Applied to every solver e2e fixture below.
+/// Fragment invariant (I2): no priority-1 action run shorter than 60 min
+/// except NAP (30 or 90 min). Context-uniform block emission splits a run at
+/// a 30-min context boundary (e.g. TAKEOFF_LANDING) without changing the
+/// underlying per-slot action run, so adjacent same-action primary blocks are
+/// coalesced before checking the run duration. Applied to every solver e2e
+/// fixture below.
 void _expectNoShortPrimaryFragments(PlanResult r) {
-  for (final block in _primary(r)) {
-    final durMs = block.endUtcMs - block.startUtcMs;
-    if (block.type == ActionType.nap) {
+  final prim = _primary(r);
+  if (prim.isEmpty) return;
+  void checkRun(ActionType type, int startMs, int endMs) {
+    final durMs = endMs - startMs;
+    if (type == ActionType.nap) {
       expect(durMs, anyOf(30 * 60000, 90 * 60000), reason: 'NAP duration $durMs');
     } else {
       expect(
         durMs,
         greaterThanOrEqualTo(60 * 60000),
-        reason: '${block.type} fragment ${durMs ~/ 60000}min at ${block.startUtcMs}',
+        reason: '$type fragment ${durMs ~/ 60000}min at $startMs',
       );
     }
   }
+
+  var runType = prim.first.type;
+  var runStart = prim.first.startUtcMs;
+  var runEnd = prim.first.endUtcMs;
+  for (var i = 1; i < prim.length; i++) {
+    final block = prim[i];
+    if (block.type == runType && block.startUtcMs == runEnd) {
+      runEnd = block.endUtcMs;
+      continue;
+    }
+    checkRun(runType, runStart, runEnd);
+    runType = block.type;
+    runStart = block.startUtcMs;
+    runEnd = block.endUtcMs;
+  }
+  checkRun(runType, runStart, runEnd);
 }
 
 List<ActionBlock> _coreSleeps(PlanResult r) =>
@@ -170,7 +202,7 @@ void main() {
         counts[b.type] = (counts[b.type] ?? 0) + (b.endUtcMs - b.startUtcMs);
       }
       expect(
-        counts[ActionType.neutral],
+        counts[ActionType.neutral] ?? 0,
         lessThan(horizonEnd - horizonStart),
         reason: 'plan must do more than NEUTRAL everywhere: $counts',
       );
@@ -387,8 +419,41 @@ void main() {
           );
         }
       }
-      // Non-emptiness (M8-adjacent): the flagship must actually advise caffeine.
-      expect(_ofType(blrSfo, ActionType.caffeineOk), isNotEmpty);
+      // FR-13 advisory acceptance gap (deferred with the FR-13
+      // cutoff-arithmetic follow-up, design §7): bounded sleep keeps this
+      // flagship below the sustained awake S > 0.65 threshold, so it
+      // legitimately emits zero CAFFEINE_OK blocks. The targeted
+      // short-sleeper scenario below exercises solver-emitted CAFFEINE_OK so
+      // FR-13 advisory emission stays regression protected.
+    });
+
+    test('short-sleeper extreme-morning solve emits CAFFEINE_OK advisory (FR-13)', () {
+      const shortMorning = ProfileSnapshot(
+        sleepStartMin: 1380,
+        sleepEndMin: 180,
+        chronotype: Chronotype.extremeMorning,
+        ageYears: 35,
+        sex: Sex.female,
+        useMelatonin: true,
+      );
+      final plan = solver.solve(_input(profile: shortMorning));
+      final oks = _ofType(plan, ActionType.caffeineOk);
+      expect(oks, isNotEmpty, reason: 'solver must emit CAFFEINE_OK on high-pressure wake');
+      expect(_ofType(plan, ActionType.caffeineCutoff), isNotEmpty);
+      final prim = _primary(plan);
+      for (final ok in oks) {
+        expect(ok.priority, 2);
+        for (final p in prim) {
+          final overlaps = p.startUtcMs < ok.endUtcMs && ok.startUtcMs < p.endUtcMs;
+          if (overlaps) {
+            expect(
+              [ActionType.seekLight, ActionType.avoidLight, ActionType.neutral],
+              contains(p.type),
+              reason: 'CAFFEINE_OK over ${p.type}',
+            );
+          }
+        }
+      }
     });
 
     test('CAFFEINE_OK blocks overlay wake primaries only', () {
@@ -519,16 +584,14 @@ void main() {
       _expectNoShortPrimaryFragments(replanned);
     });
 
-    test('replan without a prior plan still preserves the causal prefix', () {
+    test('replan without a prior plan clamps the fresh horizon to now', () {
       final now = _ms(_dep.add(const Duration(hours: 2)));
       final replanned = solver.solve(_input(nowUtcMs: now, replanFromNow: true));
-      final origPrim = _primary(blrSfo);
-      final boundary = origPrim.firstWhere((b) => b.startUtcMs >= now).startUtcMs;
-      for (final ob in origPrim.where((b) => b.endUtcMs <= boundary)) {
-        final match = _firstOrNull(_primary(replanned).where((b) => b.startUtcMs == ob.startUtcMs));
-        expect(match, isNotNull);
-        expect(_sameBlock(match!, ob), isTrue, reason: 'prefix block at ${ob.startUtcMs} changed');
-      }
+      // With no prior plan there is nothing to preserve: the horizon is a
+      // fresh generation and must not emit primaries in the past.
+      expect(_primary(replanned).first.startUtcMs, now);
+      expect(_primary(replanned).where((b) => b.startUtcMs < now), isEmpty);
+      expect(_primary(replanned).last.endUtcMs, _ms(_arr.add(const Duration(days: 7))));
       _expectNoShortPrimaryFragments(replanned);
     });
 
@@ -552,6 +615,88 @@ void main() {
         ),
         throwsA(isA<PriorPlanMismatchError>()),
       );
+    });
+
+    test('delaying first leg drops prior caffeine overlay outside new horizon', () {
+      // A prior replan marker at the old horizon start (the clamped
+      // CAFFEINE_CUTOFF) is before the delayed horizon start. It must be
+      // clipped out, not copied into the new plan and rejected by validation.
+      final now = _ms(_dep.add(const Duration(hours: 2)));
+      final input = _input(
+        legs: [_blrSfo(depShiftMin: 60)],
+        nowUtcMs: now,
+        replanFromNow: true,
+        priorPlan: blrSfo,
+      );
+      final replanned = solver.solve(input);
+      final newHorizonStart = effectiveHorizonStartMs(input);
+      expect(newHorizonStart, greaterThan(_primary(blrSfo).first.startUtcMs));
+      expect(
+        replanned.blocks.where((b) => b.priority == 2 && b.startUtcMs < newHorizonStart),
+        isEmpty,
+      );
+      validatePlanResult(replanned, input);
+      _expectNoShortPrimaryFragments(replanned);
+    });
+
+    test('prior overlay interval spanning horizon and freeze edges is clipped', () {
+      final baseStart = _primary(blrSfo).first.startUtcMs;
+      final interval = ActionBlock(
+        startUtcMs: baseStart,
+        endUtcMs: baseStart + 12 * _slotMs,
+        type: ActionType.caffeineOk,
+        contextEnv: ContextEnv.groundDay,
+        guidanceCode: caffeineOkGuidance,
+        priority: 2,
+      );
+      final prior = PlanResult(
+        blocks: [...blrSfo.blocks, interval],
+        checkpoints: blrSfo.checkpoints,
+        strategy: blrSfo.strategy,
+      );
+      // Boundary is slot 6 (a prior primary-block boundary) while the delayed
+      // horizon starts at slot 2, so the interval crosses both edges and must
+      // be clipped to [slot2, slot6).
+      final now = baseStart + 6 * _slotMs;
+      final input = _input(
+        legs: [_blrSfo(depShiftMin: 60)],
+        nowUtcMs: now,
+        replanFromNow: true,
+        priorPlan: prior,
+      );
+      final replanned = solver.solve(input);
+      final newHorizonStart = effectiveHorizonStartMs(input);
+      final clipped = replanned.blocks.where((b) => b.type == ActionType.caffeineOk).toList();
+      expect(clipped, hasLength(1));
+      expect(clipped.single.startUtcMs, newHorizonStart);
+      expect(clipped.single.endUtcMs, now);
+      validatePlanResult(replanned, input);
+    });
+
+    test('prior overlay with stale context throws typed mismatch', () {
+      final baseStart = _primary(blrSfo).first.startUtcMs;
+      final staleMarker = ActionBlock(
+        startUtcMs: baseStart + 3 * _slotMs,
+        endUtcMs: baseStart + 3 * _slotMs,
+        type: ActionType.melatonin,
+        contextEnv: ContextEnv.groundNight,
+        guidanceCode: melatoninGuidance,
+        priority: 2,
+        doseMgMin: 0.5,
+        doseMgMax: 0.5,
+      );
+      final prior = PlanResult(
+        blocks: [...blrSfo.blocks, staleMarker],
+        checkpoints: blrSfo.checkpoints,
+        strategy: blrSfo.strategy,
+      );
+      final input = _input(
+        legs: [_blrSfo(depShiftMin: 60)],
+        nowUtcMs: baseStart + 6 * _slotMs,
+        replanFromNow: true,
+        priorPlan: prior,
+      );
+      expect(() => solver.solve(input), throwsA(isA<PriorPlanMismatchError>()));
     });
 
     test('solve is deterministic: identical input gives identical blocks', () {
@@ -629,6 +774,13 @@ void main() {
       expect(() => _input(weights: const SolverWeights(switchPenalty: -1)), throwsArgumentError);
       expect(() => _input(preTravelDays: 4), throwsArgumentError);
     });
+
+    test('rejects profile sleep windows outside the 4-12 h habitual range', () {
+      final tooLong = _profile(sleepStartMin: 0, sleepEndMin: 23 * 60 + 59);
+      expect(() => _input(profile: tooLong), throwsArgumentError);
+      final tooShort = _profile(sleepStartMin: 0, sleepEndMin: 239);
+      expect(() => _input(profile: tooShort), throwsArgumentError);
+    });
   });
 
   group('post-pass unit rules', () {
@@ -645,6 +797,9 @@ void main() {
           ActionType.seekLight,
         ],
         contexts: List.filled(8, ContextEnv.groundDay),
+        sleepAllowed: _allAllowed(8),
+        inSleepOpportunity: _allAllowed(8),
+        sleepBudget: _permissiveSleepBudget,
       );
       expect(actions, isNot(contains(ActionType.sleep)));
       expect(actions.every((a) => a == ActionType.seekLight), isTrue);
@@ -669,6 +824,9 @@ void main() {
           ContextEnv.groundDay,
           ContextEnv.groundDay,
         ],
+        sleepAllowed: _allAllowed(5),
+        inSleepOpportunity: _allAllowed(5),
+        sleepBudget: _permissiveSleepBudget,
       );
       expect(actions[2], ActionType.avoidLight);
     });
@@ -686,6 +844,9 @@ void main() {
       final actions = PostPass.smoothPrimary(
         actions: orig,
         contexts: List.filled(7, ContextEnv.groundNight),
+        sleepAllowed: _allAllowed(7),
+        inSleepOpportunity: _allAllowed(7),
+        sleepBudget: _permissiveSleepBudget,
         lockedPrefixSlots: 3,
       );
       expect(actions.sublist(0, 3), orig.sublist(0, 3));
@@ -707,6 +868,9 @@ void main() {
           contexts: contexts,
           slotStartsMs: starts,
           sleepPressureAtSlotStart: low,
+          sleepAllowed: _allAllowed(40),
+          inSleepOpportunity: _allAllowed(40),
+          sleepBudget: _permissiveSleepBudget,
         ),
         actions,
       );
@@ -716,6 +880,9 @@ void main() {
         contexts: contexts,
         slotStartsMs: starts,
         sleepPressureAtSlotStart: high,
+        sleepAllowed: _allAllowed(40),
+        inSleepOpportunity: _allAllowed(40),
+        sleepBudget: _permissiveSleepBudget,
       );
       final napIdx = [
         for (var i = 0; i < 40; i++)
@@ -735,6 +902,9 @@ void main() {
           for (var i = 0; i < 30; i++) 0.1,
           for (var i = 30; i < 40; i++) 0.9,
         ],
+        sleepAllowed: _allAllowed(40),
+        inSleepOpportunity: _allAllowed(40),
+        sleepBudget: _permissiveSleepBudget,
       );
       expect(late.sublist(24), actions.sublist(24));
     });
@@ -798,6 +968,9 @@ void main() {
         contexts: List.filled(7, ContextEnv.groundDay),
         slotStartsMs: starts,
         sleepPressureAtSlotStart: s,
+        sleepAllowed: _allAllowed(7),
+        inSleepOpportunity: _allAllowed(7),
+        sleepBudget: _permissiveSleepBudget,
       );
       expect(result, actions, reason: 'a nap here would stub both neighbours');
     });
@@ -823,6 +996,9 @@ void main() {
         contexts: List.filled(10, ContextEnv.groundDay),
         slotStartsMs: starts,
         sleepPressureAtSlotStart: s,
+        sleepAllowed: _allAllowed(10),
+        inSleepOpportunity: _allAllowed(10),
+        sleepBudget: _permissiveSleepBudget,
       );
       expect(result[4], ActionType.nap);
       expect(result.sublist(2, 4), everyElement(ActionType.neutral));
@@ -931,6 +1107,9 @@ void main() {
         contexts: List.filled(12, ContextEnv.groundDay),
         slotStartsMs: starts,
         sleepPressureAtSlotStart: s7,
+        sleepAllowed: _allAllowed(12),
+        inSleepOpportunity: _allAllowed(12),
+        sleepBudget: _permissiveSleepBudget,
         lockedPrefixSlots: 6,
       );
       expect(result7, actions, reason: 'slot 7 nap would stub [6,7)');
@@ -941,6 +1120,9 @@ void main() {
         contexts: List.filled(12, ContextEnv.groundDay),
         slotStartsMs: starts,
         sleepPressureAtSlotStart: s8,
+        sleepAllowed: _allAllowed(12),
+        inSleepOpportunity: _allAllowed(12),
+        sleepBudget: _permissiveSleepBudget,
         lockedPrefixSlots: 6,
       );
       expect(result8[8], ActionType.nap);

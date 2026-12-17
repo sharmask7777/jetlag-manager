@@ -230,6 +230,54 @@ void main() {
       expect(profile.sleepEndMin, 435);
     });
 
+    testWidgets('sleep window outside 4-12 h blocks save with inline error', (tester) async {
+      await pumpApp(tester, db);
+      await enterByKey(tester, 'onboarding_age', '30');
+      await tapId(tester, 'chronotype_intermediate');
+      await tapId(tester, 'sex_female');
+
+      // 3 h window: below the 4 h floor.
+      await enterByKey(tester, 'onboarding_sleep_start', '23:00');
+      await enterByKey(tester, 'onboarding_sleep_end', '02:00');
+      await tapId(tester, 'onboarding_save');
+      expect(byId('onboarding_sleep_window_error'), findsOneWidget);
+      expect(find.textContaining('between 4 and 12 hours'), findsOneWidget);
+      expect(await profileCount(db), 0);
+      expect(find.byKey(const ValueKey('onboarding_age')), findsOneWidget);
+
+      // 13 h window: above the 12 h ceiling.
+      await enterByKey(tester, 'onboarding_sleep_start', '18:00');
+      await enterByKey(tester, 'onboarding_sleep_end', '07:00');
+      await tapId(tester, 'onboarding_save');
+      expect(byId('onboarding_sleep_window_error'), findsOneWidget);
+      expect(await profileCount(db), 0);
+
+      // 12 h boundary is accepted.
+      await enterByKey(tester, 'onboarding_sleep_start', '19:00');
+      await enterByKey(tester, 'onboarding_sleep_end', '07:00');
+      await tapId(tester, 'onboarding_save');
+      expect(find.text('No trips yet'), findsOneWidget);
+      final profile = await ProfileRepository(db).getSingle();
+      expect(profile!.sleepStartMin, 1140);
+      expect(profile.sleepEndMin, 420);
+    });
+
+    testWidgets('4 h boundary sleep window is accepted', (tester) async {
+      await pumpApp(tester, db);
+      await enterByKey(tester, 'onboarding_age', '30');
+      await tapId(tester, 'chronotype_intermediate');
+      await tapId(tester, 'sex_female');
+
+      await enterByKey(tester, 'onboarding_sleep_start', '01:00');
+      await enterByKey(tester, 'onboarding_sleep_end', '05:00');
+      await tapId(tester, 'onboarding_save');
+
+      expect(find.text('No trips yet'), findsOneWidget);
+      final profile = await ProfileRepository(db).getSingle();
+      expect(profile!.sleepStartMin, 60);
+      expect(profile.sleepEndMin, 300);
+    });
+
     testWidgets('sleep picker opens, cancels, and confirms', (tester) async {
       await pumpApp(tester, db);
 

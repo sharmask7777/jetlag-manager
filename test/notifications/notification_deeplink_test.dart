@@ -367,6 +367,36 @@ void main() {
       expect(sentinel.blockId, isNull);
       expect(sentinelCall.payload, isNot('sentinel'));
     });
+
+    test('WAKE carries JSON {planId, first blockId} and deep-links to the run', () async {
+      final gateway = _FakeGateway();
+      final scheduler = RollingScheduler(
+        db: db,
+        planRepository: plans,
+        gateway: gateway,
+        nowUtcMs: () => _t0,
+      );
+      await seedPlan('plan-1', [
+        blk('sleep-a', _t0 + _hourMs, _t0 + 2 * _hourMs, 'SLEEP'),
+        blk('sleep-b', _t0 + 2 * _hourMs, _t0 + 3 * _hourMs, 'SLEEP'),
+      ]);
+
+      await scheduler.reconcileQueue();
+
+      final wakeCall = gateway.scheduled.singleWhere((entry) => entry.title == 'Time to wake');
+      expect(
+        wakeCall.body,
+        'Your planned sleep block has ended. Get up and start the next block of your plan.',
+      );
+      expect(wakeCall.triggerUtcMs, _t0 + 3 * _hourMs);
+      final payload = NotificationPayload.decode(wakeCall.payload);
+      expect(payload.planId, 'plan-1');
+      expect(payload.blockId, 'sleep-a');
+      expect(
+        await NotificationTapRouter.resolveWithRepository(wakeCall.payload, plans),
+        '/trips/trip-1/plan?block=sleep-a',
+      );
+    });
   });
 
   group('gateway callback wiring (fake plugin capture)', () {

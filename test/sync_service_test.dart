@@ -7,7 +7,6 @@ import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jetlag_manager/app.dart';
-import 'package:jetlag_manager/core/plan_controller.dart';
 import 'package:jetlag_manager/core/providers.dart';
 import 'package:jetlag_manager/core/router.dart';
 import 'package:jetlag_manager/core/time/dst_validation.dart';
@@ -330,7 +329,7 @@ void main() {
         final request = adapter.requests.single;
         expect(request.path, '/api/v1/sync');
         expect(_header(request.headers, 'Authorization'), 'Bearer test-token');
-        expect(_header(request.headers, 'X-Client-Engine-Version'), planEngineVersion);
+        expect(_header(request.headers, 'X-Client-Engine-Version'), 'circadian_engine-0.2.0');
         expect(_header(request.headers, 'X-Tzdata-Version'), bundledTzdataVersion);
         expect(_header(request.headers, 'Idempotency-Key'), outboxId);
         final body = request.body!;
@@ -554,6 +553,44 @@ void main() {
       expect(result.appliedCount, 0);
       expect(result.skippedCount, 1);
       expect((await profiles.get(profile.id))!.chronotype, 'INTERMEDIATE');
+    });
+
+    test('pull skips incoming PROFILE with an invalid 4-12 h sleep window', () async {
+      final profile = await seedProfile();
+      await db.delete(db.syncOutbox).go();
+      for (final window in [(0, 1410), (0, 180)]) {
+        // 23.5 h and 3 h windows are outside the accepted 4-12 h range.
+        adapter.handler = (_) async => (
+          200,
+          <String, dynamic>{
+            'new_sync_cursor': 'cursor-invalid-${window.$1}-${window.$2}',
+            'mutation_results': <dynamic>[],
+            'server_changes': [
+              {
+                'entity_type': 'PROFILE',
+                'entity_id': profile.id,
+                'revision': 7,
+                'payload': {
+                  'sleep_start_min': window.$1,
+                  'sleep_end_min': window.$2,
+                  'chronotype': 'MODERATE_MORNING',
+                  'age_years': 35,
+                  'sex': 'FEMALE',
+                },
+              },
+            ],
+          },
+        );
+
+        final result = await makeSync().pullChanges(null);
+
+        expect(result.appliedCount, 0);
+        expect(result.skippedCount, 1);
+        final stored = (await profiles.get(profile.id))!;
+        expect(stored.sleepStartMin, 1380);
+        expect(stored.sleepEndMin, 420);
+        expect(stored.chronotype, 'INTERMEDIATE');
+      }
     });
 
     test(
@@ -985,6 +1022,45 @@ void main() {
           (adapter.requests.last.body!['mutations'] as List<dynamic>).single
               as Map<String, dynamic>;
       expect(mutation['base_revision'], 7);
+    });
+
+    test('LWW PROFILE conflict with an invalid server window keeps local fields', () async {
+      await seedProfile();
+      final outboxId = (await outboxRows()).single.id;
+      adapter.handler = (_) async => (
+        200,
+        <String, dynamic>{
+          'new_sync_cursor': 'cursor-lww-invalid',
+          'mutation_results': [
+            {'outbox_id': outboxId, 'status': 'CONFLICT_REVISION_MISMATCH', 'server_revision': 7},
+          ],
+          'server_changes': [
+            {
+              'entity_type': 'PROFILE',
+              'entity_id': 'profile-1',
+              'revision': 7,
+              'payload': {
+                'sleep_start_min': 0,
+                'sleep_end_min': 180,
+                'chronotype': 'EXTREME_EVENING',
+                'age_years': 40,
+                'sex': 'FEMALE',
+              },
+            },
+          ],
+        },
+      );
+
+      final result = await makeSync().pushOutbox();
+
+      expect(result.lwwConflictCount, 1);
+      expect(await outboxRows(), isEmpty);
+      final stored = (await profiles.get('profile-1'))!;
+      // The invalid forced apply is rejected: local valid fields are kept.
+      expect(stored.sleepStartMin, 1380);
+      expect(stored.sleepEndMin, 420);
+      expect(stored.chronotype, 'INTERMEDIATE');
+      expect(stored.ageYears, 34);
     });
 
     test('LWW ADHERENCE conflict applies server adherence to the block row', () async {

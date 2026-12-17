@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:circadian_engine/circadian_engine.dart' show isValidSleepWindow;
 import 'package:dio/dio.dart';
 import 'package:drift/drift.dart';
 import 'package:jetlag_manager/core/plan_controller.dart';
@@ -998,7 +999,11 @@ final class DioSyncService implements SyncService {
 
   /// PROFILE apply (direct write — repositories would echo an outbox row
   /// for a pulled change). [force] bypasses the revision guard (conflict
-  /// resolution); otherwise a strictly newer revision is required.
+  /// resolution); otherwise a strictly newer revision is required. The
+  /// resulting `(sleepStartMin, sleepEndMin)` pair must satisfy the shared
+  /// 4-12 h window validation (design §5.1/§9.3); an invalid incoming
+  /// window returns false without writing, so pull counts it as skipped and
+  /// a forced LWW conflict leaves the valid local fields in place.
   ///
   /// Singleton adoption (C1): the local profile is a singleton, so when
   /// the server change names a foreign id (`entityId` / payload `id`)
@@ -1026,6 +1031,9 @@ final class DioSyncService implements SyncService {
     final ageYears = _payloadInt(payload, 'age_years', 'ageYears') ?? existing?.ageYears;
     final sex = _payloadString(payload, 'sex', 'sex') ?? existing?.sex;
     if (sleepStart == null || sleepEnd == null || chronotype == null) {
+      return false;
+    }
+    if (!isValidSleepWindow(sleepStart, sleepEnd)) {
       return false;
     }
     if (ageYears == null || sex == null) {
