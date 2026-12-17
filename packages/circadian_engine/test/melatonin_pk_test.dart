@@ -168,10 +168,10 @@ void main() {
       expect(melatonin.effect(three), greaterThan(melatonin.effect(half)));
     });
 
-    test('rejects step sizes above the 0.1 h contract', () {
+    test('rejects step sizes above the 0.25 h contract', () {
       const melatonin = MelatoninPk();
       const seed = EngineState(x: 0.5, xc: 0, n: 0);
-      expect(() => melatonin.step(seed, dtH: 0.2, lightDrive: 0), throwsArgumentError);
+      expect(() => melatonin.step(seed, dtH: 0.3, lightDrive: 0), throwsArgumentError);
       expect(() => melatonin.step(seed, dtH: 1, lightDrive: 0, oralDoseMg: 3), throwsArgumentError);
       expect(() => melatonin.step(seed, dtH: -0.1, lightDrive: 0), throwsArgumentError);
     });

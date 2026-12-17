@@ -4,9 +4,17 @@
     "locale": "en",
     "version": 1,
     "source": "Authored from jetlag-manager-specs.md sections 1-2 (FR-09 to FR-17) for the FR-16 education cards. DRAFT: clinical review by the user is still pending before any medical claim is made.",
-    "guidance_code_contract": "Task 10 loader resolution rule for a persisted action block (guidance_code, action_type, context_env), applied in order: 1) context-specific composite key '<ACTION_TYPE>_<CONTEXT_ENV>' in uppercase (e.g. SEEK_LIGHT_TAKEOFF_LANDING); 2) the exact engine guidance_code key (lowercase engine codes seek_light, avoid_light, neutral, sleep_dark_fallback, nap, melatonin, caffeine_ok, caffeine_cutoff, emitted by the circadian engine in beam_search_solver.dart _guidanceFor and post_pass.dart); 3) the uppercase action_type key. Composite cards refine the generic engine-code cards for a specific context. Every engine-emitted (guidance_code, action_type, context_env) triple resolves by this rule, including TAKEOFF_LANDING primaries (seek_light/avoid_light/neutral there, where sleep and melatonin are forbidden). sleep_dark_fallback and every SLEEP card carry the exact FR-10 fallback string."
+    "guidance_code_contract": "Task 10 loader resolution rule for a persisted action block (guidance_code, action_type, context_env), applied in order: 1) context-specific composite key '<ACTION_TYPE>_<CONTEXT_ENV>' in uppercase (e.g. SEEK_LIGHT_TAKEOFF_LANDING); 2) the exact engine guidance_code key (lowercase engine codes seek_light, avoid_light, neutral, sleep_dark_fallback, nap, melatonin, caffeine_ok, caffeine_cutoff, peak_fatigue, emitted by the circadian engine); 3) the uppercase action_type key. Composite cards refine the generic engine-code cards for a specific context. Every engine-emitted (guidance_code, action_type, context_env) triple resolves by this rule, including TAKEOFF_LANDING primaries (seek_light/avoid_light/neutral there, where sleep and melatonin are forbidden). sleep_dark_fallback and every SLEEP card carry the exact FR-10 fallback string."
   },
   "cards": {
+    "PEAK_FATIGUE": {
+      "instruction": "Peak fatigue window: avoid driving, operating machinery, or safety-critical tasks.",
+      "why_now": "Modeled alertness is below the critical threshold due to your circadian low (CBTmin), accumulated sleep pressure, or post-nap sleep inertia.",
+      "tips": [
+        "If you must travel, use rideshare or public transit rather than driving.",
+        "A 15-20 minute power nap or scheduled caffeine (if before cutoff) can help bridge this window."
+      ]
+    },
     "SEEK_LIGHT_GROUND_DAY": {
       "instruction": "Get outside into daylight, or sit by the brightest window available. Aim for outdoor daylight where the plan calls for strong light.",
       "why_now": "Bright light at this circadian phase sends a strong timing signal through retinal photoreceptors (Process L) that shifts the master clock in the direction your plan needs and anchors alertness.",

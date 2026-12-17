@@ -22,7 +22,35 @@ class ContextLuxBounds {
   final double avoidLightFloorLux;
 }
 
-/// Context classification and constraints for one 30-minute slot
+/// 15-minute control grid slot duration in milliseconds (Module 2 / 5).
+const int controlSlotMs = 900000;
+
+/// Stage 0 compiled feasibility masks for one 15-minute slot.
+class SlotFeasibility {
+  const new({
+    required this.env,
+    required this.canSleep,
+    required this.canNap,
+    required this.canBrightLight,
+    required this.canDarkGlasses,
+    required this.canMelatonin,
+    required this.canCaffeine,
+    required this.iAmbLux,
+    required this.kappaSpec,
+  });
+
+  final ContextEnv env;
+  final bool canSleep;
+  final bool canNap;
+  final bool canBrightLight;
+  final bool canDarkGlasses;
+  final bool canMelatonin;
+  final bool canCaffeine;
+  final double iAmbLux;
+  final double kappaSpec;
+}
+
+/// Context classification and constraints for one 15-minute slot
 /// (spec S2.4 "Practicality Filter" mask).
 ///
 /// Window convention: every window is half-open [start, end) anchored on
@@ -140,6 +168,37 @@ abstract final class ContextMask {
 
   /// Whether MELATONIN is forbidden in [env] (FR-12).
   static bool melatoninForbidden(ContextEnv env) => melatoninForbiddenContexts.contains(env);
+
+  /// Stage 0 feasibility mask compilation for one 15-min slot.
+  static SlotFeasibility compileSlot({
+    required ContextEnv env,
+    required double elevationDeg,
+    required bool inSleepOpportunity,
+    required bool anchorBusinessWake,
+    required bool clinicalMelatoninAllowed,
+    required bool clinicalPhoticAllowed,
+  }) {
+    final bounds = luxBounds(env, elevationDeg: elevationDeg);
+    final sleepOk =
+        !sleepForbidden(env) &&
+        !anchorBusinessWake &&
+        (inSleepOpportunity || env == ContextEnv.inFlight);
+    final napOk = !sleepForbidden(env) && !anchorBusinessWake;
+    final brightOk = clinicalPhoticAllowed && bounds.maxLux >= 250.0;
+    final melOk = clinicalMelatoninAllowed && !melatoninForbidden(env);
+    final kappa = (env == ContextEnv.groundDay || env == ContextEnv.airportTransit) ? 0.95 : 0.45;
+    return SlotFeasibility(
+      env: env,
+      canSleep: sleepOk,
+      canNap: napOk,
+      canBrightLight: brightOk,
+      canDarkGlasses: env != ContextEnv.groundNight,
+      canMelatonin: melOk,
+      canCaffeine: env == ContextEnv.inFlight || !sleepOk,
+      iAmbLux: bounds.maxLux,
+      kappaSpec: kappa,
+    );
+  }
 
   static void _validateCoordinates(double lat, double lon) {
     if (!lat.isFinite || lat < -90 || lat > 90) {

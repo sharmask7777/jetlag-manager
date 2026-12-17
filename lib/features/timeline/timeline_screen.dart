@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:circadian_engine/circadian_engine.dart' as eng;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -277,10 +278,23 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
       id: profile.id,
       sleepStartMin: profile.sleepStartMin,
       sleepEndMin: profile.sleepEndMin,
+      workSleepStartMin: profile.workSleepStartMin,
+      workSleepEndMin: profile.workSleepEndMin,
+      freeSleepStartMin: profile.freeSleepStartMin,
+      freeSleepEndMin: profile.freeSleepEndMin,
+      meqScore: profile.meqScore,
       chronotype: profile.chronotype,
       ageYears: profile.ageYears,
       sex: profile.sex,
       caffeineMetabolism: profile.caffeineMetabolism,
+      bodyWeightKg: profile.bodyWeightKg,
+      habitualCaffeineMg: profile.habitualCaffeineMg,
+      bipolarHistory: profile.bipolarHistory == 1,
+      retinalDisease: profile.retinalDisease == 1,
+      photosensitizingMeds: profile.photosensitizingMeds == 1,
+      melatoninContraindicationsJson: profile.melatoninContraindicationsJson,
+      lightPerception: profile.lightPerception == 1,
+      caffeineSensitive: profile.caffeineSensitive == 1,
       defaultUseMelatonin: profile.defaultUseMelatonin == 1,
       melatoninConsentUtc: melatoninConsentUtc ?? profile.melatoninConsentUtc,
       defaultUseCaffeine: profile.defaultUseCaffeine == 1,
@@ -700,8 +714,52 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
     );
   }
 
+  List<String> _clinicalWarnings() {
+    if (_plans.isEmpty) {
+      return const [];
+    }
+    try {
+      final decoded = jsonDecode(_plans.first.profileSnapshotJson);
+      if (decoded is Map<String, dynamic> && decoded['clinical_warnings'] is List) {
+        return [for (final w in decoded['clinical_warnings'] as List<dynamic>) w.toString()];
+      }
+    } on Object {
+      // Ignore malformed legacy snapshots.
+    }
+    return const [];
+  }
+
   List<Widget> _headerControls() {
+    final warnings = _clinicalWarnings();
     return [
+      if (warnings.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+          child: Semantics(
+            identifier: 'clinical_warnings_banner',
+            child: Card(
+              color: Theme.of(context).colorScheme.errorContainer,
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Clinical safety notice',
+                      style: Theme.of(context).textTheme.titleSmall
+                          ?.copyWith(color: Theme.of(context).colorScheme.onErrorContainer),
+                    ),
+                    for (final w in warnings)
+                      Text(
+                        '• $w',
+                        style: TextStyle(color: Theme.of(context).colorScheme.onErrorContainer),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
         child: NowView(

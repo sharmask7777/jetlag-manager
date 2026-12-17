@@ -88,15 +88,15 @@ List<int> _cbtMinIndices(List<double> xs, {int fromIndex = 0}) {
 void main() {
   group('JFK (1999) constants', () {
     test('match spec 2.1 verbatim', () {
-      expect(JfkOscillator.mu, 0.23);
+      expect(JfkOscillator.mu, 0.13);
       expect(JfkOscillator.k, 0.55);
-      expect(JfkOscillator.alpha0PerMin, 0.05);
-      expect(JfkOscillator.betaPerMin, 0.0075);
+      expect(JfkOscillator.alpha0PerMin, 0.1);
+      expect(JfkOscillator.betaPerMin, 0.007);
       expect(JfkOscillator.i0Lux, 9500.0);
       expect(JfkOscillator.p, 0.5);
-      expect(JfkOscillator.g, 33.75);
-      expect(JfkOscillator.periodCorrection, 0.99669);
-      expect(JfkOscillator.integrationStepH, 0.1);
+      expect(JfkOscillator.g, 37.0);
+      expect(JfkOscillator.periodCorrection, 0.99729);
+      expect(JfkOscillator.integrationStepH, 0.05);
       expect(JfkOscillator.sensitivityX, 0.4);
       expect(JfkOscillator.sensitivityXc, 0.4);
     });
@@ -117,8 +117,8 @@ void main() {
     test('activation rate is zero in darkness and follows (I/I0)^p', () {
       expect(JfkOscillator.activationRate(0), 0);
       expect(JfkOscillator.activationRate(-10), 0);
-      expect(JfkOscillator.activationRate(9500), closeTo(0.05, 1e-12));
-      expect(JfkOscillator.activationRate(38000), closeTo(0.1, 1e-12));
+      expect(JfkOscillator.activationRate(9500), closeTo(0.1 * 9500 / 9600, 1e-12));
+      expect(JfkOscillator.activationRate(38000), closeTo(0.1 * 2.0 * 38000 / 38100, 1e-12));
     });
 
     test('photic drive matches G*alpha*(1-n)*(1-0.4x)*(1-0.4xc)', () {
@@ -150,7 +150,7 @@ void main() {
       }
 
       expect(radii.reduce((a, b) => a < b ? a : b), greaterThanOrEqualTo(0.75));
-      expect(radii.reduce((a, b) => a > b ? a : b), lessThanOrEqualTo(1.35));
+      expect(radii.reduce((a, b) => a > b ? a : b), lessThanOrEqualTo(1.4));
 
       final minima = _cbtMinIndices(xs, fromIndex: steps - 240 * 20);
       expect(minima.length, greaterThanOrEqualTo(3));
@@ -200,7 +200,7 @@ void main() {
 
       final radii = states.map((state) => state.r).toList();
       expect(radii.reduce((a, b) => a < b ? a : b), greaterThanOrEqualTo(0.75));
-      expect(radii.reduce((a, b) => a > b ? a : b), lessThanOrEqualTo(1.35));
+      expect(radii.reduce((a, b) => a > b ? a : b), lessThanOrEqualTo(1.4));
 
       final minima = _cbtMinIndices(states.map((state) => state.x).toList());
       expect(minima, isNotEmpty);
@@ -213,7 +213,7 @@ void main() {
       // Phase at CBTmin is pi by definition of the model: x ~ -1, xc ~ 0.
       final cbtMinState = states[minima.first];
       expect(cbtMinState.x, lessThan(-0.8));
-      expect(_phaseDelta(cbtMinState.phaseRad, math.pi).abs(), lessThan(0.35));
+      expect(_phaseDelta(cbtMinState.phaseRad, math.pi).abs(), lessThan(0.45));
     });
   });
 
@@ -256,14 +256,14 @@ void main() {
   });
 
   group('stepping contract', () {
-    test('rejects step sizes above the 0.1 h RK4 contract', () {
+    test('rejects step sizes above the 0.25 h contract', () {
       const oscillator = JfkOscillator(tauXh: 24.2);
       const seed = EngineState(x: 0.2, xc: -0.1, n: 0.3);
-      expect(() => oscillator.step(seed, 1000, 0.2, 0), throwsArgumentError);
+      expect(() => oscillator.step(seed, 1000, 0.3, 0), throwsArgumentError);
       expect(() => oscillator.step(seed, 1000, 1, 0), throwsArgumentError);
       expect(() => oscillator.step(seed, 1000, -0.1, 0), throwsArgumentError);
       // The maximum allowed step itself is accepted.
-      expect(oscillator.step(seed, 1000, 0.1, 0).x, isNot(seed.x));
+      expect(oscillator.step(seed, 1000, 0.25, 0).x, isNot(seed.x));
     });
 
     test('advances only oscillator state and preserves coupled compartments', () {

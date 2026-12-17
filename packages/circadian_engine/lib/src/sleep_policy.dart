@@ -12,11 +12,11 @@ const int minTargetSleepMin = 360;
 /// Maximum planned daily sleep target after clamping (9.5 h, design §5.1).
 const int maxTargetSleepMin = 570;
 
-/// 30-minute slot grid used for continuous and rolling sleep caps.
-const int sleepPolicySlotMs = 1800000;
+/// 15-minute slot grid used for continuous and rolling sleep caps.
+const int sleepPolicySlotMs = 900000;
 
-/// Trailing 24 h rolling sleep window length in 30-minute slots.
-const int rollingSleepWindowSlots = 48;
+/// Trailing 24 h rolling sleep window length in 15-minute slots.
+const int rollingSleepWindowSlots = 96;
 
 const int _minuteMs = 60000;
 const int _hourMs = 3600000;
@@ -50,7 +50,7 @@ bool isValidSleepWindow(int sleepStartMin, int sleepEndMin) {
 /// Hard sleep-duration bounds derived from the profile's target sleep.
 ///
 /// Continuous core SLEEP is measured across adjacent SLEEP slots; rolling 24 h
-/// sleep counts all SLEEP/NAP slots across the trailing 48 slots.
+/// sleep counts all SLEEP/NAP slots across the trailing 96 slots (15-min grid).
 class SleepBudget {
   const new({
     required this.targetSleepMin,
@@ -88,7 +88,7 @@ SleepBudget sleepBudgetForWindow({required int sleepStartMin, required int sleep
   }
   final habitual = habitualSleepDurationMin(sleepStartMin, sleepEndMin);
   final target = math.min(math.max(habitual, minTargetSleepMin), maxTargetSleepMin);
-  const slotMinutes = 30;
+  const slotMinutes = 15;
   const maxContinuousCapMin = 600;
   const maxRollingCapMin = 660;
   return SleepBudget(

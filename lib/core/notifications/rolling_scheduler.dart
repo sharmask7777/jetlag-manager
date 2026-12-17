@@ -39,6 +39,7 @@ const _notifiedTypes = <String>{
   'NAP',
   'MELATONIN',
   'CAFFEINE_CUTOFF',
+  'PEAK_FATIGUE',
 };
 
 /// Block types that additionally get a 15-minute PRE_ALERT.
@@ -593,6 +594,10 @@ final class RollingScheduler {
       'CAFFEINE_CUTOFF' => (
         title: 'Caffeine cutoff',
         body: 'No more caffeine from now until after sleep.',
+      ),
+      'PEAK_FATIGUE' => (
+        title: 'Peak fatigue window',
+        body: 'Avoid driving or safety-critical tasks during this window.',
       ),
       _ => (title: 'Jet lag alert', body: 'Your plan has a transition now.'),
     };

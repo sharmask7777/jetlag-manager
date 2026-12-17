@@ -52,7 +52,9 @@ enum SexChoice {
 enum CaffeineMetabolismChoice {
   fast(dbValue: 'FAST', label: 'Fast'),
   normal(dbValue: 'NORMAL', label: 'Normal'),
-  slow(dbValue: 'SLOW', label: 'Slow');
+  slow(dbValue: 'SLOW', label: 'Slow'),
+  cyp1a2Inhibited(dbValue: 'CYP1A2_INHIBITED', label: 'Oral contraceptives / CYP1A2'),
+  pregnancy(dbValue: 'PREGNANCY', label: 'Pregnancy');
 
   new({required this.dbValue, required this.label});
 
@@ -161,11 +163,19 @@ class OnboardingScreen extends ConsumerStatefulWidget {
 class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   final _formKey = GlobalKey<FormState>();
   final _ageController = TextEditingController();
+  final _weightController = TextEditingController(text: '70');
+  final _caffeineController = TextEditingController(text: '0');
   final _sleepStartController = TextEditingController(text: '23:00');
   final _sleepEndController = TextEditingController(text: '07:00');
 
   String? _profileId;
   int? _melatoninConsentUtc;
+  int? _workSleepStartMin;
+  int? _workSleepEndMin;
+  int? _freeSleepStartMin;
+  int? _freeSleepEndMin;
+  int? _meqScore;
+  String _melatoninContraindicationsJson = '[]';
   ChronotypeChoice? _chronotype;
   SexChoice? _sex;
   CaffeineMetabolismChoice _caffeineMetabolism = CaffeineMetabolismChoice.normal;
@@ -174,6 +184,13 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   bool _useCaffeine = true;
   bool _usePreTravel = true;
   bool _useNaps = true;
+  bool _bipolarHistory = false;
+  bool _retinalDisease = false;
+  bool _photosensitizingMeds = false;
+  bool _lightPerception = true;
+  bool _caffeineSensitive = false;
+  double _bodyWeightKg = 70;
+  double _habitualCaffeineMg = 0;
   bool _chronotypeError = false;
   bool _sexError = false;
   bool _sleepWindowError = false;
@@ -189,6 +206,8 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   @override
   void dispose() {
     _ageController.dispose();
+    _weightController.dispose();
+    _caffeineController.dispose();
     _sleepStartController.dispose();
     _sleepEndController.dispose();
     super.dispose();
@@ -222,7 +241,23 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
         _ageController.text = '${profile.ageYears}';
         _caffeineMetabolism = CaffeineMetabolismChoice.values.firstWhere(
           (c) => c.dbValue == profile.caffeineMetabolism,
+          orElse: () => CaffeineMetabolismChoice.normal,
         );
+        _bipolarHistory = profile.bipolarHistory == 1;
+        _retinalDisease = profile.retinalDisease == 1;
+        _photosensitizingMeds = profile.photosensitizingMeds == 1;
+        _lightPerception = profile.lightPerception == 1;
+        _caffeineSensitive = profile.caffeineSensitive == 1;
+        _bodyWeightKg = profile.bodyWeightKg;
+        _habitualCaffeineMg = profile.habitualCaffeineMg;
+        _weightController.text = '${profile.bodyWeightKg.round()}';
+        _caffeineController.text = '${profile.habitualCaffeineMg.round()}';
+        _workSleepStartMin = profile.workSleepStartMin;
+        _workSleepEndMin = profile.workSleepEndMin;
+        _freeSleepStartMin = profile.freeSleepStartMin;
+        _freeSleepEndMin = profile.freeSleepEndMin;
+        _meqScore = profile.meqScore;
+        _melatoninContraindicationsJson = profile.melatoninContraindicationsJson;
         _useMelatonin = profile.defaultUseMelatonin == 1;
         _melatoninConsentUtc = profile.melatoninConsentUtc;
         _useCaffeine = profile.defaultUseCaffeine == 1;
@@ -363,6 +398,20 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
             defaultUsePreTravel: _usePreTravel,
             defaultUseNaps: _useNaps,
             displayTzMode: _displayTzMode.dbValue,
+            workSleepStartMin: _workSleepStartMin,
+            workSleepEndMin: _workSleepEndMin,
+            freeSleepStartMin: _freeSleepStartMin,
+            freeSleepEndMin: _freeSleepEndMin,
+            meqScore: _meqScore,
+            bodyWeightKg: double.tryParse(_weightController.text.trim()) ?? _bodyWeightKg,
+            habitualCaffeineMg:
+                double.tryParse(_caffeineController.text.trim()) ?? _habitualCaffeineMg,
+            bipolarHistory: _bipolarHistory,
+            retinalDisease: _retinalDisease,
+            photosensitizingMeds: _photosensitizingMeds,
+            melatoninContraindicationsJson: _melatoninContraindicationsJson,
+            lightPerception: _lightPerception,
+            caffeineSensitive: _caffeineSensitive,
           ),
         );
     if (!mounted) {
@@ -544,6 +593,24 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                   child: Text(under18NoticeText, style: errorStyle),
                 ),
               ),
+            const SizedBox(height: 12),
+            Semantics(
+              identifier: 'onboarding_body_weight',
+              child: TextFormField(
+                controller: _weightController,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'Body weight (kg)'),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Semantics(
+              identifier: 'onboarding_habitual_caffeine',
+              child: TextFormField(
+                controller: _caffeineController,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'Habitual daily caffeine (mg)'),
+              ),
+            ),
             const SizedBox(height: 24),
             _selector<ChronotypeChoice>(
               title: 'Chronotype',
@@ -616,6 +683,38 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
               label: 'Naps',
               value: _useNaps,
               onChanged: (value) => setState(() => _useNaps = value),
+            ),
+            const SizedBox(height: 16),
+            Text('Clinical safety screen', style: Theme.of(context).textTheme.titleMedium),
+            _toggleRow(
+              id: 'clinical_bipolar_toggle',
+              label: 'Bipolar spectrum history (caution with morning bright light)',
+              value: _bipolarHistory,
+              onChanged: (value) => setState(() => _bipolarHistory = value),
+            ),
+            _toggleRow(
+              id: 'clinical_retinal_toggle',
+              label: 'Retinal disease (cap prescribed light at 500 lux)',
+              value: _retinalDisease,
+              onChanged: (value) => setState(() => _retinalDisease = value),
+            ),
+            _toggleRow(
+              id: 'clinical_photosensitizing_toggle',
+              label: 'Photosensitizing medications',
+              value: _photosensitizingMeds,
+              onChanged: (value) => setState(() => _photosensitizingMeds = value),
+            ),
+            _toggleRow(
+              id: 'clinical_caffeine_sensitive_toggle',
+              label: 'Caffeine sensitivity (cap at 200 mg/day)',
+              value: _caffeineSensitive,
+              onChanged: (value) => setState(() => _caffeineSensitive = value),
+            ),
+            _toggleRow(
+              id: 'clinical_light_perception_toggle',
+              label: 'Functional light perception (ipRGC pathway)',
+              value: _lightPerception,
+              onChanged: (value) => setState(() => _lightPerception = value),
             ),
             const SizedBox(height: 24),
             Semantics(

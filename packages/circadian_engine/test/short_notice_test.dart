@@ -3,7 +3,7 @@ import 'dart:math' as math;
 import 'package:circadian_engine/circadian_engine.dart';
 import 'package:test/test.dart';
 
-const _slotMs = 1800000;
+const _slotMs = 900000;
 const _hourMs = 3600000;
 const _dayMs = 86400000;
 
@@ -359,7 +359,7 @@ void main() {
       final input = _input(legs: legs, nowUtcMs: now);
       final horizonStart = effectiveHorizonStartMs(input);
       expect(horizonStart, _ceilSlot(now));
-      final phi0 = spinUpCircadian(
+      final phi0 = baselineInitialState(
         profile: input.profile,
         homeOffsetMin: input.legs.first.depTzOffsetMin,
         horizonStartMs: horizonStart,

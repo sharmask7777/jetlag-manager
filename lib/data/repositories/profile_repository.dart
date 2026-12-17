@@ -22,6 +22,19 @@ class ProfileUpsert {
     this.defaultUsePreTravel = true,
     this.defaultUseNaps = true,
     this.displayTzMode = 'AUTO',
+    this.workSleepStartMin,
+    this.workSleepEndMin,
+    this.freeSleepStartMin,
+    this.freeSleepEndMin,
+    this.meqScore,
+    this.bodyWeightKg = 70,
+    this.habitualCaffeineMg = 0,
+    this.bipolarHistory = false,
+    this.retinalDisease = false,
+    this.photosensitizingMeds = false,
+    this.melatoninContraindicationsJson = '[]',
+    this.lightPerception = true,
+    this.caffeineSensitive = false,
   });
 
   /// Null adopts the existing singleton row's id when one exists (else a
@@ -42,6 +55,19 @@ class ProfileUpsert {
   final bool defaultUsePreTravel;
   final bool defaultUseNaps;
   final String displayTzMode;
+  final int? workSleepStartMin;
+  final int? workSleepEndMin;
+  final int? freeSleepStartMin;
+  final int? freeSleepEndMin;
+  final int? meqScore;
+  final double bodyWeightKg;
+  final double habitualCaffeineMg;
+  final bool bipolarHistory;
+  final bool retinalDisease;
+  final bool photosensitizingMeds;
+  final String melatoninContraindicationsJson;
+  final bool lightPerception;
+  final bool caffeineSensitive;
 }
 
 /// CRUD + sync-outbox enqueue for the local user profile (FR-01/FR-02).
@@ -95,6 +121,19 @@ class ProfileRepository {
         defaultUsePreTravel: Value(flagToInt(value.defaultUsePreTravel)),
         defaultUseNaps: Value(flagToInt(value.defaultUseNaps)),
         displayTzMode: Value(value.displayTzMode),
+        workSleepStartMin: Value(value.workSleepStartMin),
+        workSleepEndMin: Value(value.workSleepEndMin),
+        freeSleepStartMin: Value(value.freeSleepStartMin),
+        freeSleepEndMin: Value(value.freeSleepEndMin),
+        meqScore: Value(value.meqScore),
+        bodyWeightKg: Value(value.bodyWeightKg),
+        habitualCaffeineMg: Value(value.habitualCaffeineMg),
+        bipolarHistory: Value(flagToInt(value.bipolarHistory)),
+        retinalDisease: Value(flagToInt(value.retinalDisease)),
+        photosensitizingMeds: Value(flagToInt(value.photosensitizingMeds)),
+        melatoninContraindicationsJson: Value(value.melatoninContraindicationsJson),
+        lightPerception: Value(flagToInt(value.lightPerception)),
+        caffeineSensitive: Value(flagToInt(value.caffeineSensitive)),
         revision: Value(revision),
         updatedAtUtcMs: now,
       );

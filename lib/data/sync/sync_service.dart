@@ -834,10 +834,27 @@ final class DioSyncService implements SyncService {
   Map<String, dynamic> _profilePayload(Map<String, dynamic> p) => <String, dynamic>{
     'sleep_start_min': _payloadInt(p, 'sleep_start_min', 'sleepStartMin'),
     'sleep_end_min': _payloadInt(p, 'sleep_end_min', 'sleepEndMin'),
+    'work_sleep_start_min': _payloadInt(p, 'work_sleep_start_min', 'workSleepStartMin'),
+    'work_sleep_end_min': _payloadInt(p, 'work_sleep_end_min', 'workSleepEndMin'),
+    'free_sleep_start_min': _payloadInt(p, 'free_sleep_start_min', 'freeSleepStartMin'),
+    'free_sleep_end_min': _payloadInt(p, 'free_sleep_end_min', 'freeSleepEndMin'),
+    'meq_score': _payloadInt(p, 'meq_score', 'meqScore'),
     'chronotype': _payloadString(p, 'chronotype', 'chronotype'),
     'age_years': _payloadInt(p, 'age_years', 'ageYears'),
     'sex': _payloadString(p, 'sex', 'sex'),
     'caffeine_metabolism': _payloadString(p, 'caffeine_metabolism', 'caffeineMetabolism'),
+    'body_weight_kg': p['body_weight_kg'] ?? p['bodyWeightKg'],
+    'habitual_caffeine_mg': p['habitual_caffeine_mg'] ?? p['habitualCaffeineMg'],
+    'bipolar_history': _payloadFlagBool(p, 'bipolar_history', 'bipolarHistory'),
+    'retinal_disease': _payloadFlagBool(p, 'retinal_disease', 'retinalDisease'),
+    'photosensitizing_meds': _payloadFlagBool(p, 'photosensitizing_meds', 'photosensitizingMeds'),
+    'melatonin_contraindications_json': _payloadString(
+      p,
+      'melatonin_contraindications_json',
+      'melatoninContraindicationsJson',
+    ),
+    'light_perception': _payloadFlagBool(p, 'light_perception', 'lightPerception'),
+    'caffeine_sensitive': _payloadFlagBool(p, 'caffeine_sensitive', 'caffeineSensitive'),
     'default_use_melatonin': _payloadFlagBool(p, 'default_use_melatonin', 'defaultUseMelatonin'),
     'melatonin_consent_utc_ms': _payloadInt(p, 'melatonin_consent_utc_ms', 'melatoninConsentUtc'),
     'default_use_caffeine': _payloadFlagBool(p, 'default_use_caffeine', 'defaultUseCaffeine'),
@@ -1050,6 +1067,61 @@ final class DioSyncService implements SyncService {
         _payloadString(payload, 'caffeine_metabolism', 'caffeineMetabolism') ??
             existing?.caffeineMetabolism ??
             'NORMAL',
+      ),
+      workSleepStartMin: Value(
+        _payloadInt(payload, 'work_sleep_start_min', 'workSleepStartMin') ??
+            existing?.workSleepStartMin,
+      ),
+      workSleepEndMin: Value(
+        _payloadInt(payload, 'work_sleep_end_min', 'workSleepEndMin') ?? existing?.workSleepEndMin,
+      ),
+      freeSleepStartMin: Value(
+        _payloadInt(payload, 'free_sleep_start_min', 'freeSleepStartMin') ??
+            existing?.freeSleepStartMin,
+      ),
+      freeSleepEndMin: Value(
+        _payloadInt(payload, 'free_sleep_end_min', 'freeSleepEndMin') ?? existing?.freeSleepEndMin,
+      ),
+      meqScore: Value(_payloadInt(payload, 'meq_score', 'meqScore') ?? existing?.meqScore),
+      bodyWeightKg: Value(
+        ((payload['body_weight_kg'] ?? payload['bodyWeightKg']) as num?)?.toDouble() ??
+            existing?.bodyWeightKg ??
+            70,
+      ),
+      habitualCaffeineMg: Value(
+        ((payload['habitual_caffeine_mg'] ?? payload['habitualCaffeineMg']) as num?)?.toDouble() ??
+            existing?.habitualCaffeineMg ??
+            0,
+      ),
+      bipolarHistory: Value(
+        _payloadFlag(payload, 'bipolar_history', 'bipolarHistory') ?? existing?.bipolarHistory ?? 0,
+      ),
+      retinalDisease: Value(
+        _payloadFlag(payload, 'retinal_disease', 'retinalDisease') ?? existing?.retinalDisease ?? 0,
+      ),
+      photosensitizingMeds: Value(
+        _payloadFlag(payload, 'photosensitizing_meds', 'photosensitizingMeds') ??
+            existing?.photosensitizingMeds ??
+            0,
+      ),
+      melatoninContraindicationsJson: Value(
+        _payloadString(
+              payload,
+              'melatonin_contraindications_json',
+              'melatoninContraindicationsJson',
+            ) ??
+            existing?.melatoninContraindicationsJson ??
+            '[]',
+      ),
+      lightPerception: Value(
+        _payloadFlag(payload, 'light_perception', 'lightPerception') ??
+            existing?.lightPerception ??
+            1,
+      ),
+      caffeineSensitive: Value(
+        _payloadFlag(payload, 'caffeine_sensitive', 'caffeineSensitive') ??
+            existing?.caffeineSensitive ??
+            0,
       ),
       defaultUseMelatonin: Value(
         _payloadFlag(payload, 'default_use_melatonin', 'defaultUseMelatonin') ??

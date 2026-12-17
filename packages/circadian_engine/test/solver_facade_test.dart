@@ -196,7 +196,7 @@ void main() {
       expect(result.quickTurnaroundEvaluation, isNull);
       // Stitched plan is exactly the direct single-horizon solver output:
       // segments are slices of one trajectory, so state chains by construction.
-      final direct = const CircadianBeamSolver().solve(input);
+      final direct = const HierarchicalCircadianSolver().solve(input);
       _expectSamePlan(result.stitchedPlan, direct);
       // Primary blocks tile the horizon across segments without gaps.
       final concatenated = [for (final s in result.segments) ..._primaries(s.plan)];
@@ -234,11 +234,11 @@ void main() {
       expect(result.segments, hasLength(2));
       expect(result.quickTurnaroundEvaluation, isNotNull);
       expect(result.quickTurnaroundEvaluation!.eligible, isTrue);
-      expect(result.strategy, Strategy.shiftDelay);
+      expect(result.strategy, Strategy.quickTurnaroundAnchor);
       for (final s in result.segments) {
-        expect(s.plan.strategy, Strategy.shiftDelay);
+        expect(s.plan.strategy, Strategy.quickTurnaroundAnchor);
       }
-      _expectSamePlan(result.stitchedPlan, result.quickTurnaroundEvaluation!.shiftPlan!);
+      _expectSamePlan(result.stitchedPlan, result.quickTurnaroundEvaluation!.anchorPlan!);
     });
 
     test('forced anchor badges every segment across the split', () {
@@ -267,8 +267,9 @@ void main() {
       final result = solveTrip(input);
       expect(result.segments, hasLength(2));
       expect(result.strategy, Strategy.shiftDelay);
-      final direct = const CircadianBeamSolver().solve(
-        solverInputWithTargetMode(input, SolverTargetMode.shiftExcursion),
+      final direct = const HierarchicalCircadianSolver().solve(
+        input,
+        overrideMode: SolverTargetMode.shiftExcursion,
       );
       _expectSamePlan(result.stitchedPlan, direct);
     });
@@ -276,7 +277,7 @@ void main() {
     test('explicit solver target mode is respected by solveTrip', () {
       final input = _input(_qt48(), targetMode: SolverTargetMode.homeAnchor);
       final result = solveTrip(input);
-      final direct = const CircadianBeamSolver().solve(input);
+      final direct = const HierarchicalCircadianSolver().solve(input);
       _expectSamePlan(result.stitchedPlan, direct);
       // Raw solver primitive reports the shift direction; the QT badge is
       // applied only by the comparator (documented layering).
@@ -287,10 +288,8 @@ void main() {
       final input = _input([
         _leg('JFK', 'LHR', DateTime.utc(2026, 12, 20, 8), DateTime.utc(2026, 12, 20, 20), -300, 0),
       ], targetMode: SolverTargetMode.homeAnchor);
-      final r = const CircadianBeamSolver().solve(input);
-      // No destination business window exists; strategy delta falls back
-      // to the final destination (advance), target phase stays home.
-      expect(r.strategy, Strategy.shiftAdvance);
+      final r = const HierarchicalCircadianSolver().solve(input);
+      expect(r.strategy, Strategy.quickTurnaroundAnchor);
       expect(r.blocks, isNotEmpty);
     });
 
@@ -337,7 +336,7 @@ void main() {
         ),
       ]);
       final viaIsolate = await computePlanOffline(input);
-      _expectSamePlan(viaIsolate, const CircadianBeamSolver().solve(input));
+      _expectSamePlan(viaIsolate, const HierarchicalCircadianSolver().solve(input));
     });
   });
 }

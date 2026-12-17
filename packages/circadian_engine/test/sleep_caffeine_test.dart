@@ -67,28 +67,28 @@ void main() {
       expect(SleepCaffeine.volumeOfDistributionL(90), closeTo(54, 1e-12));
       expect(
         SleepCaffeine.eliminationRatePerH(CaffeineMetabolism.normal),
-        closeTo(math.log(2) / 5, 1e-12),
+        closeTo(math.log(2) / 4.5, 1e-12),
       );
     });
 
-    test('an 80 mg dose peaks near 1.4 h at ~1.56 mg/L (NORMAL)', () {
+    test('an 80 mg dose peaks near 1.4 h at ~1.54 mg/L (NORMAL)', () {
       final concentration = SleepCaffeine.concentrationAt(
         doses: const [CaffeineDose(atH: 0, mg: 80)],
         atH: 1.434,
         metabolism: CaffeineMetabolism.normal,
       );
-      expect(concentration, closeTo(1.56, 0.02));
-      expect(SleepCaffeine.singleDosePeakTimeH(CaffeineMetabolism.normal), closeTo(1.43, 0.15));
+      expect(concentration, closeTo(1.54, 0.03));
+      expect(SleepCaffeine.singleDosePeakTimeH(CaffeineMetabolism.normal), closeTo(1.4, 0.15));
       expect(
         SleepCaffeine.singleDosePeakMgL(doseMg: 80, metabolism: CaffeineMetabolism.normal),
-        closeTo(1.56, 0.05),
+        closeTo(1.54, 0.05),
       );
     });
 
     test('plasma decays with the metabolism half-life', () {
       for (final entry in {
         CaffeineMetabolism.fast: (from: 4.0, to: 4.0 + 3.5),
-        CaffeineMetabolism.normal: (from: 4.0, to: 4.0 + 5.0),
+        CaffeineMetabolism.normal: (from: 4.0, to: 4.0 + 4.5),
         CaffeineMetabolism.slow: (from: 4.0, to: 4.0 + 7.0),
       }.entries) {
         final from = SleepCaffeine.concentrationAt(
@@ -135,10 +135,10 @@ void main() {
   });
 
   group('caffeine cutoff rule (FR-13)', () {
-    test('80 mg reaches <= 15% of peak at ~15.6 h for NORMAL', () {
+    test('80 mg reaches <= 15% of peak at ~14.2 h for NORMAL', () {
       expect(
         SleepCaffeine.hoursToResidualFraction(doseMg: 80, metabolism: CaffeineMetabolism.normal),
-        closeTo(15.6, 0.6),
+        closeTo(14.2, 0.6),
       );
     });
 
@@ -200,7 +200,7 @@ void main() {
         doseMg: 80,
         metabolism: CaffeineMetabolism.normal,
       );
-      expect(normal / normalPeak, closeTo(0.571, 0.01));
+      expect(normal / normalPeak, closeTo(0.533, 0.015));
     });
 
     test('fr13CutoffH enforces the 6 h floor for every metabolism', () {

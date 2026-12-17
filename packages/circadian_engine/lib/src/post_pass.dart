@@ -50,16 +50,15 @@ class _Run {
   final int length;
 }
 
-/// Post-beam smoothing and booster layering (spec §2.4 step 4, FR-11..FR-13).
+/// Post-pass smoothing and booster layering (spec §2.4 step 4, FR-11..FR-13).
 ///
-/// All functions operate on per-slot arrays (30-minute slots, contiguous,
-/// epoch-aligned slot starts) and are pure. The beam trajectory (Process S
+/// All functions operate on per-slot arrays (15-minute slots, contiguous,
+/// epoch-aligned slot starts) and are pure. The trajectory (Process S
 /// values) is treated as fixed: naps/caffeine are advisory overlays layered
-/// on the solved primaries, and smoothing flips affect at most isolated
-/// 30-minute fragments, so checkpoint divergence is bounded and documented.
+/// on the solved primaries.
 abstract final class PostPass {
-  /// Slot length in milliseconds (30 min, FR-09).
-  static const int slotMs = 1800000;
+  /// Slot length in milliseconds (15 min, Module 2 / 5).
+  static const int slotMs = 900000;
 
   static const int _hourMs = 3600000;
 
@@ -112,6 +111,7 @@ abstract final class PostPass {
     required SleepBudget sleepBudget,
     int lockedPrefixSlots = 0,
     Set<int> sleepBlockedSlots = const {},
+    Set<int> protectedSlots = const {},
   }) {
     final result = List<ActionType>.of(actions);
     for (var pass = 0; pass < result.length; pass++) {
@@ -120,6 +120,7 @@ abstract final class PostPass {
         contexts,
         lockedPrefixSlots,
         sleepBlockedSlots,
+        protectedSlots,
         sleepAllowed,
         inSleepOpportunity,
         sleepBudget,
@@ -163,6 +164,11 @@ abstract final class PostPass {
     final result = List<ActionType>.of(actions);
     final cores = coreSleepWindows(actions: actions, slotStartsMs: slotStartsMs);
     int? lastNapStartMs;
+    for (var i = 0; i < lockedPrefixSlots && i < actions.length; i++) {
+      if (actions[i] == ActionType.nap) {
+        lastNapStartMs = slotStartsMs[i];
+      }
+    }
     for (var i = lockedPrefixSlots; i < actions.length; i++) {
       if (!_napEligible(
         i,
@@ -211,6 +217,7 @@ abstract final class PostPass {
     required List<double> sleepPressureAtSlotStart,
     required CaffeineMetabolism metabolism,
     required double bodyWeightKg,
+    double dailyCaffeineCapMg = 400.0,
   }) {
     final cores = coreSleepWindows(actions: actions, slotStartsMs: slotStartsMs);
     final cutoffByCoreStart = <int, int>{
@@ -224,6 +231,8 @@ abstract final class PostPass {
         sleepPressureAtSlotStart,
         cores,
         cutoffByCoreStart,
+        bodyWeightKg: bodyWeightKg,
+        dailyCaffeineCapMg: dailyCaffeineCapMg,
       ),
       ..._caffeineCutoffBlocks(actions, contexts, slotStartsMs, cores, cutoffByCoreStart),
     ];
@@ -255,9 +264,9 @@ abstract final class PostPass {
     return blocks;
   }
 
-  static List<_Run> _runs(List<ActionType> actions) {
+  static List<_Run> _runs(List<ActionType> actions, {int startOffset = 0}) {
     final runs = <_Run>[];
-    var i = 0;
+    var i = startOffset;
     while (i < actions.length) {
       var j = i + 1;
       while (j < actions.length && actions[j] == actions[i]) {
@@ -274,14 +283,15 @@ abstract final class PostPass {
     List<ContextEnv> contexts,
     int locked,
     Set<int> sleepBlockedSlots,
+    Set<int> protectedSlots,
     List<bool> sleepAllowed,
     List<bool> inSleepOpportunity,
     SleepBudget sleepBudget,
   ) {
-    final runs = _runs(actions);
+    final runs = _runs(actions, startOffset: locked);
     for (var r = 0; r < runs.length; r++) {
       final run = runs[r];
-      if (run.length >= 2 || run.start < locked) {
+      if (run.length >= 4 || _runIsProtected(run, protectedSlots)) {
         continue;
       }
       final replacement = _replacementFor(
@@ -302,6 +312,15 @@ abstract final class PostPass {
         actions[i] = replacement;
       }
       return true;
+    }
+    return false;
+  }
+
+  static bool _runIsProtected(_Run run, Set<int> protectedSlots) {
+    for (var i = run.start; i < run.start + run.length; i++) {
+      if (protectedSlots.contains(i)) {
+        return true;
+      }
     }
     return false;
   }
@@ -442,7 +461,7 @@ abstract final class PostPass {
         sleepBlockedSlots.contains(i)) {
       return false;
     }
-    if (!_hasTwoNeutralEachSide(actions, i, lockedPrefixSlots)) {
+    if (!_hasFourNeutralEachSide(actions, i, lockedPrefixSlots)) {
       return false;
     }
     if (s[i] <= highSleepPressureThreshold) {
@@ -486,14 +505,16 @@ abstract final class PostPass {
   /// neighbours must be **unlocked** slots: a nap at `lockedPrefixSlots+1`
   /// would otherwise leave a 30-min emitted NEUTRAL fragment between the
   /// boundary and the nap.
-  static bool _hasTwoNeutralEachSide(List<ActionType> actions, int i, int lockedPrefixSlots) {
-    if (i - 2 < lockedPrefixSlots || i + 2 >= actions.length) {
+  static bool _hasFourNeutralEachSide(List<ActionType> actions, int i, int lockedPrefixSlots) {
+    if (i - 4 < lockedPrefixSlots || i + 4 >= actions.length) {
       return false;
     }
-    return actions[i - 1] == ActionType.neutral &&
-        actions[i - 2] == ActionType.neutral &&
-        actions[i + 1] == ActionType.neutral &&
-        actions[i + 2] == ActionType.neutral;
+    for (var offset = 1; offset <= 4; offset++) {
+      if (actions[i - offset] != ActionType.neutral || actions[i + offset] != ActionType.neutral) {
+        return false;
+      }
+    }
+    return true;
   }
 
   static int? _nextCoreStartMs(List<CoreSleepWindow> cores, int fromMs) {
@@ -526,9 +547,14 @@ abstract final class PostPass {
     List<int> slotStartsMs,
     List<double> s,
     List<CoreSleepWindow> cores,
-    Map<int, int> cutoffByCoreStart,
-  ) {
+    Map<int, int> cutoffByCoreStart, {
+    double bodyWeightKg = SleepCaffeine.defaultBodyWeightKg,
+    double dailyCaffeineCapMg = 400.0,
+  }) {
     final blocks = <ActionBlock>[];
+    final doseMg = SleepCaffeine.recommendedDoseMg(bodyWeightKg);
+    final history = <int>[];
+    var lastDoseMs = -86400000;
     int? runStartSlot;
     void flush(int endSlotExclusive) {
       final startSlot = runStartSlot;
@@ -543,13 +569,26 @@ abstract final class PostPass {
           contextEnv: contexts[startSlot],
           guidanceCode: caffeineOkGuidance,
           priority: 2,
+          doseMgMin: doseMg,
+          doseMgMax: doseMg,
         ),
       );
       runStartSlot = null;
     }
 
     for (var i = 0; i < actions.length; i++) {
-      if (_caffeineOkAt(i, actions, slotStartsMs, s, cores, cutoffByCoreStart)) {
+      final tMs = slotStartsMs[i];
+      history.removeWhere((prevMs) => tMs - prevMs >= 86400000);
+      final underCap = (history.length + 1) * doseMg <= dailyCaffeineCapMg + 1e-6;
+      final eligible = _caffeineOkAt(i, actions, slotStartsMs, s, cores, cutoffByCoreStart);
+      if (eligible && (underCap || runStartSlot != null)) {
+        if (tMs - lastDoseMs >= 2 * _hourMs && underCap) {
+          history.add(tMs);
+          lastDoseMs = tMs;
+        }
+        if (runStartSlot != null && contexts[i] != contexts[runStartSlot!]) {
+          flush(i);
+        }
         runStartSlot ??= i;
       } else {
         flush(i);

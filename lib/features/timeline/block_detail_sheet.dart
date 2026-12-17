@@ -198,6 +198,17 @@ class _BlockDetailSheetState extends ConsumerState<BlockDetailSheet> {
       children: [
         Text(_current.actionType, style: Theme.of(context).textTheme.titleLarge),
         ?sleepWindow,
+        if (_current.doseMgMin != null || _current.doseMgMax != null) ...[
+          const SizedBox(height: 6),
+          Text(
+            _current.doseMgMin != null &&
+                    _current.doseMgMax != null &&
+                    _current.doseMgMin != _current.doseMgMax
+                ? 'Recommended dose: ${_current.doseMgMin!.toStringAsFixed(1)}–${_current.doseMgMax!.toStringAsFixed(1)} mg'
+                : 'Recommended dose: ${(_current.doseMgMax ?? _current.doseMgMin)!.toStringAsFixed(1)} mg',
+            style: Theme.of(context).textTheme.titleSmall,
+          ),
+        ],
         const SizedBox(height: 12),
         const Text('Guidance unavailable for this action yet.'),
         if (fallback != null) ...[const SizedBox(height: 12), Text(fallback)],
@@ -216,6 +227,17 @@ class _BlockDetailSheetState extends ConsumerState<BlockDetailSheet> {
       children: [
         Text(_current.actionType, style: Theme.of(context).textTheme.titleLarge),
         ?sleepWindow,
+        if (_current.doseMgMin != null || _current.doseMgMax != null) ...[
+          const SizedBox(height: 6),
+          Text(
+            _current.doseMgMin != null &&
+                    _current.doseMgMax != null &&
+                    _current.doseMgMin != _current.doseMgMax
+                ? 'Recommended dose: ${_current.doseMgMin!.toStringAsFixed(1)}–${_current.doseMgMax!.toStringAsFixed(1)} mg'
+                : 'Recommended dose: ${(_current.doseMgMax ?? _current.doseMgMin)!.toStringAsFixed(1)} mg',
+            style: Theme.of(context).textTheme.titleSmall,
+          ),
+        ],
         const SizedBox(height: 12),
         Text(card.instruction),
         const SizedBox(height: 16),

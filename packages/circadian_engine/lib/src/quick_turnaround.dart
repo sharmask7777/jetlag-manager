@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:circadian_engine/src/beam_search_solver.dart';
+import 'package:circadian_engine/src/hierarchical_solver.dart';
 import 'package:circadian_engine/src/models.dart';
 import 'package:circadian_engine/src/sleep_caffeine.dart';
 import 'package:circadian_engine/src/sleep_policy.dart';
@@ -119,7 +120,7 @@ Strategy _directionStrategy(SolverInput input, TurnaroundShape? shape) {
 QuickTurnaroundEvaluation compareQuickTurnaround(
   SolverInput input, {
   QuickTurnaroundOverride? override,
-  CircadianBeamSolver solver = const CircadianBeamSolver(),
+  HierarchicalCircadianSolver solver = const HierarchicalCircadianSolver(),
 }) {
   final shape = describeTurnaround(input.legs);
   if (shape == null || shape.stayMs > quickTurnaroundMaxStayMs) {
@@ -129,8 +130,29 @@ QuickTurnaroundEvaluation compareQuickTurnaround(
       shape: shape,
     );
   }
-  final shiftRaw = solver.solve(solverInputWithTargetMode(input, SolverTargetMode.shiftExcursion));
-  final anchorRaw = solver.solve(solverInputWithTargetMode(input, SolverTargetMode.homeAnchor));
+  final shiftOutcome = solver.trySolve(
+    solverInputWithTargetMode(input, SolverTargetMode.shiftExcursion),
+  );
+  final anchorOutcome = solver.trySolve(
+    solverInputWithTargetMode(input, SolverTargetMode.homeAnchor),
+  );
+  final shiftRaw = shiftOutcome.plan;
+  final anchorRaw = anchorOutcome.plan;
+  if (shiftRaw == null && anchorRaw == null) {
+    throw PriorPlanMismatchError(
+      shiftOutcome.mismatchReason ??
+          anchorOutcome.mismatchReason ??
+          'neither turnaround branch matches prior plan',
+    );
+  }
+  if (shiftRaw == null || anchorRaw == null) {
+    return _singleCompatibleEvaluation(
+      input: input,
+      shape: shape,
+      shiftRaw: shiftRaw,
+      anchorRaw: anchorRaw,
+    );
+  }
   final mShift = integratedMisalignmentTotal(shiftRaw, input);
   final mAnchor = integratedMisalignmentTotal(anchorRaw, input);
   final shiftPlan = _relabel(shiftRaw, shiftStrategyForDeltaPhi(shape.destinationDeltaPhi));
@@ -153,11 +175,45 @@ QuickTurnaroundEvaluation compareQuickTurnaround(
   );
 }
 
+QuickTurnaroundEvaluation _singleCompatibleEvaluation({
+  required SolverInput input,
+  required TurnaroundShape shape,
+  PlanResult? shiftRaw,
+  PlanResult? anchorRaw,
+}) {
+  if (anchorRaw != null) {
+    final anchorPlan = _relabel(anchorRaw, Strategy.quickTurnaroundAnchor);
+    return QuickTurnaroundEvaluation(
+      eligible: true,
+      strategy: Strategy.quickTurnaroundAnchor,
+      shape: shape,
+      plan: anchorPlan,
+      anchorPlan: anchorPlan,
+      anchorMisalignmentTotal: integratedMisalignmentTotal(anchorRaw, input),
+    );
+  }
+  final shiftPlan = _relabel(shiftRaw!, shiftStrategyForDeltaPhi(shape.destinationDeltaPhi));
+  return QuickTurnaroundEvaluation(
+    eligible: true,
+    strategy: shiftPlan.strategy,
+    shape: shape,
+    plan: shiftPlan,
+    shiftPlan: shiftPlan,
+    shiftMisalignmentTotal: integratedMisalignmentTotal(shiftRaw, input),
+  );
+}
+
 PlanResult _relabel(PlanResult plan, Strategy strategy) {
   if (plan.strategy == strategy) {
     return plan;
   }
-  return PlanResult(blocks: plan.blocks, checkpoints: plan.checkpoints, strategy: strategy);
+  return PlanResult(
+    blocks: plan.blocks,
+    checkpoints: plan.checkpoints,
+    strategy: strategy,
+    solvedDeltaPhiRad: plan.solvedDeltaPhiRad,
+    clinicalWarnings: plan.clinicalWarnings,
+  );
 }
 
 /// §2.5 strategy for [input] (convenience over [compareQuickTurnaround]
@@ -166,7 +222,7 @@ PlanResult _relabel(PlanResult plan, Strategy strategy) {
 Strategy evaluateQuickTurnaround(
   SolverInput input, {
   QuickTurnaroundOverride? override,
-  CircadianBeamSolver solver = const CircadianBeamSolver(),
+  HierarchicalCircadianSolver solver = const HierarchicalCircadianSolver(),
 }) {
   return compareQuickTurnaround(input, override: override, solver: solver).strategy;
 }
@@ -207,7 +263,7 @@ double integratedMisalignmentTotal(PlanResult plan, SolverInput input) {
   final shape = describeTurnaround(legs);
   final homeOffsetMin = legs.first.depTzOffsetMin;
   final horizonStartMs = effectiveHorizonStartMs(input);
-  final phi0 = spinUpCircadian(
+  final phi0 = baselineInitialState(
     profile: input.profile,
     homeOffsetMin: homeOffsetMin,
     horizonStartMs: horizonStartMs,

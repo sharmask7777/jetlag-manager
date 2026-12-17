@@ -42,6 +42,7 @@ String planActionLabel(String actionType) {
     'MELATONIN' => 'Melatonin',
     'CAFFEINE_OK' => 'Caffeine OK',
     'CAFFEINE_CUTOFF' => 'Caffeine cutoff',
+    'PEAK_FATIGUE' => 'Peak fatigue',
     _ => actionType,
   };
 }
@@ -56,6 +57,7 @@ IconData planActionIcon(String actionType) {
     'MELATONIN' => Icons.medication,
     'CAFFEINE_OK' => Icons.coffee,
     'CAFFEINE_CUTOFF' => Icons.coffee_outlined,
+    'PEAK_FATIGUE' => Icons.warning_amber_rounded,
     _ => Icons.schedule,
   };
 }
@@ -70,6 +72,7 @@ Color planActionColor(String actionType, Brightness brightness) {
     'AVOID_LIGHT' => planAvoidColor,
     'SLEEP' => planSleepColor,
     'NAP' => planNapColor,
+    'PEAK_FATIGUE' => const Color(0xFFD32F2F),
     _ => Colors.transparent,
   };
   if (brightness != Brightness.dark || base == Colors.transparent) {
@@ -82,7 +85,7 @@ Color planActionColor(String actionType, Brightness brightness) {
 /// the deep-blue sleep fill, near-black on the bright fills.
 Color planActionOnColor(String actionType, Brightness brightness) {
   return switch (actionType) {
-    'SLEEP' => Colors.white,
+    'SLEEP' || 'PEAK_FATIGUE' => Colors.white,
     _ =>
       brightness == Brightness.dark && actionType == 'AVOID_LIGHT'
           ? Colors.white
@@ -174,7 +177,8 @@ final class CoffeeSlashPainter extends CustomPainter {
 bool _isMarkerBlock(ActionBlock block) {
   return block.actionType == 'MELATONIN' ||
       block.actionType == 'CAFFEINE_OK' ||
-      block.actionType == 'CAFFEINE_CUTOFF';
+      block.actionType == 'CAFFEINE_CUTOFF' ||
+      block.actionType == 'PEAK_FATIGUE';
 }
 
 bool _isFlightContext(ActionBlock block) {
@@ -728,6 +732,42 @@ class _VerticalDayTrack extends StatelessWidget {
             ),
           ),
         );
+      } else if (marker.actionType == 'PEAK_FATIGUE') {
+        final top = y.clamp(0.0, _dayTrackHeight - 24);
+        widgets.add(
+          Positioned(
+            left: cols.primaryLeft,
+            top: top,
+            width: cols.primaryWidth,
+            height: 24,
+            child: Semantics(
+              identifier: 'peak_fatigue_${marker.id}',
+              button: true,
+              label: 'Peak fatigue — avoid driving',
+              child: GestureDetector(
+                onTap: () => onTapBlock(marker),
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFD32F2F),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  alignment: Alignment.centerLeft,
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  child: const Text(
+                    'Peak fatigue — avoid driving',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
       }
     }
     return widgets;
@@ -1159,6 +1199,7 @@ class _PlanLegend extends StatelessWidget {
             _chip(planActionColor('AVOID_LIGHT', brightness), 'Avoid light'),
             _chip(planActionColor('SLEEP', brightness), 'Sleep'),
             _chip(planActionColor('NAP', brightness), 'Nap'),
+            _chip(planActionColor('PEAK_FATIGUE', brightness), 'Peak fatigue'),
             const Row(
               mainAxisSize: MainAxisSize.min,
               children: [

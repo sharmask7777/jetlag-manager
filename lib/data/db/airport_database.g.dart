@@ -60,7 +60,7 @@ class $AirportsTable extends Airports with TableInfo<$AirportsTable, Airport> {
     'latitude',
     aliasedName,
     false,
-    check: () => ComparableExpr(latitude).isBetweenValues(-90.0, 90.0),
+    check: () => ComparableExpr(latitude).isBetweenValues(-90, 90),
     type: DriftSqlType.double,
     requiredDuringInsert: true,
   );
@@ -70,7 +70,7 @@ class $AirportsTable extends Airports with TableInfo<$AirportsTable, Airport> {
     'longitude',
     aliasedName,
     false,
-    check: () => ComparableExpr(longitude).isBetweenValues(-180.0, 180.0),
+    check: () => ComparableExpr(longitude).isBetweenValues(-180, 180),
     type: DriftSqlType.double,
     requiredDuringInsert: true,
   );

@@ -84,6 +84,9 @@ abstract final class SleepCaffeine {
   ///
   /// [asleep] selects the sleep decay branch; the wake branch saturates at 1.
   static double advanceS(double s, bool asleep, double dtH) {
+    if (!dtH.isFinite || dtH < 0) {
+      throw ArgumentError.value(dtH, 'dtH', 'must be finite and >= 0');
+    }
     if (asleep) {
       return s * math.exp(-dtH / tauSleepH);
     }
@@ -91,8 +94,12 @@ abstract final class SleepCaffeine {
   }
 
   /// Apparent caffeine distribution volume for [bodyWeightKg], in litres.
-  static double volumeOfDistributionL(double bodyWeightKg) =>
-      volumeOfDistributionLPerKg * bodyWeightKg;
+  static double volumeOfDistributionL(double bodyWeightKg) {
+    if (!bodyWeightKg.isFinite || bodyWeightKg <= 0) {
+      throw ArgumentError.value(bodyWeightKg, 'bodyWeightKg', 'must be finite and positive');
+    }
+    return volumeOfDistributionLPerKg * bodyWeightKg;
+  }
 
   /// First-order elimination rate `ke = ln(2) / halfLife`, in h^-1.
   static double eliminationRatePerH(CaffeineMetabolism metabolism) =>
@@ -108,17 +115,30 @@ abstract final class SleepCaffeine {
     required CaffeineMetabolism metabolism,
     double bodyWeightKg = defaultBodyWeightKg,
   }) {
+    if (!atH.isFinite) {
+      throw ArgumentError.value(atH, 'atH', 'must be finite');
+    }
     final ke = eliminationRatePerH(metabolism);
     final vd = volumeOfDistributionL(bodyWeightKg);
-    final scale = absorptionRatePerH / (vd * (absorptionRatePerH - ke));
+    final scale = (absorptionRatePerH - ke).abs() < 1e-9
+        ? 0.0
+        : absorptionRatePerH / (vd * (absorptionRatePerH - ke));
     var total = 0.0;
     for (final dose in doses) {
+      if (!dose.mg.isFinite || dose.mg < 0 || !dose.atH.isFinite) {
+        throw ArgumentError('caffeine doses must have finite non-negative mg and finite atH');
+      }
       final elapsed = atH - dose.atH;
       if (elapsed < 0) {
         continue;
       }
-      total +=
-          dose.mg * scale * (math.exp(-ke * elapsed) - math.exp(-absorptionRatePerH * elapsed));
+      if ((absorptionRatePerH - ke).abs() < 1e-9) {
+        total +=
+            dose.mg / vd * absorptionRatePerH * elapsed * math.exp(-absorptionRatePerH * elapsed);
+      } else {
+        total +=
+            dose.mg * scale * (math.exp(-ke * elapsed) - math.exp(-absorptionRatePerH * elapsed));
+      }
     }
     return total;
   }
@@ -128,7 +148,10 @@ abstract final class SleepCaffeine {
   /// `t_max = ln(ka / ke) / (ka - ke)` for the one-compartment oral model.
   static double singleDosePeakTimeH(CaffeineMetabolism metabolism) {
     final ke = eliminationRatePerH(metabolism);
-    if (ke >= absorptionRatePerH) {
+    if ((absorptionRatePerH - ke).abs() < 1e-9) {
+      return 1.0 / absorptionRatePerH;
+    }
+    if (ke > absorptionRatePerH) {
       return 0;
     }
     return math.log(absorptionRatePerH / ke) / (absorptionRatePerH - ke);
@@ -166,11 +189,11 @@ abstract final class SleepCaffeine {
     double bodyWeightKg = defaultBodyWeightKg,
     double fraction = residualFractionTarget,
   }) {
-    if (doseMg <= 0) {
-      throw ArgumentError.value(doseMg, 'doseMg', 'must be positive');
+    if (!doseMg.isFinite || doseMg <= 0) {
+      throw ArgumentError.value(doseMg, 'doseMg', 'must be finite and positive');
     }
-    if (fraction <= 0 || fraction >= 1) {
-      throw ArgumentError.value(fraction, 'fraction', 'must be in the open interval (0, 1)');
+    if (!fraction.isFinite || fraction <= 0 || fraction >= 1) {
+      throw ArgumentError.value(fraction, 'fraction', 'must be finite in (0, 1)');
     }
     final peak = singleDosePeakMgL(
       doseMg: doseMg,
@@ -255,6 +278,103 @@ abstract final class SleepCaffeine {
 
   /// Effective sleep pressure after adenosine-receptor antagonism.
   static double effectiveSleepPressure(double s, double caffeineMgL) {
+    if (!caffeineMgL.isFinite || caffeineMgL < 0) {
+      throw ArgumentError.value(caffeineMgL, 'caffeineMgL', 'must be finite and >= 0');
+    }
     return s * (1 - gMax * caffeineMgL / (caffeineMgL + ic50MgL));
+  }
+
+  // --- Jewett & Kronauer (1999) CPSS Alertness & Sleep Inertia (Module 2D) -
+
+  /// Critical alertness threshold below which `PEAK_FATIGUE` is flagged.
+  static const double criticalAlertnessThreshold = 0.45;
+
+  /// Target alertness threshold for caffeine dosing (`A_base < A_target`).
+  static const double targetAlertnessThreshold = 0.65;
+
+  /// Sleep-inertia decay time constant (hours, ~27 min).
+  static const double tauInertiaH = 0.45;
+
+  /// Recommended "little and often" caffeine dose: 0.6 mg/kg q2h.
+  static double recommendedDoseMg(double bodyWeightKg) {
+    if (!bodyWeightKg.isFinite || bodyWeightKg <= 0) {
+      throw ArgumentError.value(bodyWeightKg, 'bodyWeightKg', 'must be finite and positive');
+    }
+    return 0.6 * bodyWeightKg;
+  }
+
+  /// Advances Process S with circadian sleep-recovery modulation `(1 - 0.1*x)`
+  /// and optional caffeine sleep-recovery penalty.
+  static double advanceSModulated(
+    double s,
+    bool asleep,
+    double dtH, {
+    double oscX = 0.0,
+    double caffeineMgL = 0.0,
+    double caffeineThreshMgL = 1.0,
+  }) {
+    if (!dtH.isFinite || dtH < 0 || !oscX.isFinite || !caffeineMgL.isFinite || caffeineMgL < 0) {
+      throw ArgumentError('dtH, oscX, and caffeineMgL must be finite with dtH/caffeine >= 0');
+    }
+    if (!asleep) {
+      return 1.0 - (1.0 - s) * math.exp(-dtH / tauWakeH);
+    }
+    final circMod = (1.0 - 0.1 * oscX).clamp(0.85, 1.15);
+    final cafPenalty = caffeineMgL > caffeineThreshMgL
+        ? (1.0 - 0.35 * ((caffeineMgL - caffeineThreshMgL) / (caffeineMgL + 1.0))).clamp(0.5, 1.0)
+        : 1.0;
+    final effectiveTau = tauSleepH / (circMod * cafPenalty);
+    return s * math.exp(-dtH / effectiveTau);
+  }
+
+  /// Exponentially decaying post-awakening sleep inertia `W(t)` in [0, 1].
+  static double advanceSleepInertia(
+    double w, {
+    required bool asleep,
+    required bool justWokeFromLongSleep,
+    required double dtH,
+  }) {
+    if (!dtH.isFinite || dtH < 0) {
+      throw ArgumentError.value(dtH, 'dtH', 'must be finite and >= 0');
+    }
+    if (asleep) {
+      return 0;
+    }
+    final initial = justWokeFromLongSleep ? math.max(w, 0.35) : w;
+    return initial * math.exp(-dtH / tauInertiaH);
+  }
+
+  /// Skewed Jewett & Kronauer (1999) CPSS circadian alertness waveform.
+  ///
+  /// Peaks in the late-afternoon/evening Wake Maintenance Zone (`x > 0, xc < 0`)
+  /// and reaches its nadir at CBTmin (`x ≈ -1, xc = 0`).
+  static double circadianAlertness(double x, double xc, double h) {
+    final ac = (0.18 + 0.10 * (1.0 - h)).clamp(0.10, 0.30);
+    final psiSkew = (0.97 * x - 0.22 * xc - 0.44 * x * xc).clamp(-1.1, 1.1);
+    return ac * psiSkew;
+  }
+
+  /// Base alertness `A_base(t) = H(t) + C(x, xc, H) - W(t)` clamped to [0, 1].
+  static double baseAlertness({
+    required double s,
+    required double x,
+    required double xc,
+    required double sleepInertiaW,
+  }) {
+    final h = (1.0 - s).clamp(0.0, 1.0);
+    final c = circadianAlertness(x, xc, h);
+    return (h + c - sleepInertiaW).clamp(0.0, 1.0);
+  }
+
+  /// Effective alertness `A_eff(t)` with multiplicative caffeine masking.
+  static double effectiveAlertness({
+    required double baseAlertnessValue,
+    required double caffeineMgL,
+  }) {
+    if (!caffeineMgL.isFinite || caffeineMgL < 0) {
+      throw ArgumentError.value(caffeineMgL, 'caffeineMgL', 'must be finite and >= 0');
+    }
+    final mask = gMax * caffeineMgL / (caffeineMgL + ic50MgL);
+    return (baseAlertnessValue + (1.0 - baseAlertnessValue) * mask).clamp(0.0, 1.0);
   }
 }

@@ -5,7 +5,7 @@ import 'package:material_ui/material_ui.dart';
 /// What the Now view shows for one instant: the primary block covering
 /// `now`, the next primary block after it, and whether the plan is over.
 final class NowViewData {
-  const new({required this.current, required this.next, required this.finished});
+  const new({required this.current, required this.next, required this.finished, this.peakFatigue});
 
   /// Primary (priority 1) block with `start <= now < end`, or null when
   /// `now` sits before the horizon or after it.
@@ -16,6 +16,9 @@ final class NowViewData {
 
   /// True once `now` is at/past the last primary block's end.
   final bool finished;
+
+  /// Active `PEAK_FATIGUE` overlay at `now`, if any.
+  final ActionBlock? peakFatigue;
 }
 
 /// Pure Now-view selection over persisted [blocks] (FR-15). Only primary
@@ -38,8 +41,15 @@ NowViewData computeNowView(List<ActionBlock> blocks, int nowMs) {
       next = block;
     }
   }
+  ActionBlock? peakFatigue;
+  for (final block in blocks) {
+    if (block.actionType == 'PEAK_FATIGUE' && block.startUtcMs <= nowMs && nowMs < block.endUtcMs) {
+      peakFatigue = block;
+      break;
+    }
+  }
   final finished = nowMs >= primaries.last.endUtcMs;
-  return NowViewData(current: current, next: next, finished: finished);
+  return NowViewData(current: current, next: next, finished: finished, peakFatigue: peakFatigue);
 }
 
 /// Elapsed fraction of [block] at [nowMs], clamped to `[0, 1]`;
@@ -237,9 +247,35 @@ class NowView extends StatelessWidget {
     }
     final currentCountdown =
         _countdownFor(view.current, isCurrent: true) ?? _countdownFor(view.next, isCurrent: false);
+    final fatigue = view.peakFatigue;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (fatigue != null)
+          Semantics(
+            identifier: 'now_peak_fatigue_banner',
+            child: Card(
+              color: const Color(0xFFD32F2F),
+              child: InkWell(
+                onTap: () => onTapBlock(fatigue),
+                child: const Padding(
+                  padding: EdgeInsets.all(12),
+                  child: Row(
+                    children: [
+                      Icon(Icons.warning_amber_rounded, color: Colors.white),
+                      SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          'Peak fatigue window — avoid driving or high-risk tasks',
+                          style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
         _actionCard(
           context: context,
           semanticsId: 'now_current_action',

@@ -58,6 +58,54 @@ Future<void> _downgradeNotificationsToV1(File file) async {
         'CREATE INDEX idx_notif_trigger ON scheduled_notifications '
         '(status, trigger_utc_ms)',
       )
+      ..execute('ALTER TABLE user_profiles RENAME TO user_profiles_v3')
+      ..execute('''
+        CREATE TABLE user_profiles (
+          id TEXT NOT NULL PRIMARY KEY,
+          sleep_start_min INTEGER NOT NULL,
+          sleep_end_min INTEGER NOT NULL,
+          chronotype TEXT NOT NULL,
+          age_years INTEGER NOT NULL,
+          sex TEXT NOT NULL,
+          caffeine_metabolism TEXT NOT NULL DEFAULT 'NORMAL' CHECK (caffeine_metabolism IN ('FAST', 'NORMAL', 'SLOW')),
+          default_use_melatonin INTEGER NOT NULL DEFAULT 0,
+          melatonin_consent_utc INTEGER,
+          default_use_caffeine INTEGER NOT NULL DEFAULT 1,
+          default_use_pre_travel INTEGER NOT NULL DEFAULT 1,
+          default_use_naps INTEGER NOT NULL DEFAULT 1,
+          display_tz_mode TEXT NOT NULL DEFAULT 'AUTO',
+          revision INTEGER NOT NULL DEFAULT 1,
+          updated_at_utc_ms INTEGER NOT NULL
+        )
+      ''')
+      ..execute('''
+        INSERT INTO user_profiles SELECT id, sleep_start_min, sleep_end_min,
+          chronotype, age_years, sex, caffeine_metabolism, default_use_melatonin,
+          melatonin_consent_utc, default_use_caffeine, default_use_pre_travel,
+          default_use_naps, display_tz_mode, revision, updated_at_utc_ms
+          FROM user_profiles_v3
+      ''')
+      ..execute('DROP TABLE user_profiles_v3')
+      ..execute('ALTER TABLE circadian_state_checkpoints RENAME TO circadian_state_checkpoints_v3')
+      ..execute('''
+        CREATE TABLE circadian_state_checkpoints (
+          plan_id TEXT NOT NULL REFERENCES circadian_plans (id) ON DELETE CASCADE,
+          timestamp_utc_ms INTEGER NOT NULL,
+          osc_x REAL NOT NULL,
+          osc_xc REAL NOT NULL,
+          photoreceptor_n REAL NOT NULL,
+          sleep_pressure_s REAL NOT NULL,
+          caffeine_plasma_c REAL NOT NULL,
+          predicted_cbtmin_ms INTEGER NOT NULL,
+          PRIMARY KEY (plan_id, timestamp_utc_ms)
+        )
+      ''')
+      ..execute('''
+        INSERT INTO circadian_state_checkpoints SELECT plan_id, timestamp_utc_ms,
+          osc_x, osc_xc, photoreceptor_n, sleep_pressure_s, caffeine_plasma_c,
+          predicted_cbtmin_ms FROM circadian_state_checkpoints_v3
+      ''')
+      ..execute('DROP TABLE circadian_state_checkpoints_v3')
       ..execute('PRAGMA user_version = 1');
   } finally {
     raw.close();
@@ -65,10 +113,10 @@ Future<void> _downgradeNotificationsToV1(File file) async {
 }
 
 void main() {
-  test('fresh AppDatabase is schemaVersion 2 and accepts WAKE', () async {
+  test('fresh AppDatabase is schemaVersion 3 and accepts WAKE', () async {
     final db = AppDatabase.memory();
     addTearDown(db.close);
-    expect(db.schemaVersion, 2);
+    expect(db.schemaVersion, 3);
     await _seedParentRows(db);
 
     await db
@@ -182,7 +230,7 @@ void main() {
         );
 
     final version = await migrated.customSelect('PRAGMA user_version').getSingle();
-    expect(version.read<int>('user_version'), 2);
+    expect(version.read<int>('user_version'), 3);
     final indexes = await migrated.customSelect('''
           SELECT name FROM sqlite_master WHERE type = 'index'
             AND tbl_name = 'scheduled_notifications'

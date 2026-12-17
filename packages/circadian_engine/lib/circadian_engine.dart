@@ -7,10 +7,13 @@
 library;
 
 export 'src/beam_search_solver.dart';
+export 'src/clinical_gates.dart';
 export 'src/context_mask.dart';
+export 'src/hierarchical_solver.dart';
 export 'src/jfk_oscillator.dart';
 export 'src/melatonin_pk.dart';
 export 'src/models.dart';
+export 'src/phase_estimator.dart';
 export 'src/post_pass.dart';
 export 'src/quick_turnaround.dart';
 export 'src/sleep_caffeine.dart';
