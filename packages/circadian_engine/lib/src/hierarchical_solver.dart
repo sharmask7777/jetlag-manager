@@ -2499,34 +2499,26 @@ class HierarchicalCircadianSolver {
     var lastWindowDoseMs = windowHistory.isEmpty ? -_dayMs : windowHistory.last.ms;
 
     int? runStartSlot;
-    void flushWindow(int endSlotExclusive) {
-      final startSlot = runStartSlot;
-      if (startSlot == null) return;
-      blocks.add(_buildCaffeineOkBlock(slots, startSlot, endSlotExclusive, minDoseMg, doseMg));
-      runStartSlot = null;
-    }
-
     for (var i = 0; i < slots.length; i++) {
       final tMs = slots[i].startMs;
       if (tMs < boundaryMs || !_isWake(actions[i]) || _afterCutoff(tMs, cores, cutoffs)) {
-        flushWindow(i);
+        runStartSlot = _flushCaffeineWindow(blocks, slots, runStartSlot, i, minDoseMg, doseMg);
         continue;
       }
-      final envChanged = runStartSlot != null && slots[i].feas.env != slots[runStartSlot!].feas.env;
-      final needsDose = runStartSlot == null || envChanged || tMs - lastWindowDoseMs >= 2 * _hourMs;
-      if (!_consumeRollingCapSlot(
-        windowHistory,
-        tMs,
-        doseMg,
-        gates.dailyCaffeineCapMg,
-        needsDose,
-      )) {
-        flushWindow(i);
-        continue;
-      }
-      if (needsDose) lastWindowDoseMs = tMs;
-      if (envChanged) flushWindow(i);
-      runStartSlot ??= i;
+      final step = _advanceCaffeineWindow(
+        blocks: blocks,
+        slots: slots,
+        history: windowHistory,
+        runStartSlot: runStartSlot,
+        i: i,
+        tMs: tMs,
+        lastDoseMs: lastWindowDoseMs,
+        minDoseMg: minDoseMg,
+        doseMg: doseMg,
+        capMg: gates.dailyCaffeineCapMg,
+      );
+      runStartSlot = step.runStartSlot;
+      lastWindowDoseMs = step.lastDoseMs;
 
       lastPkDoseMs = _maybeSimulateCaffeineDose(
         i,
@@ -2539,8 +2531,48 @@ class HierarchicalCircadianSolver {
         doses,
       );
     }
-    flushWindow(slots.length);
+    _flushCaffeineWindow(blocks, slots, runStartSlot, slots.length, minDoseMg, doseMg);
     return (doses: doses, blocks: blocks);
+  }
+
+  ({int? runStartSlot, int lastDoseMs}) _advanceCaffeineWindow({
+    required List<ActionBlock> blocks,
+    required List<_Stage0Slot> slots,
+    required List<({int ms, double mg})> history,
+    required int? runStartSlot,
+    required int i,
+    required int tMs,
+    required int lastDoseMs,
+    required double minDoseMg,
+    required double doseMg,
+    required double capMg,
+  }) {
+    final envChanged = runStartSlot != null && slots[i].feas.env != slots[runStartSlot].feas.env;
+    final needsDose = runStartSlot == null || envChanged || tMs - lastDoseMs >= 2 * _hourMs;
+    if (!_consumeRollingCapSlot(history, tMs, doseMg, capMg, needsDose)) {
+      _flushCaffeineWindow(blocks, slots, runStartSlot, i, minDoseMg, doseMg);
+      return (runStartSlot: null, lastDoseMs: lastDoseMs);
+    }
+    final nextStart = envChanged
+        ? (_flushCaffeineWindow(blocks, slots, runStartSlot, i, minDoseMg, doseMg) ?? i)
+        : (runStartSlot ?? i);
+    return (runStartSlot: nextStart, lastDoseMs: needsDose ? tMs : lastDoseMs);
+  }
+
+  int? _flushCaffeineWindow(
+    List<ActionBlock> blocks,
+    List<_Stage0Slot> slots,
+    int? runStartSlot,
+    int endSlotExclusive,
+    double minDoseMg,
+    double maxDoseMg,
+  ) {
+    if (runStartSlot != null) {
+      blocks.add(
+        _buildCaffeineOkBlock(slots, runStartSlot, endSlotExclusive, minDoseMg, maxDoseMg),
+      );
+    }
+    return null;
   }
 
   ActionBlock _buildCaffeineOkBlock(
