@@ -683,50 +683,121 @@ abstract final class PostPass {
   }) {
     final blocks = <ActionBlock>[];
     final doseMg = SleepCaffeine.recommendedDoseMg(bodyWeightKg);
+    final minDoseMg = SleepCaffeine.recommendedMinDoseMg(bodyWeightKg);
     final history = <int>[];
     var lastDoseMs = -86400000;
     int? runStartSlot;
-    void flush(int endSlotExclusive) {
-      final startSlot = runStartSlot;
-      if (startSlot == null) {
-        return;
-      }
-      blocks.add(
-        ActionBlock(
-          startUtcMs: slotStartsMs[startSlot],
-          endUtcMs: slotStartsMs[endSlotExclusive - 1] + slotMs,
-          type: ActionType.caffeineOk,
-          contextEnv: contexts[startSlot],
-          guidanceCode: caffeineOkGuidance,
-          priority: 2,
-          doseMgMin: doseMg,
-          doseMgMax: doseMg,
-        ),
-      );
-      runStartSlot = null;
-    }
-
     for (var i = 0; i < actions.length; i++) {
       final tMs = slotStartsMs[i];
       history.removeWhere((prevMs) => tMs - prevMs >= 86400000);
-      final underCap = (history.length + 1) * doseMg <= dailyCaffeineCapMg + 1e-6;
-      final eligible = _caffeineOkAt(i, actions, slotStartsMs, s, cores, cutoffByCoreStart);
-      if (eligible && underCap) {
-        if (tMs - lastDoseMs >= 2 * _hourMs) {
-          history.add(tMs);
-          lastDoseMs = tMs;
-        }
-        if (runStartSlot != null && contexts[i] != contexts[runStartSlot!]) {
-          flush(i);
-        }
-        runStartSlot ??= i;
-      } else {
-        flush(i);
+      if (!_caffeineOkAt(i, actions, slotStartsMs, s, cores, cutoffByCoreStart)) {
+        runStartSlot = _flushCaffeineOk(
+          blocks,
+          contexts,
+          slotStartsMs,
+          runStartSlot,
+          i,
+          minDoseMg,
+          doseMg,
+        );
+        continue;
       }
+      final step = _advancePostPassCaffeine(
+        blocks: blocks,
+        contexts: contexts,
+        slotStartsMs: slotStartsMs,
+        history: history,
+        runStartSlot: runStartSlot,
+        i: i,
+        tMs: tMs,
+        lastDoseMs: lastDoseMs,
+        minDoseMg: minDoseMg,
+        doseMg: doseMg,
+        capMg: dailyCaffeineCapMg,
+      );
+      runStartSlot = step.runStartSlot;
+      lastDoseMs = step.lastDoseMs;
     }
-    flush(actions.length);
+    _flushCaffeineOk(
+      blocks,
+      contexts,
+      slotStartsMs,
+      runStartSlot,
+      actions.length,
+      minDoseMg,
+      doseMg,
+    );
     return blocks;
   }
+
+  static ({int? runStartSlot, int lastDoseMs}) _advancePostPassCaffeine({
+    required List<ActionBlock> blocks,
+    required List<ContextEnv> contexts,
+    required List<int> slotStartsMs,
+    required List<int> history,
+    required int? runStartSlot,
+    required int i,
+    required int tMs,
+    required int lastDoseMs,
+    required double minDoseMg,
+    required double doseMg,
+    required double capMg,
+  }) {
+    final envChanged = runStartSlot != null && contexts[i] != contexts[runStartSlot];
+    final needsDose = runStartSlot == null || envChanged || tMs - lastDoseMs >= 2 * _hourMs;
+    if (needsDose && (history.length + 1) * doseMg > capMg + 1e-6) {
+      _flushCaffeineOk(blocks, contexts, slotStartsMs, runStartSlot, i, minDoseMg, doseMg);
+      return (runStartSlot: null, lastDoseMs: lastDoseMs);
+    }
+    if (needsDose) history.add(tMs);
+    final nextStart = envChanged
+        ? (_flushCaffeineOk(blocks, contexts, slotStartsMs, runStartSlot, i, minDoseMg, doseMg) ??
+              i)
+        : (runStartSlot ?? i);
+    return (runStartSlot: nextStart, lastDoseMs: needsDose ? tMs : lastDoseMs);
+  }
+
+  static int? _flushCaffeineOk(
+    List<ActionBlock> blocks,
+    List<ContextEnv> contexts,
+    List<int> slotStartsMs,
+    int? runStartSlot,
+    int endSlotExclusive,
+    double minDoseMg,
+    double maxDoseMg,
+  ) {
+    if (runStartSlot != null) {
+      blocks.add(
+        _buildCaffeineOkBlock(
+          contexts,
+          slotStartsMs,
+          runStartSlot,
+          endSlotExclusive,
+          minDoseMg,
+          maxDoseMg,
+        ),
+      );
+    }
+    return null;
+  }
+
+  static ActionBlock _buildCaffeineOkBlock(
+    List<ContextEnv> contexts,
+    List<int> slotStartsMs,
+    int startSlot,
+    int endSlotExclusive,
+    double minDoseMg,
+    double maxDoseMg,
+  ) => ActionBlock(
+    startUtcMs: slotStartsMs[startSlot],
+    endUtcMs: slotStartsMs[endSlotExclusive - 1] + slotMs,
+    type: ActionType.caffeineOk,
+    contextEnv: contexts[startSlot],
+    guidanceCode: caffeineOkGuidance,
+    priority: 2,
+    doseMgMin: minDoseMg,
+    doseMgMax: maxDoseMg,
+  );
 
   static bool _caffeineOkAt(
     int i,
@@ -736,7 +807,7 @@ abstract final class PostPass {
     List<CoreSleepWindow> cores,
     Map<int, int> cutoffByCoreStart,
   ) {
-    if (!_isWake(actions[i]) || s[i] <= highSleepPressureThreshold) {
+    if (!_isWake(actions[i])) {
       return false;
     }
     final nextCore = _nextCoreStartMs(cores, slotStartsMs[i]);

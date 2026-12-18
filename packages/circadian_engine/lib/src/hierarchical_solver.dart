@@ -2492,43 +2492,146 @@ class HierarchicalCircadianSolver {
     final doses = List<double>.filled(slots.length, 0);
     final blocks = <ActionBlock>[];
     final doseMg = SleepCaffeine.recommendedDoseMg(input.profile.bodyWeightKg);
-    final history = _seedFrozenCaffeineHistory(input, doseMg, boundaryMs);
-    var lastDoseMs = history.isEmpty ? -_dayMs : history.last.ms;
+    final minDoseMg = SleepCaffeine.recommendedMinDoseMg(input.profile.bodyWeightKg);
+    final pkHistory = _seedFrozenCaffeineHistory(input, doseMg, boundaryMs);
+    final windowHistory = List<({int ms, double mg})>.from(pkHistory);
+    var lastPkDoseMs = pkHistory.isEmpty ? -_dayMs : pkHistory.last.ms;
+    var lastWindowDoseMs = windowHistory.isEmpty ? -_dayMs : windowHistory.last.ms;
+
+    int? runStartSlot;
     for (var i = 0; i < slots.length; i++) {
       final tMs = slots[i].startMs;
       if (tMs < boundaryMs || !_isWake(actions[i]) || _afterCutoff(tMs, cores, cutoffs)) {
+        runStartSlot = _flushCaffeineWindow(blocks, slots, runStartSlot, i, minDoseMg, doseMg);
         continue;
       }
-      history.removeWhere((d) => tMs - d.ms >= _dayMs);
-      final usedMg = history.fold<double>(0, (s, d) => s + d.mg);
-      if (usedMg + doseMg > gates.dailyCaffeineCapMg + 1e-6) {
-        continue;
-      }
-      final baseA = SleepCaffeine.baseAlertness(
-        s: states[i].s,
-        x: states[i].x,
-        xc: states[i].xc,
-        sleepInertiaW: states[i].sleepInertiaW,
+      final step = _advanceCaffeineWindow(
+        blocks: blocks,
+        slots: slots,
+        history: windowHistory,
+        runStartSlot: runStartSlot,
+        i: i,
+        tMs: tMs,
+        lastDoseMs: lastWindowDoseMs,
+        minDoseMg: minDoseMg,
+        doseMg: doseMg,
+        capMg: gates.dailyCaffeineCapMg,
       );
-      if (baseA < SleepCaffeine.targetAlertnessThreshold && tMs - lastDoseMs >= 2 * _hourMs) {
-        doses[i] = doseMg;
-        blocks.add(
-          ActionBlock(
-            startUtcMs: tMs,
-            endUtcMs: tMs + _slotMs,
-            type: ActionType.caffeineOk,
-            contextEnv: slots[i].feas.env,
-            guidanceCode: caffeineOkGuidance,
-            priority: 2,
-            doseMgMin: doseMg,
-            doseMgMax: doseMg,
-          ),
-        );
-        history.add((ms: tMs, mg: doseMg));
-        lastDoseMs = tMs;
-      }
+      runStartSlot = step.runStartSlot;
+      lastWindowDoseMs = step.lastDoseMs;
+
+      lastPkDoseMs = _maybeSimulateCaffeineDose(
+        i,
+        tMs,
+        doseMg,
+        gates.dailyCaffeineCapMg,
+        states[i],
+        pkHistory,
+        lastPkDoseMs,
+        doses,
+      );
     }
+    _flushCaffeineWindow(blocks, slots, runStartSlot, slots.length, minDoseMg, doseMg);
     return (doses: doses, blocks: blocks);
+  }
+
+  ({int? runStartSlot, int lastDoseMs}) _advanceCaffeineWindow({
+    required List<ActionBlock> blocks,
+    required List<_Stage0Slot> slots,
+    required List<({int ms, double mg})> history,
+    required int? runStartSlot,
+    required int i,
+    required int tMs,
+    required int lastDoseMs,
+    required double minDoseMg,
+    required double doseMg,
+    required double capMg,
+  }) {
+    final envChanged = runStartSlot != null && slots[i].feas.env != slots[runStartSlot].feas.env;
+    final needsDose = runStartSlot == null || envChanged || tMs - lastDoseMs >= 2 * _hourMs;
+    if (!_consumeRollingCapSlot(history, tMs, doseMg, capMg, needsDose)) {
+      _flushCaffeineWindow(blocks, slots, runStartSlot, i, minDoseMg, doseMg);
+      return (runStartSlot: null, lastDoseMs: lastDoseMs);
+    }
+    final nextStart = envChanged
+        ? (_flushCaffeineWindow(blocks, slots, runStartSlot, i, minDoseMg, doseMg) ?? i)
+        : (runStartSlot ?? i);
+    return (runStartSlot: nextStart, lastDoseMs: needsDose ? tMs : lastDoseMs);
+  }
+
+  int? _flushCaffeineWindow(
+    List<ActionBlock> blocks,
+    List<_Stage0Slot> slots,
+    int? runStartSlot,
+    int endSlotExclusive,
+    double minDoseMg,
+    double maxDoseMg,
+  ) {
+    if (runStartSlot != null) {
+      blocks.add(
+        _buildCaffeineOkBlock(slots, runStartSlot, endSlotExclusive, minDoseMg, maxDoseMg),
+      );
+    }
+    return null;
+  }
+
+  ActionBlock _buildCaffeineOkBlock(
+    List<_Stage0Slot> slots,
+    int startSlot,
+    int endSlotExclusive,
+    double minDoseMg,
+    double maxDoseMg,
+  ) => ActionBlock(
+    startUtcMs: slots[startSlot].startMs,
+    endUtcMs: slots[endSlotExclusive - 1].startMs + _slotMs,
+    type: ActionType.caffeineOk,
+    contextEnv: slots[startSlot].feas.env,
+    guidanceCode: caffeineOkGuidance,
+    priority: 2,
+    doseMgMin: minDoseMg,
+    doseMgMax: maxDoseMg,
+  );
+
+  bool _consumeRollingCapSlot(
+    List<({int ms, double mg})> history,
+    int tMs,
+    double doseMg,
+    double capMg,
+    bool needsDose,
+  ) {
+    history.removeWhere((d) => tMs - d.ms >= _dayMs);
+    if (!needsDose) return true;
+    final usedMg = history.fold<double>(0, (s, d) => s + d.mg);
+    if (usedMg + doseMg > capMg + 1e-6) return false;
+    history.add((ms: tMs, mg: doseMg));
+    return true;
+  }
+
+  int _maybeSimulateCaffeineDose(
+    int i,
+    int tMs,
+    double doseMg,
+    double capMg,
+    EngineState state,
+    List<({int ms, double mg})> pkHistory,
+    int lastPkDoseMs,
+    List<double> doses,
+  ) {
+    pkHistory.removeWhere((d) => tMs - d.ms >= _dayMs);
+    final usedMg = pkHistory.fold<double>(0, (s, d) => s + d.mg);
+    if (usedMg + doseMg > capMg + 1e-6 || tMs - lastPkDoseMs < 2 * _hourMs) {
+      return lastPkDoseMs;
+    }
+    final baseA = SleepCaffeine.baseAlertness(
+      s: state.s,
+      x: state.x,
+      xc: state.xc,
+      sleepInertiaW: state.sleepInertiaW,
+    );
+    if (baseA >= SleepCaffeine.targetAlertnessThreshold) return lastPkDoseMs;
+    doses[i] = doseMg;
+    pkHistory.add((ms: tMs, mg: doseMg));
+    return tMs;
   }
 
   List<({int ms, double mg})> _seedFrozenCaffeineHistory(
