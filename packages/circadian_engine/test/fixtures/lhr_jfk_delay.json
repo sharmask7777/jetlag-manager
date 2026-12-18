@@ -16,6 +16,18 @@
       "doseMgMax": null
     },
     {
+      "type": "CAFFEINE_OK",
+      "startUtcMs": 1797494400000,
+      "endUtcMs": 1797495300000,
+      "priority": 2,
+      "contextEnv": "GROUND_NIGHT",
+      "guidanceCode": "caffeine_ok",
+      "targetLuxMin": null,
+      "targetLuxMax": null,
+      "doseMgMin": 21.0,
+      "doseMgMax": 42.0
+    },
+    {
       "type": "NEUTRAL",
       "startUtcMs": 1797495300000,
       "endUtcMs": 1797519600000,
@@ -28,9 +40,21 @@
       "doseMgMax": null
     },
     {
+      "type": "CAFFEINE_OK",
+      "startUtcMs": 1797495300000,
+      "endUtcMs": 1797511500000,
+      "priority": 2,
+      "contextEnv": "GROUND_DAY",
+      "guidanceCode": "caffeine_ok",
+      "targetLuxMin": null,
+      "targetLuxMax": null,
+      "doseMgMin": 21.0,
+      "doseMgMax": 42.0
+    },
+    {
       "type": "CAFFEINE_CUTOFF",
-      "startUtcMs": 1797499800000,
-      "endUtcMs": 1797499800000,
+      "startUtcMs": 1797511500000,
+      "endUtcMs": 1797511500000,
       "priority": 2,
       "contextEnv": "GROUND_DAY",
       "guidanceCode": "caffeine_cutoff",
@@ -114,13 +138,13 @@
     {
       "type": "CAFFEINE_OK",
       "startUtcMs": 1797576300000,
-      "endUtcMs": 1797577200000,
+      "endUtcMs": 1797581700000,
       "priority": 2,
       "contextEnv": "GROUND_NIGHT",
       "guidanceCode": "caffeine_ok",
       "targetLuxMin": null,
       "targetLuxMax": null,
-      "doseMgMin": 42.0,
+      "doseMgMin": 21.0,
       "doseMgMax": 42.0
     },
     {
@@ -148,9 +172,21 @@
       "doseMgMax": null
     },
     {
+      "type": "CAFFEINE_OK",
+      "startUtcMs": 1797581700000,
+      "endUtcMs": 1797601500000,
+      "priority": 2,
+      "contextEnv": "GROUND_DAY",
+      "guidanceCode": "caffeine_ok",
+      "targetLuxMin": null,
+      "targetLuxMax": null,
+      "doseMgMin": 21.0,
+      "doseMgMax": 42.0
+    },
+    {
       "type": "CAFFEINE_CUTOFF",
-      "startUtcMs": 1797589800000,
-      "endUtcMs": 1797589800000,
+      "startUtcMs": 1797601500000,
+      "endUtcMs": 1797601500000,
       "priority": 2,
       "contextEnv": "GROUND_DAY",
       "guidanceCode": "caffeine_cutoff",
@@ -246,13 +282,13 @@
     {
       "type": "CAFFEINE_OK",
       "startUtcMs": 1797666300000,
-      "endUtcMs": 1797667200000,
+      "endUtcMs": 1797668100000,
       "priority": 2,
       "contextEnv": "GROUND_NIGHT",
       "guidanceCode": "caffeine_ok",
       "targetLuxMin": null,
       "targetLuxMax": null,
-      "doseMgMin": 42.0,
+      "doseMgMin": 21.0,
       "doseMgMax": 42.0
     },
     {
@@ -268,6 +304,18 @@
       "doseMgMax": null
     },
     {
+      "type": "CAFFEINE_OK",
+      "startUtcMs": 1797668100000,
+      "endUtcMs": 1797691500000,
+      "priority": 2,
+      "contextEnv": "GROUND_DAY",
+      "guidanceCode": "caffeine_ok",
+      "targetLuxMin": null,
+      "targetLuxMax": null,
+      "doseMgMin": 21.0,
+      "doseMgMax": 42.0
+    },
+    {
       "type": "NEUTRAL",
       "startUtcMs": 1797669900000,
       "endUtcMs": 1797696000000,
@@ -281,8 +329,8 @@
     },
     {
       "type": "CAFFEINE_CUTOFF",
-      "startUtcMs": 1797679800000,
-      "endUtcMs": 1797679800000,
+      "startUtcMs": 1797691500000,
+      "endUtcMs": 1797691500000,
       "priority": 2,
       "contextEnv": "GROUND_DAY",
       "guidanceCode": "caffeine_cutoff",
@@ -378,13 +426,13 @@
     {
       "type": "CAFFEINE_OK",
       "startUtcMs": 1797746400000,
-      "endUtcMs": 1797747300000,
+      "endUtcMs": 1797753600000,
       "priority": 2,
       "contextEnv": "AIRPORT_TRANSIT",
       "guidanceCode": "caffeine_ok",
       "targetLuxMin": null,
       "targetLuxMax": null,
-      "doseMgMin": 42.0,
+      "doseMgMin": 21.0,
       "doseMgMax": 42.0
     },
     {
@@ -414,13 +462,13 @@
     {
       "type": "CAFFEINE_OK",
       "startUtcMs": 1797753600000,
-      "endUtcMs": 1797754500000,
+      "endUtcMs": 1797755400000,
       "priority": 2,
       "contextEnv": "TAKEOFF_LANDING",
       "guidanceCode": "caffeine_ok",
       "targetLuxMin": null,
       "targetLuxMax": null,
-      "doseMgMin": 42.0,
+      "doseMgMin": 21.0,
       "doseMgMax": 42.0
     },
     {
@@ -450,26 +498,14 @@
     {
       "type": "CAFFEINE_OK",
       "startUtcMs": 1797760800000,
-      "endUtcMs": 1797761700000,
+      "endUtcMs": 1797780600000,
       "priority": 2,
       "contextEnv": "IN_FLIGHT",
       "guidanceCode": "caffeine_ok",
       "targetLuxMin": null,
       "targetLuxMax": null,
-      "doseMgMin": 42.0,
+      "doseMgMin": 21.0,
       "doseMgMax": 42.0
-    },
-    {
-      "type": "CAFFEINE_CUTOFF",
-      "startUtcMs": 1797771600000,
-      "endUtcMs": 1797771600000,
-      "priority": 2,
-      "contextEnv": "IN_FLIGHT",
-      "guidanceCode": "caffeine_cutoff",
-      "targetLuxMin": null,
-      "targetLuxMax": null,
-      "doseMgMin": null,
-      "doseMgMax": null
     },
     {
       "type": "NEUTRAL",
@@ -482,6 +518,18 @@
       "targetLuxMax": 250,
       "doseMgMin": null,
       "doseMgMax": null
+    },
+    {
+      "type": "CAFFEINE_OK",
+      "startUtcMs": 1797780600000,
+      "endUtcMs": 1797782400000,
+      "priority": 2,
+      "contextEnv": "TAKEOFF_LANDING",
+      "guidanceCode": "caffeine_ok",
+      "targetLuxMin": null,
+      "targetLuxMax": null,
+      "doseMgMin": 21.0,
+      "doseMgMax": 42.0
     },
     {
       "type": "AVOID_LIGHT",
@@ -504,6 +552,30 @@
       "guidanceCode": "avoid_light",
       "targetLuxMin": 50,
       "targetLuxMax": 50,
+      "doseMgMin": null,
+      "doseMgMax": null
+    },
+    {
+      "type": "CAFFEINE_OK",
+      "startUtcMs": 1797782400000,
+      "endUtcMs": 1797783300000,
+      "priority": 2,
+      "contextEnv": "AIRPORT_TRANSIT",
+      "guidanceCode": "caffeine_ok",
+      "targetLuxMin": null,
+      "targetLuxMax": null,
+      "doseMgMin": 21.0,
+      "doseMgMax": 42.0
+    },
+    {
+      "type": "CAFFEINE_CUTOFF",
+      "startUtcMs": 1797783300000,
+      "endUtcMs": 1797783300000,
+      "priority": 2,
+      "contextEnv": "AIRPORT_TRANSIT",
+      "guidanceCode": "caffeine_cutoff",
+      "targetLuxMin": null,
+      "targetLuxMax": null,
       "doseMgMin": null,
       "doseMgMax": null
     },
@@ -594,13 +666,13 @@
     {
       "type": "CAFFEINE_OK",
       "startUtcMs": 1797848100000,
-      "endUtcMs": 1797849000000,
+      "endUtcMs": 1797856200000,
       "priority": 2,
       "contextEnv": "GROUND_NIGHT",
       "guidanceCode": "caffeine_ok",
       "targetLuxMin": null,
       "targetLuxMax": null,
-      "doseMgMin": 42.0,
+      "doseMgMin": 21.0,
       "doseMgMax": 42.0
     },
     {
@@ -616,9 +688,21 @@
       "doseMgMax": null
     },
     {
+      "type": "CAFFEINE_OK",
+      "startUtcMs": 1797856200000,
+      "endUtcMs": 1797872400000,
+      "priority": 2,
+      "contextEnv": "GROUND_DAY",
+      "guidanceCode": "caffeine_ok",
+      "targetLuxMin": null,
+      "targetLuxMax": null,
+      "doseMgMin": 21.0,
+      "doseMgMax": 42.0
+    },
+    {
       "type": "CAFFEINE_CUTOFF",
-      "startUtcMs": 1797860700000,
-      "endUtcMs": 1797860700000,
+      "startUtcMs": 1797872400000,
+      "endUtcMs": 1797872400000,
       "priority": 2,
       "contextEnv": "GROUND_DAY",
       "guidanceCode": "caffeine_cutoff",
@@ -702,13 +786,13 @@
     {
       "type": "CAFFEINE_OK",
       "startUtcMs": 1797937200000,
-      "endUtcMs": 1797938100000,
+      "endUtcMs": 1797942600000,
       "priority": 2,
       "contextEnv": "GROUND_NIGHT",
       "guidanceCode": "caffeine_ok",
       "targetLuxMin": null,
       "targetLuxMax": null,
-      "doseMgMin": 42.0,
+      "doseMgMin": 21.0,
       "doseMgMax": 42.0
     },
     {
@@ -724,9 +808,21 @@
       "doseMgMax": null
     },
     {
+      "type": "CAFFEINE_OK",
+      "startUtcMs": 1797942600000,
+      "endUtcMs": 1797958800000,
+      "priority": 2,
+      "contextEnv": "GROUND_DAY",
+      "guidanceCode": "caffeine_ok",
+      "targetLuxMin": null,
+      "targetLuxMax": null,
+      "doseMgMin": 21.0,
+      "doseMgMax": 42.0
+    },
+    {
       "type": "CAFFEINE_CUTOFF",
-      "startUtcMs": 1797947100000,
-      "endUtcMs": 1797947100000,
+      "startUtcMs": 1797958800000,
+      "endUtcMs": 1797958800000,
       "priority": 2,
       "contextEnv": "GROUND_DAY",
       "guidanceCode": "caffeine_cutoff",
@@ -798,13 +894,13 @@
     {
       "type": "CAFFEINE_OK",
       "startUtcMs": 1798023600000,
-      "endUtcMs": 1798024500000,
+      "endUtcMs": 1798029000000,
       "priority": 2,
       "contextEnv": "GROUND_NIGHT",
       "guidanceCode": "caffeine_ok",
       "targetLuxMin": null,
       "targetLuxMax": null,
-      "doseMgMin": 42.0,
+      "doseMgMin": 21.0,
       "doseMgMax": 42.0
     },
     {
@@ -832,9 +928,21 @@
       "doseMgMax": null
     },
     {
+      "type": "CAFFEINE_OK",
+      "startUtcMs": 1798029000000,
+      "endUtcMs": 1798045200000,
+      "priority": 2,
+      "contextEnv": "GROUND_DAY",
+      "guidanceCode": "caffeine_ok",
+      "targetLuxMin": null,
+      "targetLuxMax": null,
+      "doseMgMin": 21.0,
+      "doseMgMax": 42.0
+    },
+    {
       "type": "CAFFEINE_CUTOFF",
-      "startUtcMs": 1798033500000,
-      "endUtcMs": 1798033500000,
+      "startUtcMs": 1798045200000,
+      "endUtcMs": 1798045200000,
       "priority": 2,
       "contextEnv": "GROUND_DAY",
       "guidanceCode": "caffeine_cutoff",
@@ -894,13 +1002,13 @@
     {
       "type": "CAFFEINE_OK",
       "startUtcMs": 1798110000000,
-      "endUtcMs": 1798110900000,
+      "endUtcMs": 1798115400000,
       "priority": 2,
       "contextEnv": "GROUND_NIGHT",
       "guidanceCode": "caffeine_ok",
       "targetLuxMin": null,
       "targetLuxMax": null,
-      "doseMgMin": 42.0,
+      "doseMgMin": 21.0,
       "doseMgMax": 42.0
     },
     {
@@ -916,6 +1024,18 @@
       "doseMgMax": null
     },
     {
+      "type": "CAFFEINE_OK",
+      "startUtcMs": 1798115400000,
+      "endUtcMs": 1798131600000,
+      "priority": 2,
+      "contextEnv": "GROUND_DAY",
+      "guidanceCode": "caffeine_ok",
+      "targetLuxMin": null,
+      "targetLuxMax": null,
+      "doseMgMin": 21.0,
+      "doseMgMax": 42.0
+    },
+    {
       "type": "NEUTRAL",
       "startUtcMs": 1798116300000,
       "endUtcMs": 1798147800000,
@@ -929,8 +1049,8 @@
     },
     {
       "type": "CAFFEINE_CUTOFF",
-      "startUtcMs": 1798119900000,
-      "endUtcMs": 1798119900000,
+      "startUtcMs": 1798131600000,
+      "endUtcMs": 1798131600000,
       "priority": 2,
       "contextEnv": "GROUND_DAY",
       "guidanceCode": "caffeine_cutoff",
@@ -1002,13 +1122,13 @@
     {
       "type": "CAFFEINE_OK",
       "startUtcMs": 1798196400000,
-      "endUtcMs": 1798197300000,
+      "endUtcMs": 1798201800000,
       "priority": 2,
       "contextEnv": "GROUND_NIGHT",
       "guidanceCode": "caffeine_ok",
       "targetLuxMin": null,
       "targetLuxMax": null,
-      "doseMgMin": 42.0,
+      "doseMgMin": 21.0,
       "doseMgMax": 42.0
     },
     {
@@ -1024,6 +1144,18 @@
       "doseMgMax": null
     },
     {
+      "type": "CAFFEINE_OK",
+      "startUtcMs": 1798201800000,
+      "endUtcMs": 1798218000000,
+      "priority": 2,
+      "contextEnv": "GROUND_DAY",
+      "guidanceCode": "caffeine_ok",
+      "targetLuxMin": null,
+      "targetLuxMax": null,
+      "doseMgMin": 21.0,
+      "doseMgMax": 42.0
+    },
+    {
       "type": "SEEK_LIGHT",
       "startUtcMs": 1798205400000,
       "endUtcMs": 1798227900000,
@@ -1037,8 +1169,8 @@
     },
     {
       "type": "CAFFEINE_CUTOFF",
-      "startUtcMs": 1798206300000,
-      "endUtcMs": 1798206300000,
+      "startUtcMs": 1798218000000,
+      "endUtcMs": 1798218000000,
       "priority": 2,
       "contextEnv": "GROUND_DAY",
       "guidanceCode": "caffeine_cutoff",
@@ -1122,13 +1254,13 @@
     {
       "type": "CAFFEINE_OK",
       "startUtcMs": 1798282800000,
-      "endUtcMs": 1798283700000,
+      "endUtcMs": 1798288200000,
       "priority": 2,
       "contextEnv": "GROUND_NIGHT",
       "guidanceCode": "caffeine_ok",
       "targetLuxMin": null,
       "targetLuxMax": null,
-      "doseMgMin": 42.0,
+      "doseMgMin": 21.0,
       "doseMgMax": 42.0
     },
     {
@@ -1144,16 +1276,16 @@
       "doseMgMax": null
     },
     {
-      "type": "CAFFEINE_CUTOFF",
-      "startUtcMs": 1798292700000,
-      "endUtcMs": 1798292700000,
+      "type": "CAFFEINE_OK",
+      "startUtcMs": 1798288200000,
+      "endUtcMs": 1798304400000,
       "priority": 2,
       "contextEnv": "GROUND_DAY",
-      "guidanceCode": "caffeine_cutoff",
+      "guidanceCode": "caffeine_ok",
       "targetLuxMin": null,
       "targetLuxMax": null,
-      "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMin": 21.0,
+      "doseMgMax": 42.0
     },
     {
       "type": "SEEK_LIGHT",
@@ -1164,6 +1296,18 @@
       "guidanceCode": "seek_light",
       "targetLuxMin": 250,
       "targetLuxMax": 4385,
+      "doseMgMin": null,
+      "doseMgMax": null
+    },
+    {
+      "type": "CAFFEINE_CUTOFF",
+      "startUtcMs": 1798304400000,
+      "endUtcMs": 1798304400000,
+      "priority": 2,
+      "contextEnv": "GROUND_DAY",
+      "guidanceCode": "caffeine_cutoff",
+      "targetLuxMin": null,
+      "targetLuxMax": null,
       "doseMgMin": null,
       "doseMgMax": null
     },
@@ -1230,13 +1374,13 @@
     {
       "type": "CAFFEINE_OK",
       "startUtcMs": 1798369200000,
-      "endUtcMs": 1798370100000,
+      "endUtcMs": 1798374600000,
       "priority": 2,
       "contextEnv": "GROUND_NIGHT",
       "guidanceCode": "caffeine_ok",
       "targetLuxMin": null,
       "targetLuxMax": null,
-      "doseMgMin": 42.0,
+      "doseMgMin": 21.0,
       "doseMgMax": 42.0
     },
     {
@@ -1250,6 +1394,18 @@
       "targetLuxMax": 10,
       "doseMgMin": null,
       "doseMgMax": null
+    },
+    {
+      "type": "CAFFEINE_OK",
+      "startUtcMs": 1798374600000,
+      "endUtcMs": 1798387200000,
+      "priority": 2,
+      "contextEnv": "GROUND_DAY",
+      "guidanceCode": "caffeine_ok",
+      "targetLuxMin": null,
+      "targetLuxMax": null,
+      "doseMgMin": 21.0,
+      "doseMgMax": 42.0
     },
     {
       "type": "SEEK_LIGHT",

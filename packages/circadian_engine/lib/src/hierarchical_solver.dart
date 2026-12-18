@@ -2492,42 +2492,80 @@ class HierarchicalCircadianSolver {
     final doses = List<double>.filled(slots.length, 0);
     final blocks = <ActionBlock>[];
     final doseMg = SleepCaffeine.recommendedDoseMg(input.profile.bodyWeightKg);
-    final history = _seedFrozenCaffeineHistory(input, doseMg, boundaryMs);
-    var lastDoseMs = history.isEmpty ? -_dayMs : history.last.ms;
+    final minDoseMg = SleepCaffeine.recommendedMinDoseMg(input.profile.bodyWeightKg);
+    final pkHistory = _seedFrozenCaffeineHistory(input, doseMg, boundaryMs);
+    final windowHistory = List<({int ms, double mg})>.from(pkHistory);
+    var lastPkDoseMs = pkHistory.isEmpty ? -_dayMs : pkHistory.last.ms;
+    var lastWindowDoseMs = windowHistory.isEmpty ? -_dayMs : windowHistory.last.ms;
+
+    int? runStartSlot;
+    void flushWindow(int endSlotExclusive) {
+      final startSlot = runStartSlot;
+      if (startSlot == null) {
+        return;
+      }
+      blocks.add(
+        ActionBlock(
+          startUtcMs: slots[startSlot].startMs,
+          endUtcMs: slots[endSlotExclusive - 1].startMs + _slotMs,
+          type: ActionType.caffeineOk,
+          contextEnv: slots[startSlot].feas.env,
+          guidanceCode: caffeineOkGuidance,
+          priority: 2,
+          doseMgMin: minDoseMg,
+          doseMgMax: doseMg,
+        ),
+      );
+      runStartSlot = null;
+    }
+
     for (var i = 0; i < slots.length; i++) {
       final tMs = slots[i].startMs;
       if (tMs < boundaryMs || !_isWake(actions[i]) || _afterCutoff(tMs, cores, cutoffs)) {
+        flushWindow(i);
         continue;
       }
-      history.removeWhere((d) => tMs - d.ms >= _dayMs);
-      final usedMg = history.fold<double>(0, (s, d) => s + d.mg);
-      if (usedMg + doseMg > gates.dailyCaffeineCapMg + 1e-6) {
+
+      // Rolling 24h cap for the advisory intake window (sampled q2h at doseMgMax).
+      windowHistory.removeWhere((d) => tMs - d.ms >= _dayMs);
+      final windowUsedMg = windowHistory.fold<double>(0, (s, d) => s + d.mg);
+      final envChanged = runStartSlot != null && slots[i].feas.env != slots[runStartSlot!].feas.env;
+      final needsNewDoseSlot =
+          runStartSlot == null || envChanged || tMs - lastWindowDoseMs >= 2 * _hourMs;
+      final windowUnderCap =
+          !needsNewDoseSlot || windowUsedMg + doseMg <= gates.dailyCaffeineCapMg + 1e-6;
+      if (!windowUnderCap) {
+        flushWindow(i);
         continue;
       }
-      final baseA = SleepCaffeine.baseAlertness(
-        s: states[i].s,
-        x: states[i].x,
-        xc: states[i].xc,
-        sleepInertiaW: states[i].sleepInertiaW,
-      );
-      if (baseA < SleepCaffeine.targetAlertnessThreshold && tMs - lastDoseMs >= 2 * _hourMs) {
-        doses[i] = doseMg;
-        blocks.add(
-          ActionBlock(
-            startUtcMs: tMs,
-            endUtcMs: tMs + _slotMs,
-            type: ActionType.caffeineOk,
-            contextEnv: slots[i].feas.env,
-            guidanceCode: caffeineOkGuidance,
-            priority: 2,
-            doseMgMin: doseMg,
-            doseMgMax: doseMg,
-          ),
+
+      if (envChanged) {
+        flushWindow(i);
+      }
+      if (needsNewDoseSlot) {
+        windowHistory.add((ms: tMs, mg: doseMg));
+        lastWindowDoseMs = tMs;
+      }
+      runStartSlot ??= i;
+
+      // PK/PD dose simulation when base alertness dips below target.
+      pkHistory.removeWhere((d) => tMs - d.ms >= _dayMs);
+      final pkUsedMg = pkHistory.fold<double>(0, (s, d) => s + d.mg);
+      if (pkUsedMg + doseMg <= gates.dailyCaffeineCapMg + 1e-6) {
+        final baseA = SleepCaffeine.baseAlertness(
+          s: states[i].s,
+          x: states[i].x,
+          xc: states[i].xc,
+          sleepInertiaW: states[i].sleepInertiaW,
         );
-        history.add((ms: tMs, mg: doseMg));
-        lastDoseMs = tMs;
+        if (baseA < SleepCaffeine.targetAlertnessThreshold && tMs - lastPkDoseMs >= 2 * _hourMs) {
+          doses[i] = doseMg;
+          pkHistory.add((ms: tMs, mg: doseMg));
+          lastPkDoseMs = tMs;
+        }
       }
     }
+    flushWindow(slots.length);
     return (doses: doses, blocks: blocks);
   }
 

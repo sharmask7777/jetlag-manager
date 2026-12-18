@@ -51,12 +51,14 @@ ProfileSnapshot _profile({
   bool useNaps = true,
   int sleepStartMin = 1380,
   int sleepEndMin = 420,
+  CaffeineMetabolism caffeineMetabolism = CaffeineMetabolism.normal,
 }) => ProfileSnapshot(
   sleepStartMin: sleepStartMin,
   sleepEndMin: sleepEndMin,
   chronotype: Chronotype.intermediate,
   ageYears: 35,
   sex: Sex.female,
+  caffeineMetabolism: caffeineMetabolism,
   useMelatonin: useMelatonin,
   useCaffeine: useCaffeine,
   usePreTravel: usePreTravel,
@@ -408,7 +410,11 @@ void main() {
             atH: hoursToSleep,
             metabolism: CaffeineMetabolism.normal,
           );
-          expect(residual / peak, lessThanOrEqualTo(0.15 + 1e-9), reason: 'core $i');
+          expect(
+            residual / peak,
+            lessThanOrEqualTo(SleepCaffeine.residualFractionTarget + 1e-9),
+            reason: 'core $i',
+          );
         } else {
           // Clamped-first-core case (documented): raw cutoff precedes the
           // horizon, so the marker sits at the first wake slot start.
@@ -499,6 +505,39 @@ void main() {
       expect(_ofType(r, ActionType.caffeineOk), isEmpty);
       expect(_ofType(r, ActionType.caffeineCutoff), isEmpty);
     });
+
+    test('CAFFEINE_OK emits multi-hour intake ranges with min/max dose bounds', () {
+      final oks = _ofType(blrSfo, ActionType.caffeineOk);
+      expect(oks, isNotEmpty);
+      final maxDurMin = oks
+          .map((b) => (b.endUtcMs - b.startUtcMs) ~/ 60000)
+          .reduce((a, b) => a > b ? a : b);
+      expect(
+        maxDurMin,
+        greaterThanOrEqualTo(120),
+        reason: 'CAFFEINE_OK should be a multi-hour intake window, not 15-min spikes',
+      );
+      for (final ok in oks) {
+        expect(ok.doseMgMin, isNotNull);
+        expect(ok.doseMgMax, isNotNull);
+        expect(ok.doseMgMin, lessThan(ok.doseMgMax!));
+      }
+    });
+
+    test(
+      'SLOW metabolism still receives a multi-hour CAFFEINE_OK window on standard wake days',
+      () {
+        final slowPlan = solver.solve(
+          _input(profile: _profile(caffeineMetabolism: CaffeineMetabolism.slow)),
+        );
+        final oks = _ofType(slowPlan, ActionType.caffeineOk);
+        expect(oks, isNotEmpty);
+        final maxDurMin = oks
+            .map((b) => (b.endUtcMs - b.startUtcMs) ~/ 60000)
+            .reduce((a, b) => a > b ? a : b);
+        expect(maxDurMin, greaterThanOrEqualTo(60));
+      },
+    );
   });
 
   group('nap rules (FR-11)', () {
@@ -688,7 +727,9 @@ void main() {
       );
       final replanned = solver.solve(input);
       final newHorizonStart = effectiveHorizonStartMs(input);
-      final clipped = replanned.blocks.where((b) => b.type == ActionType.caffeineOk).toList();
+      final clipped = replanned.blocks
+          .where((b) => b.type == ActionType.caffeineOk && b.endUtcMs <= now)
+          .toList();
       expect(clipped, hasLength(1));
       expect(clipped.single.startUtcMs, newHorizonStart);
       expect(clipped.single.endUtcMs, now);
@@ -966,7 +1007,7 @@ void main() {
         atH: hoursBefore,
         metabolism: CaffeineMetabolism.normal,
       );
-      expect(residual / peak, lessThanOrEqualTo(0.15 + 1e-9));
+      expect(residual / peak, lessThanOrEqualTo(SleepCaffeine.residualFractionTarget + 1e-9));
       final oks = blocks.where((b) => b.type == ActionType.caffeineOk).toList();
       expect(oks, isNotEmpty);
       for (final ok in oks) {
@@ -1075,7 +1116,7 @@ void main() {
       final expected2 = ((starts[108] - (cutoffH * _hourMs).round()) ~/ _slotMs) * _slotMs;
       expect(cutoffs[1].startUtcMs, expected2);
       expect(cutoffs[1].startUtcMs, greaterThanOrEqualTo(starts[12]));
-      expect(cutoffs[1].startUtcMs, lessThan(starts[60]), reason: 'inside core1 sleep');
+      expect(cutoffs[1].startUtcMs, lessThan(starts[108]), reason: 'before core2 sleep');
       final hoursBefore = (starts[108] - cutoffs[1].startUtcMs) / _hourMs;
       expect(hoursBefore, greaterThanOrEqualTo(6));
       final peak = SleepCaffeine.singleDosePeakMgL(
@@ -1087,7 +1128,7 @@ void main() {
         atH: hoursBefore,
         metabolism: CaffeineMetabolism.normal,
       );
-      expect(residual / peak, lessThanOrEqualTo(0.15 + 1e-9));
+      expect(residual / peak, lessThanOrEqualTo(SleepCaffeine.residualFractionTarget + 1e-9));
     });
 
     test('caffeineBlocks clamp stays before its core when horizon opens in sleep (I1)', () {

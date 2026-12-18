@@ -69,8 +69,8 @@ abstract final class SleepCaffeine {
   /// Reference adult body weight for the 42 L reference volume.
   static const double defaultBodyWeightKg = 70;
 
-  /// FR-13 cutoff target: residual plasma caffeine at sleep onset.
-  static const double residualFractionTarget = 0.15;
+  /// FR-13 cutoff target: residual plasma caffeine at sleep onset (25% of peak).
+  static const double residualFractionTarget = 0.25;
 
   /// FR-13 floor: the cutoff is never placed less than 6 h before sleep.
   /// Enforced by [fr13CutoffH].
@@ -301,6 +301,14 @@ abstract final class SleepCaffeine {
       throw ArgumentError.value(bodyWeightKg, 'bodyWeightKg', 'must be finite and positive');
     }
     return 0.6 * bodyWeightKg;
+  }
+
+  /// Lower bound of the recommended "little and often" caffeine dose range: 0.3 mg/kg.
+  static double recommendedMinDoseMg(double bodyWeightKg) {
+    if (!bodyWeightKg.isFinite || bodyWeightKg <= 0) {
+      throw ArgumentError.value(bodyWeightKg, 'bodyWeightKg', 'must be finite and positive');
+    }
+    return 0.3 * bodyWeightKg;
   }
 
   /// Advances Process S with circadian sleep-recovery modulation `(1 - 0.1*x)`

@@ -683,6 +683,7 @@ abstract final class PostPass {
   }) {
     final blocks = <ActionBlock>[];
     final doseMg = SleepCaffeine.recommendedDoseMg(bodyWeightKg);
+    final minDoseMg = SleepCaffeine.recommendedMinDoseMg(bodyWeightKg);
     final history = <int>[];
     var lastDoseMs = -86400000;
     int? runStartSlot;
@@ -699,7 +700,7 @@ abstract final class PostPass {
           contextEnv: contexts[startSlot],
           guidanceCode: caffeineOkGuidance,
           priority: 2,
-          doseMgMin: doseMg,
+          doseMgMin: minDoseMg,
           doseMgMax: doseMg,
         ),
       );
@@ -709,20 +710,26 @@ abstract final class PostPass {
     for (var i = 0; i < actions.length; i++) {
       final tMs = slotStartsMs[i];
       history.removeWhere((prevMs) => tMs - prevMs >= 86400000);
-      final underCap = (history.length + 1) * doseMg <= dailyCaffeineCapMg + 1e-6;
       final eligible = _caffeineOkAt(i, actions, slotStartsMs, s, cores, cutoffByCoreStart);
-      if (eligible && underCap) {
-        if (tMs - lastDoseMs >= 2 * _hourMs) {
-          history.add(tMs);
-          lastDoseMs = tMs;
-        }
-        if (runStartSlot != null && contexts[i] != contexts[runStartSlot!]) {
-          flush(i);
-        }
-        runStartSlot ??= i;
-      } else {
+      if (!eligible) {
+        flush(i);
+        continue;
+      }
+      final envChanged = runStartSlot != null && contexts[i] != contexts[runStartSlot!];
+      final needsDose = runStartSlot == null || envChanged || tMs - lastDoseMs >= 2 * _hourMs;
+      final underCap = !needsDose || (history.length + 1) * doseMg <= dailyCaffeineCapMg + 1e-6;
+      if (!underCap) {
+        flush(i);
+        continue;
+      }
+      if (envChanged) {
         flush(i);
       }
+      if (needsDose) {
+        history.add(tMs);
+        lastDoseMs = tMs;
+      }
+      runStartSlot ??= i;
     }
     flush(actions.length);
     return blocks;
@@ -736,7 +743,7 @@ abstract final class PostPass {
     List<CoreSleepWindow> cores,
     Map<int, int> cutoffByCoreStart,
   ) {
-    if (!_isWake(actions[i]) || s[i] <= highSleepPressureThreshold) {
+    if (!_isWake(actions[i])) {
       return false;
     }
     final nextCore = _nextCoreStartMs(cores, slotStartsMs[i]);

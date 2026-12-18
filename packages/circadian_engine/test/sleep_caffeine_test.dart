@@ -190,14 +190,14 @@ void main() {
   });
 
   group('caffeine cutoff rule (FR-13)', () {
-    test('80 mg reaches <= 15% of peak at ~14.2 h for NORMAL', () {
+    test('80 mg reaches <= 25% of peak at ~10.9 h for NORMAL', () {
       expect(
         SleepCaffeine.hoursToResidualFraction(doseMg: 80, metabolism: CaffeineMetabolism.normal),
-        closeTo(14.2, 0.6),
+        closeTo(10.9, 0.6),
       );
     });
 
-    test('the <= 15% cutoff is earlier for FAST and later for SLOW', () {
+    test('the <= 25% cutoff is earlier for FAST and later for SLOW', () {
       final fast = SleepCaffeine.hoursToResidualFraction(
         doseMg: 80,
         metabolism: CaffeineMetabolism.fast,
@@ -210,11 +210,11 @@ void main() {
         doseMg: 80,
         metabolism: CaffeineMetabolism.slow,
       );
-      expect(fast, closeTo(11.4, 0.6));
-      expect(slow, closeTo(21.3, 0.8));
+      expect(fast, closeTo(8.8, 0.6));
+      expect(slow, closeTo(16.0, 0.8));
       expect(fast, lessThan(normal));
       expect(normal, lessThan(slow));
-      // FR-13's minimum-6-hours floor is always satisfied by the 15% rule.
+      // FR-13's minimum-6-hours floor is always satisfied by the 25% rule.
       expect(fast, greaterThan(SleepCaffeine.minimumCutoffH));
     });
 
