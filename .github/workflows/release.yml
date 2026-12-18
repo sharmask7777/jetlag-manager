@@ -83,7 +83,9 @@ jobs:
           }
 
           AUTO_BUMP="false"
-          if [ "${GITHUB_EVENT_NAME}" = "schedule" ] || { [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ "${AUTO_BUMP_INPUT:-false}" = "true" ] && [ "${DRY_RUN_INPUT:-false}" != "true" ]; }; then
+          if [ "${GITHUB_EVENT_NAME}" = "schedule" ] \
+            || { [ "${GITHUB_EVENT_NAME}" = "push" ] && [ "${GITHUB_REF}" = "refs/heads/main" ]; } \
+            || { [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ "${AUTO_BUMP_INPUT:-false}" = "true" ] && [ "${DRY_RUN_INPUT:-false}" != "true" ]; }; then
             AUTO_BUMP="true"
           fi
 
@@ -153,18 +155,6 @@ jobs:
                 TAG="v${TARGET_NAME}"
                 echo "Bumped ${LATEST_TAG} -> ${TAG} (${BUMP}, build ${TARGET_BUILD})."
               fi
-            fi
-          elif [ "${GITHUB_EVENT_NAME}" = "push" ] && [ "${GITHUB_REF}" = "refs/heads/main" ]; then
-            TAG="${EXPECTED_TAG}"
-            if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
-              echo "Release ${TAG} already exists for pubspec ${PUBSPEC_VERSION}; nothing to release."
-              SKIP="true"
-              TARGET_COMMIT="$(git rev-parse "${GITHUB_SHA}")"
-            elif git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null 2>&1; then
-              echo "Tag ${TAG} exists without a GitHub Release; rebuilding from the tag."
-              CHECKOUT_REF="refs/tags/${TAG}"
-            else
-              echo "Auto-release: pubspec ${PUBSPEC_VERSION} -> new tag ${TAG}."
             fi
           elif [ "${GITHUB_EVENT_NAME}" = "push" ]; then
             TAG="${GITHUB_REF_NAME}"

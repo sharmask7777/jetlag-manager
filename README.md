@@ -196,7 +196,7 @@ Emergency bypass: `git commit --no-verify` / `git push --no-verify` (CI still en
 | :--- | :--- | :--- |
 | `.github/workflows/ci.yml` | PR, push to `main` | gate self-tests + `scripts/check.sh` (ubuntu, engine goldens split out), engine goldens (macos-15), Android debug APK, iOS simulator build (macos-latest), **Maestro smoke (android emulator)** |
 | `.github/workflows/e2e.yml` | nightly 06:00 UTC, manual | Android emulator: `integration_test` + Maestro smoke/full; iOS simulator on manual dispatch: `integration_test` + Maestro smoke/full |
-| `.github/workflows/release.yml` | push to `main`, nightly 02:00 UTC, push tag `v*.*.*`, manual dispatch | nightly auto-version bump when `main` has unreleased commits, auto-tag + signed Android AAB + APK, signature verification, checksums, GitHub Release (see "Release signing & publishing") |
+| `.github/workflows/release.yml` | push to `main` (every merge), nightly 02:00 UTC, push tag `v*.*.*`, manual dispatch | auto-version bump on every `main` merge with unreleased commits (nightly/manual `auto_bump=true` share the same path), auto-tag + signed Android AAB + APK, signature verification, checksums, GitHub Release (see "Release signing & publishing") |
 
 Branch protection on `main` requires all five CI checks by exact name
 (`format / analyze / tests / coverage / complexity`, `engine goldens (macos)`,
@@ -242,16 +242,18 @@ How a release is cut:
    mapping is `vX.Y.Z` — the build number does not appear in the tag. If a PR
    does bump `version:` ahead of the latest release, the `main` push publishes
    that version immediately.
-2. Nightly at 02:00 UTC, `.github/workflows/release.yml` compares `main` with
-   the latest GitHub Release tag. With no unreleased commits it is a clean
-   no-op (no bump, tag, build or release). With new commits it derives the next
-   semver from conventional commit messages since that tag (`!:`/`BREAKING
-   CHANGE:` major, `feat:` minor, otherwise patch), increments the build
-   number, commits `chore(release): vX.Y.Z` to `main`, and publishes that
-   version. If `pubspec.yaml` is already ahead of the latest release (for
-   example after a failed build retry), the existing version is reused without
-   bumping twice. Manual dispatch supports `auto_bump=true` to run the same path
-   on demand.
+2. Every push to `main` (each merged PR) runs the same auto-bump path in
+   `.github/workflows/release.yml`; the nightly 02:00 UTC schedule and a manual
+   dispatch with `auto_bump=true` are fallback/retry triggers for that path. It
+   compares `main` with the latest GitHub Release tag. With no unreleased
+   commits it is a clean no-op (no bump, tag, build or release). With new
+   commits it derives the next semver from conventional commit messages since
+   that tag (`!:`/`BREAKING CHANGE:` major, `feat:` minor, otherwise patch),
+   increments the build number, commits `chore(release): vX.Y.Z` to `main`, and
+   publishes that version. The release bump commit itself is a no-op because
+   the new tag points at it. If `pubspec.yaml` is already ahead of the latest
+   release (for example after a failed build retry), the existing version is
+   reused without bumping twice.
 3. The workflow (ubuntu, JDK 17, Flutter stable) checks out the prepared
    commit, decodes the keystore secret, writes `key.properties`, builds
    `appbundle --release` + `apk --release`, verifies the APK signature with
