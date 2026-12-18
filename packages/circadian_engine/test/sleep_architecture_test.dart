@@ -5,7 +5,7 @@ import 'package:test/test.dart';
 
 import 'golden_fixtures.dart';
 
-const _slotMs = 1800000;
+const _slotMs = 900000;
 const _hourMs = 3600000;
 const _dayMs = 86400000;
 
@@ -72,14 +72,14 @@ SolverInput _input({
   targetMode: targetMode,
 );
 
-double _ramp(int tMs, int startMs, int endMs) {
-  if (tMs <= startMs) return 0;
-  if (tMs >= endMs) return 1;
-  return (tMs - startMs) / (endMs - startMs);
-}
-
-/// Independent test-side replication of the §5.2 target-shift ramp (hours).
-double _targetDeltaHAt(SolverInput input, int tMs, {SolverTargetMode? modeOverride}) {
+/// Independent test-side replication of the Module 5 rate-limited target-shift
+/// ramp (hours): <=1 h/day pre-departure and <=1.5 h/day post-departure.
+double _targetDeltaHAt(
+  SolverInput input,
+  int tMs, {
+  SolverTargetMode? modeOverride,
+  double? solvedDeltaPhiRad,
+}) {
   final mode = modeOverride ?? input.targetMode;
   final legs = input.legs;
   final homeOffset = legs.first.depTzOffsetMin;
@@ -87,33 +87,63 @@ double _targetDeltaHAt(SolverInput input, int tMs, {SolverTargetMode? modeOverri
   final preDays = input.profile.usePreTravel ? input.preTravelDays : 0;
   final horizonStart = effectiveHorizonStartMs(input);
   final shiftStart = math.max(legs.first.depUtcMs - preDays * _dayMs, horizonStart);
-  final rampEnd = legs.last.arrUtcMs + 2 * _dayMs;
+  final departureMs = legs.first.depUtcMs;
   final double deltaPhi;
   if (mode == SolverTargetMode.finalDestination) {
-    deltaPhi = shortestShiftDeltaPhi(homeOffset, legs.last.arrTzOffsetMin);
+    deltaPhi = solvedDeltaPhiRad ?? shortestShiftDeltaPhi(homeOffset, legs.last.arrTzOffsetMin);
   } else if (mode == SolverTargetMode.homeAnchor) {
-    deltaPhi = 0;
+    return 0;
   } else {
     if (turnaround == null) {
       throw ArgumentError('shiftExcursion requires a turnaround');
     }
-    final upEnd = turnaround.outboundArrivalMs + 2 * _dayMs;
-    final deltaRad =
-        turnaround.destinationDeltaPhi *
-        (_ramp(tMs, shiftStart, upEnd) - _ramp(tMs, turnaround.returnDepartureMs, rampEnd));
-    return deltaRad * 12 / math.pi;
+    deltaPhi = turnaround.destinationDeltaPhi;
   }
-  final deltaRad = deltaPhi * _ramp(tMs, shiftStart, rampEnd);
-  return deltaRad * 12 / math.pi;
+  final deltaH = deltaPhi.abs() * 12 / math.pi;
+  if (deltaH < 1e-9) {
+    return 0;
+  }
+  final signH = deltaPhi * 12 / math.pi / deltaH;
+  if (mode == SolverTargetMode.finalDestination) {
+    final allowed = cumulativeAllowedShiftH(
+      tMs: tMs,
+      startMs: shiftStart,
+      departureMs: departureMs,
+    );
+    return signH * math.min(deltaH, allowed);
+  }
+  final returnDep = turnaround!.returnDepartureMs;
+  if (tMs <= returnDep) {
+    final up = cumulativeAllowedShiftH(tMs: tMs, startMs: shiftStart, departureMs: departureMs);
+    return signH * math.min(deltaH, up);
+  }
+  final peak = cumulativeAllowedShiftH(
+    tMs: returnDep,
+    startMs: shiftStart,
+    departureMs: departureMs,
+  );
+  final upPeak = math.min(deltaH, peak);
+  final down = cumulativeAllowedShiftH(tMs: tMs, startMs: returnDep, departureMs: returnDep);
+  return signH * math.max(0, upPeak - math.min(upPeak, down));
 }
 
-bool _slotInOpportunity(SolverInput input, int slotStartMs, {SolverTargetMode? mode}) {
+bool _slotInOpportunity(
+  SolverInput input,
+  int slotStartMs, {
+  SolverTargetMode? mode,
+  double? solvedDeltaPhiRad,
+}) {
   final profile = input.profile;
   final budget = sleepBudgetForWindow(
     sleepStartMin: profile.sleepStartMin,
     sleepEndMin: profile.sleepEndMin,
   );
-  final deltaH = _targetDeltaHAt(input, slotStartMs, modeOverride: mode);
+  final deltaH = _targetDeltaHAt(
+    input,
+    slotStartMs,
+    modeOverride: mode,
+    solvedDeltaPhiRad: solvedDeltaPhiRad,
+  );
   return isInSleepOpportunity(
     slotMidMs: slotStartMs + _slotMs ~/ 2,
     homeOffsetMin: input.legs.first.depTzOffsetMin,
@@ -176,7 +206,7 @@ List<_SlotInfo> _primarySlots(PlanResult plan) {
   return slots;
 }
 
-/// Asserts every primary block is single-context over its own 30-min slots
+/// Asserts every primary block is single-context over its own 15-minute slots
 /// and its `contextEnv` matches the `ContextMask` value at every slot.
 void _expectContextUniformPrimaries(PlanResult plan, SolverInput input) {
   for (final block in plan.blocks.where((b) => b.priority == 1)) {
@@ -214,7 +244,7 @@ int _sameActionContextSplits(PlanResult plan) {
 }
 
 /// Fragment invariant (I2): no priority-1 action run shorter than 60 min
-/// except NAP (30 or 90 min), coalescing adjacent same-action blocks split
+/// except NAP (15-min power or 75-min recovery), coalescing adjacent same-action blocks split
 /// only by a context change.
 void _expectNoShortPrimaryFragments(PlanResult plan) {
   final prim = _primary(plan);
@@ -222,7 +252,7 @@ void _expectNoShortPrimaryFragments(PlanResult plan) {
   void checkRun(ActionType type, int startMs, int endMs) {
     final durMs = endMs - startMs;
     if (type == ActionType.nap) {
-      expect(durMs, anyOf(30 * 60000, 90 * 60000), reason: 'NAP duration $durMs');
+      expect(durMs, anyOf(15 * 60000, 75 * 60000), reason: 'NAP duration $durMs');
     } else {
       expect(
         durMs,
@@ -297,7 +327,7 @@ double _minStableWindowSleepH(List<_SlotInfo> slots, int startMs, int endMs) {
     final count = prefix[lastIdx] - prefix[firstIdx];
     if (count < minSlots) minSlots = count;
   }
-  return minSlots == 1 << 30 ? 0 : minSlots * 0.5;
+  return minSlots == 1 << 30 ? 0 : minSlots * 0.25;
 }
 
 void _expectSleepSanity(PlanResult plan, SolverInput input, {SolverTargetMode? modeOverride}) {
@@ -318,7 +348,13 @@ void _expectSleepSanity(PlanResult plan, SolverInput input, {SolverTargetMode? m
     }
     if (slot.type == ActionType.sleep) {
       final allowed =
-          _slotInOpportunity(input, slot.startMs, mode: mode) || slot.env == ContextEnv.inFlight;
+          _slotInOpportunity(
+            input,
+            slot.startMs,
+            mode: mode,
+            solvedDeltaPhiRad: plan.solvedDeltaPhiRad,
+          ) ||
+          slot.env == ContextEnv.inFlight;
       expect(allowed, isTrue, reason: 'SLEEP outside opportunity/in-flight at ${slot.startMs}');
     }
   }
@@ -444,7 +480,9 @@ void main() {
     test('rejects continuous SLEEP over the max-continuous cap', () {
       final input = _longFlightInput();
       final base = _syntheticNeutralPlan(input);
-      final indices = [for (var i = 1; i <= 20; i++) i];
+      // Slots 2..40 lie inside pure IN_FLIGHT [20:30, 06:15) = 39 continuous
+      // 15-min slots (> maxContinuousSleepSlots = 38).
+      final indices = [for (var i = 2; i <= 40; i++) i];
       final bad = _replaceSlots(input, base, indices, ActionType.sleep);
       expect(
         () => validatePlanResult(bad, input),
@@ -457,7 +495,9 @@ void main() {
     test('rejects rolling 24 h sleep over the cap', () {
       final input = _longFlightInput();
       final base = _syntheticNeutralPlan(input);
-      final indices = [for (var i = 1; i <= 12; i++) i, for (var i = 14; i <= 22; i++) i];
+      // Two IN_FLIGHT runs (21 + 20 = 41 > maxRolling24hSleepSlots = 40),
+      // each under maxContinuousSleepSlots (38).
+      final indices = [for (var i = 2; i <= 22; i++) i, for (var i = 24; i <= 43; i++) i];
       final bad = _replaceSlots(input, base, indices, ActionType.sleep);
       expect(
         () => validatePlanResult(bad, input),
@@ -534,10 +574,11 @@ void main() {
     test('rejects a primary block spanning a context change', () {
       final input = _longFlightInput();
       final base = _syntheticNeutralPlan(input);
-      final first = base.blocks[0];
-      final second = base.blocks[1];
+      // Slot 1 is TAKEOFF_LANDING [20:15, 20:30) and slot 2 is IN_FLIGHT [20:30, 20:45).
+      final first = base.blocks[1];
+      final second = base.blocks[2];
       final blocks = List<ActionBlock>.of(base.blocks);
-      blocks[0] = ActionBlock(
+      blocks[1] = ActionBlock(
         startUtcMs: first.startUtcMs,
         endUtcMs: second.endUtcMs,
         type: ActionType.neutral,
@@ -546,7 +587,7 @@ void main() {
         targetLuxMin: _validLux,
         targetLuxMax: _validLux,
       );
-      blocks.removeAt(1);
+      blocks.removeAt(2);
       expect(
         () => validatePlanResult(
           PlanResult(blocks: blocks, checkpoints: const [], strategy: base.strategy),
@@ -596,8 +637,8 @@ void main() {
   group('PostPass sleep policy enforcement', () {
     const budget = SleepBudget(
       targetSleepMin: 480,
-      maxContinuousSleepSlots: 19,
-      maxRolling24hSleepSlots: 20,
+      maxContinuousSleepSlots: 38,
+      maxRolling24hSleepSlots: 40,
     );
 
     test('smoothing never flips to SLEEP where sleepAllowed or opportunity is false', () {
@@ -633,7 +674,7 @@ void main() {
 
     test('smoothing never extends SLEEP past the continuous cap', () {
       final actions = <ActionType>[
-        for (var i = 0; i < 19; i++) ActionType.sleep,
+        for (var i = 0; i < 38; i++) ActionType.sleep,
         ActionType.seekLight,
         for (var i = 0; i < 3; i++) ActionType.avoidLight,
       ];
@@ -644,25 +685,30 @@ void main() {
         inSleepOpportunity: List.filled(actions.length, true),
         sleepBudget: budget,
       );
-      expect(result[19], isNot(ActionType.sleep));
+      expect(result[38], isNot(ActionType.sleep));
     });
 
     test('smoothing never extends rolling 24 h SLEEP past the cap', () {
+      const capBudget = SleepBudget(
+        targetSleepMin: 480,
+        maxContinuousSleepSlots: 38,
+        maxRolling24hSleepSlots: 40,
+      );
       final actions = <ActionType>[
-        for (var i = 0; i < 2; i++) ActionType.sleep,
-        for (var i = 0; i < 10; i++) ActionType.avoidLight,
-        for (var i = 0; i < 18; i++) ActionType.sleep,
+        for (var i = 0; i < 4; i++) ActionType.sleep,
+        for (var i = 0; i < 20; i++) ActionType.avoidLight,
+        for (var i = 0; i < 36; i++) ActionType.sleep,
         ActionType.seekLight,
-        for (var i = 0; i < 3; i++) ActionType.avoidLight,
+        for (var i = 0; i < 4; i++) ActionType.avoidLight,
       ];
       final result = PostPass.smoothPrimary(
         actions: actions,
         contexts: List.filled(actions.length, ContextEnv.groundNight),
         sleepAllowed: List.filled(actions.length, true),
         inSleepOpportunity: List.filled(actions.length, true),
-        sleepBudget: budget,
+        sleepBudget: capBudget,
       );
-      expect(result[30], isNot(ActionType.sleep));
+      expect(result[60], isNot(ActionType.sleep));
     });
 
     test('insertNaps counts existing SLEEP/NAP toward rolling 24 h cap', () {
@@ -1030,6 +1076,7 @@ void main() {
       int priority = 2,
       double? doseMgMin,
       double? doseMgMax,
+      MelatoninMode? mode,
     }) => ActionBlock(
       startUtcMs: startMs,
       endUtcMs: endMs ?? startMs,
@@ -1039,6 +1086,7 @@ void main() {
       priority: priority,
       doseMgMin: doseMgMin,
       doseMgMax: doseMgMax,
+      melatoninMode: mode,
     );
 
     PlanResult withBlocks(PlanResult base, List<ActionBlock> changes, {int? dropIndex}) {
@@ -1302,12 +1350,13 @@ void main() {
       ContextEnv envAt(int t) => _slotEnv(input, t);
 
       final base = _syntheticNeutralPlan(input);
-      const sleepStartSlot = 10;
+      const sleepStartSlot = 16;
       final sleeping = _replaceSlots(input, base, [
-        for (var i = sleepStartSlot; i < sleepStartSlot + 6; i++) i,
+        for (var i = sleepStartSlot; i < sleepStartSlot + 12; i++) i,
       ], ActionType.sleep);
-      final slot1 = start + _slotMs;
-      final slot2 = start + 2 * _slotMs;
+      // Slots 2 and 3 lie in IN_FLIGHT (>2h before sleep at slot 16).
+      final slot1 = start + 2 * _slotMs;
+      final slot2 = start + 3 * _slotMs;
       final capDose = overlayBlock(
         type: ActionType.melatonin,
         startMs: slot1,
@@ -1349,6 +1398,150 @@ void main() {
       expect(
         () => validatePlanResult(withOverlays(sleeping, [caffeineOverSleep]), input),
         throwsA(isA<PlanInvariantError>()),
+      );
+    });
+
+    test('rejects melatonin mode windows, NAP tier/duration, and rolling caffeine cap', () {
+      final input = _dayInput();
+      final base = _syntheticNeutralPlan(input);
+      final start = effectiveHorizonStartMs(input);
+      ContextEnv envAt(int t) => _slotEnv(input, t);
+      PlanResult withStrategy(Strategy strategy, List<ActionBlock> overlays) => PlanResult(
+        blocks: [...base.blocks, ...overlays],
+        checkpoints: const [],
+        strategy: strategy,
+      );
+
+      final missingMode = overlayBlock(
+        type: ActionType.melatonin,
+        startMs: start + 16 * _slotMs,
+        env: envAt(start + 16 * _slotMs),
+        doseMgMin: 0.5,
+        doseMgMax: 0.5,
+      );
+      expect(
+        () => validatePlanResult(withStrategy(Strategy.shiftAdvance, [missingMode]), input),
+        throwsA(isA<PlanInvariantError>().having((e) => e.message, 'message', contains('mode'))),
+      );
+
+      final soporificAdvance = overlayBlock(
+        type: ActionType.melatonin,
+        startMs: start + 16 * _slotMs,
+        env: envAt(start + 16 * _slotMs),
+        doseMgMin: 0.5,
+        doseMgMax: 0.5,
+        mode: MelatoninMode.soporific,
+      );
+      expect(
+        () => validatePlanResult(withStrategy(Strategy.shiftAdvance, [soporificAdvance]), input),
+        throwsA(
+          isA<PlanInvariantError>().having((e) => e.message, 'message', contains('soporific')),
+        ),
+      );
+
+      final combinedNoCore = overlayBlock(
+        type: ActionType.melatonin,
+        startMs: start + 16 * _slotMs,
+        env: envAt(start + 16 * _slotMs),
+        doseMgMin: 0.5,
+        doseMgMax: 0.5,
+        mode: MelatoninMode.combined,
+      );
+      expect(
+        () => validatePlanResult(withStrategy(Strategy.shiftAdvance, [combinedNoCore]), input),
+        throwsA(
+          isA<PlanInvariantError>().having((e) => e.message, 'message', contains('core SLEEP')),
+        ),
+      );
+
+      final spaced1 = overlayBlock(
+        type: ActionType.melatonin,
+        startMs: start + 16 * _slotMs,
+        env: envAt(start + 16 * _slotMs),
+        doseMgMin: 0.5,
+        doseMgMax: 0.5,
+        mode: MelatoninMode.chronobiotic,
+      );
+      final spaced2 = overlayBlock(
+        type: ActionType.melatonin,
+        startMs: start + 17 * _slotMs,
+        env: envAt(start + 17 * _slotMs),
+        doseMgMin: 0.5,
+        doseMgMax: 0.5,
+        mode: MelatoninMode.chronobiotic,
+      );
+      expect(
+        () => validatePlanResult(withStrategy(Strategy.shiftAdvance, [spaced1, spaced2]), input),
+        throwsA(isA<PlanInvariantError>().having((e) => e.message, 'message', contains('24 h'))),
+      );
+
+      // 45-minute NAP run is invalid; 5-slot run must carry recovery tier and
+      // a missing napTier is rejected.
+      final shortNap = _replaceSlots(input, base, [16, 17, 18], ActionType.nap);
+      expect(() => validatePlanResult(shortNap, input), throwsA(isA<PlanInvariantError>()));
+      final recovery = _replaceSlots(input, base, [16, 17, 18, 19, 20], ActionType.nap);
+      expect(() => validatePlanResult(recovery, input), throwsA(isA<PlanInvariantError>()));
+      final tieredBlocks = [
+        for (final b in recovery.blocks)
+          if (b.type == ActionType.nap)
+            ActionBlock(
+              startUtcMs: b.startUtcMs,
+              endUtcMs: b.endUtcMs,
+              type: b.type,
+              contextEnv: b.contextEnv,
+              guidanceCode: b.guidanceCode,
+              priority: b.priority,
+              targetLuxMin: b.targetLuxMin,
+              targetLuxMax: b.targetLuxMax,
+              napTier: NapTier.recovery75Min,
+            )
+          else
+            b,
+      ];
+      final recoveryTiered = PlanResult(
+        blocks: tieredBlocks,
+        checkpoints: const [],
+        strategy: recovery.strategy,
+      );
+      validatePlanResult(recoveryTiered, input);
+      final misTieredBlocks = List<ActionBlock>.of(recoveryTiered.blocks);
+      final firstNap = misTieredBlocks.firstWhere((b) => b.type == ActionType.nap);
+      final index = misTieredBlocks.indexOf(firstNap);
+      misTieredBlocks[index] = ActionBlock(
+        startUtcMs: firstNap.startUtcMs,
+        endUtcMs: firstNap.endUtcMs,
+        type: ActionType.nap,
+        contextEnv: firstNap.contextEnv,
+        guidanceCode: firstNap.guidanceCode,
+        targetLuxMin: firstNap.targetLuxMin,
+        targetLuxMax: firstNap.targetLuxMax,
+        napTier: NapTier.power15Min,
+      );
+      expect(
+        () => validatePlanResult(
+          PlanResult(blocks: misTieredBlocks, checkpoints: const [], strategy: recovery.strategy),
+          input,
+        ),
+        throwsA(isA<PlanInvariantError>()),
+      );
+
+      // Five 100 mg CAFFEINE_OK markers exceed the 400 mg rolling cap.
+      final caffeineOverlays = [
+        for (var i = 0; i < 5; i++)
+          overlayBlock(
+            type: ActionType.caffeineOk,
+            startMs: start + (16 + i) * _slotMs,
+            endMs: start + (17 + i) * _slotMs,
+            env: envAt(start + (16 + i) * _slotMs),
+            doseMgMin: 100,
+            doseMgMax: 100,
+          ),
+      ];
+      expect(
+        () => validatePlanResult(withOverlays(base, caffeineOverlays), input),
+        throwsA(
+          isA<PlanInvariantError>().having((e) => e.message, 'message', contains('rolling 24h')),
+        ),
       );
     });
 
@@ -1396,8 +1589,9 @@ void main() {
     test('continuous and rolling cap overflow in prior prefix throws mismatch', () {
       final priorInput = _longFlightInput();
       final base = _syntheticNeutralPlan(priorInput);
+      // 39 continuous IN_FLIGHT slots (> maxContinuousSleepSlots = 38).
       final continuous = _replaceSlots(priorInput, base, [
-        for (var i = 1; i <= 20; i++) i,
+        for (var i = 2; i <= 40; i++) i,
       ], ActionType.sleep);
       final replanContinuous = _input(
         profile: priorInput.profile,
@@ -1408,9 +1602,11 @@ void main() {
       );
       expect(() => solver.solve(replanContinuous), throwsA(isA<PriorPlanMismatchError>()));
 
+      // Two IN_FLIGHT runs (21 + 20 = 41 > maxRolling24hSleepSlots = 40),
+      // each under the continuous cap.
       final rolling = _replaceSlots(priorInput, base, [
-        for (var i = 1; i <= 12; i++) i,
-        for (var i = 14; i <= 22; i++) i,
+        for (var i = 2; i <= 22; i++) i,
+        for (var i = 24; i <= 43; i++) i,
       ], ActionType.sleep);
       final replanRolling = _input(
         profile: priorInput.profile,

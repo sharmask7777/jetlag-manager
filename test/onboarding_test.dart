@@ -300,6 +300,126 @@ void main() {
       expect(field.controller!.text, '23:00');
     });
 
+    testWidgets(
+      'pregnancy/nursing and contraindication toggles disable and persist melatonin gate',
+      (tester) async {
+        await pumpApp(tester, db);
+        await enterByKey(tester, 'onboarding_age', '32');
+        await tapId(tester, 'chronotype_intermediate');
+        await tapId(tester, 'sex_female');
+
+        // Enable melatonin with consent first.
+        await tapId(tester, 'melatonin_toggle');
+        await tapId(tester, 'consent_acknowledge');
+        expect(switchValue(tester, 'melatonin_toggle'), isTrue);
+
+        // Pregnancy/nursing must force melatonin off and prevent re-enable.
+        await tapId(tester, 'clinical_pregnant_nursing_toggle');
+        expect(switchValue(tester, 'melatonin_toggle'), isFalse);
+        await tapId(tester, 'melatonin_toggle');
+        expect(switchValue(tester, 'melatonin_toggle'), isFalse);
+        expect(find.text('Melatonin safety check'), findsNothing);
+
+        await tapId(tester, 'onboarding_save');
+        final profile = await ProfileRepository(db).getSingle();
+        expect(profile!.pregnantOrNursing, 1);
+        expect(profile.defaultUseMelatonin, 0);
+      },
+    );
+
+    testWidgets('melatonin contraindication toggle blocks melatonin and persists safety flag', (
+      tester,
+    ) async {
+      await pumpApp(tester, db);
+      await enterByKey(tester, 'onboarding_age', '32');
+      await tapId(tester, 'chronotype_intermediate');
+      await tapId(tester, 'sex_female');
+
+      await tapId(tester, 'melatonin_toggle');
+      await tapId(tester, 'consent_acknowledge');
+      expect(switchValue(tester, 'melatonin_toggle'), isTrue);
+
+      await tapId(tester, 'clinical_melatonin_contraindications_toggle');
+      expect(switchValue(tester, 'melatonin_toggle'), isFalse);
+      await tapId(tester, 'melatonin_toggle');
+      expect(switchValue(tester, 'melatonin_toggle'), isFalse);
+      await tapId(tester, 'onboarding_save');
+      final profile = await ProfileRepository(db).getSingle();
+      expect(profile!.pregnantOrNursing, 0);
+      expect(profile.melatoninContraindicationsJson, isNot('[]'));
+      expect(profile.defaultUseMelatonin, 0);
+    });
+
+    testWidgets('body weight and habitual caffeine validate positive/non-negative numbers', (
+      tester,
+    ) async {
+      await pumpApp(tester, db);
+      await enterByKey(tester, 'onboarding_age', '30');
+      await tapId(tester, 'chronotype_intermediate');
+      await tapId(tester, 'sex_female');
+
+      await enterByKey(tester, 'onboarding_body_weight', '0');
+      await tapId(tester, 'onboarding_save');
+      expect(find.textContaining('Body weight must be a positive number'), findsOneWidget);
+      expect(await profileCount(db), 0);
+
+      await enterByKey(tester, 'onboarding_body_weight', '-5');
+      await tapId(tester, 'onboarding_save');
+      expect(await profileCount(db), 0);
+
+      await enterByKey(tester, 'onboarding_body_weight', '72');
+      await enterByKey(tester, 'onboarding_habitual_caffeine', '-1');
+      await tapId(tester, 'onboarding_save');
+      expect(find.textContaining('Habitual caffeine must be 0 or more'), findsOneWidget);
+      expect(await profileCount(db), 0);
+
+      await enterByKey(tester, 'onboarding_habitual_caffeine', '120');
+      await tapId(tester, 'onboarding_save');
+      expect(find.text('No trips yet'), findsOneWidget);
+      final profile = await ProfileRepository(db).getSingle();
+      expect(profile!.bodyWeightKg, 72);
+      expect(profile.habitualCaffeineMg, 120);
+    });
+
+    testWidgets('work/free sleep windows and optional MEQ persist for MCTQ phase estimation', (
+      tester,
+    ) async {
+      await pumpApp(tester, db);
+      await enterByKey(tester, 'onboarding_age', '30');
+      await tapId(tester, 'chronotype_moderate_evening');
+      await tapId(tester, 'sex_female');
+
+      await enterByKey(tester, 'onboarding_work_sleep_start', '22:30');
+      await enterByKey(tester, 'onboarding_work_sleep_end', '06:00');
+      await enterByKey(tester, 'onboarding_free_sleep_start', '01:00');
+      await enterByKey(tester, 'onboarding_free_sleep_end', '09:00');
+      await enterByKey(tester, 'onboarding_meq_score', '72');
+      await tapId(tester, 'onboarding_save');
+
+      expect(find.text('No trips yet'), findsOneWidget);
+      final profile = await ProfileRepository(db).getSingle();
+      expect(profile!.workSleepStartMin, 1350);
+      expect(profile.workSleepEndMin, 360);
+      expect(profile.freeSleepStartMin, 60);
+      expect(profile.freeSleepEndMin, 540);
+      expect(profile.meqScore, 72);
+    });
+
+    testWidgets('editing main sleep keeps untouched work/free windows linked', (tester) async {
+      await pumpApp(tester, db);
+      await enterByKey(tester, 'onboarding_age', '30');
+      await tapId(tester, 'chronotype_intermediate');
+      await tapId(tester, 'sex_female');
+      await enterByKey(tester, 'onboarding_sleep_start', '22:30');
+      await enterByKey(tester, 'onboarding_sleep_end', '06:45');
+      await tapId(tester, 'onboarding_save');
+      final profile = await ProfileRepository(db).getSingle();
+      expect(profile!.workSleepStartMin, 1350);
+      expect(profile.workSleepEndMin, 405);
+      expect(profile.freeSleepStartMin, 1350);
+      expect(profile.freeSleepEndMin, 405);
+    });
+
     testWidgets('melatonin enable requires consent; acknowledge sets timestamp', (tester) async {
       await pumpApp(tester, db);
 

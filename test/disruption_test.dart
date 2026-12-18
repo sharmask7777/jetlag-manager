@@ -858,7 +858,7 @@ void main() {
       await tapId(tester, 'disruption_regenerate_fresh');
       final currents = await PlanRepository(db).getCurrentPlans(trip.id);
       expect(currents.single.id, isNot(seeded.id));
-      expect(currents.single.engineVersion, 'circadian_engine-0.2.0');
+      expect(currents.single.engineVersion, 'circadian_engine-0.3.0');
     });
 
     testWidgets('T10 regenerate path offers fresh confirmation on mismatch', (tester) async {

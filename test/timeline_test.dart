@@ -18,6 +18,7 @@ import 'package:jetlag_manager/data/repositories/profile_repository.dart';
 import 'package:jetlag_manager/data/repositories/trip_repository.dart';
 import 'package:jetlag_manager/features/timeline/block_detail_sheet.dart';
 import 'package:jetlag_manager/features/timeline/now_view.dart';
+import 'package:jetlag_manager/features/timeline/plan_visual.dart';
 import 'package:jetlag_manager/features/timeline/timeline_screen.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -236,6 +237,7 @@ void main() {
     bool locked = false,
     String segmentType = 'OUTBOUND',
     String engineVersion = planEngineVersion,
+    String profileSnapshotJson = '{}',
   }) {
     final start = blocks.first.startUtcMs;
     final end = blocks.map((b) => b.endUtcMs).reduce((a, b) => a > b ? a : b);
@@ -246,7 +248,7 @@ void main() {
         strategy: 'SHIFT_ADVANCE',
         engineVersion: engineVersion,
         settingsLocked: locked,
-        profileSnapshotJson: '{}',
+        profileSnapshotJson: profileSnapshotJson,
         horizonStartUtcMs: start,
         horizonEndUtcMs: end,
       ),
@@ -303,11 +305,11 @@ void main() {
       expect(plan.segmentType, 'OUTBOUND');
       // UPCOMING trip: snapshot is stored immutable, settings not locked.
       expect(plan.settingsLocked, 0);
-      expect(planEngineVersion, 'circadian_engine-0.2.0');
-      expect(plan.engineVersion, 'circadian_engine-0.2.0');
+      expect(planEngineVersion, 'circadian_engine-0.3.0');
+      expect(plan.engineVersion, 'circadian_engine-0.3.0');
 
       final snapshot = jsonDecode(plan.profileSnapshotJson) as Map<String, dynamic>;
-      expect(snapshot['engine_version'], 'circadian_engine-0.2.0');
+      expect(snapshot['engine_version'], 'circadian_engine-0.3.0');
       expect(snapshot['tzdata_version'], bundledTzdataVersion);
       expect(snapshot['generated_at_utc_ms'], preTripMs);
       final toggles = snapshot['toggles'] as Map<String, dynamic>;
@@ -378,6 +380,173 @@ void main() {
         throwsA(isA<MelatoninConsentRequiredError>()),
       );
       expect(await PlanRepository(db).getCurrentPlans(trip.id), isEmpty);
+    });
+
+    test('malformed persisted contraindication JSON fails closed before solving', () async {
+      await ProfileRepository(db).upsert(
+        ProfileUpsert(
+          id: profile.id,
+          sleepStartMin: 1380,
+          sleepEndMin: 420,
+          chronotype: 'INTERMEDIATE',
+          ageYears: 30,
+          sex: 'FEMALE',
+          melatoninConsentUtc: 123456,
+          melatoninContraindicationsJson: '{corrupted',
+        ),
+      );
+      final trip = await makeTrip();
+      var solverCalls = 0;
+      Future<eng.SegmentedPlanResult> forbiddenSolver(eng.SolverInput input) async {
+        solverCalls++;
+        throw StateError('solver must not run for malformed contraindication JSON');
+      }
+
+      final controller = PlanController(
+        tripRepository: TripRepository(db),
+        profileRepository: ProfileRepository(db),
+        planRepository: PlanRepository(db),
+        airportRepository: AirportRepository(airportDb),
+        nowUtcMs: () => clockMs,
+        solve: forbiddenSolver,
+      );
+      await expectLater(
+        controller.generate(trip.id, settings: const PlanSettings(useMelatonin: true)),
+        throwsA(isA<MelatoninContraindicatedError>()),
+      );
+      expect(solverCalls, 0);
+    });
+
+    test('melatonin contraindication is blocked before solving even with consent', () async {
+      await ProfileRepository(db).upsert(
+        ProfileUpsert(
+          id: profile.id,
+          sleepStartMin: 1380,
+          sleepEndMin: 420,
+          chronotype: 'INTERMEDIATE',
+          ageYears: 30,
+          sex: 'FEMALE',
+          melatoninConsentUtc: 123456,
+          melatoninContraindicationsJson: '["fluvoxamine"]',
+        ),
+      );
+      final trip = await makeTrip();
+      var solverCalls = 0;
+      Future<eng.SegmentedPlanResult> forbiddenSolver(eng.SolverInput input) async {
+        solverCalls++;
+        throw StateError('solver must not run for contraindicated melatonin');
+      }
+
+      final controller = PlanController(
+        tripRepository: TripRepository(db),
+        profileRepository: ProfileRepository(db),
+        planRepository: PlanRepository(db),
+        airportRepository: AirportRepository(airportDb),
+        nowUtcMs: () => clockMs,
+        solve: forbiddenSolver,
+      );
+      await expectLater(
+        controller.generate(trip.id, settings: const PlanSettings(useMelatonin: true)),
+        throwsA(isA<MelatoninContraindicatedError>()),
+      );
+      expect(solverCalls, 0);
+      expect(await PlanRepository(db).getCurrentPlans(trip.id), isEmpty);
+    });
+
+    test(
+      'pregnantOrNursing is passed independently of caffeine phenotype and blocks melatonin',
+      () async {
+        await ProfileRepository(db).upsert(
+          ProfileUpsert(
+            id: profile.id,
+            sleepStartMin: 1380,
+            sleepEndMin: 420,
+            chronotype: 'INTERMEDIATE',
+            ageYears: 30,
+            sex: 'FEMALE',
+            melatoninConsentUtc: 123456,
+            pregnantOrNursing: true,
+          ),
+        );
+        final trip = await makeTrip();
+        eng.SolverInput? captured;
+        Future<eng.SegmentedPlanResult> capturingSolver(eng.SolverInput input) {
+          captured = input;
+          return fakeSolver(input);
+        }
+
+        final controller = PlanController(
+          tripRepository: TripRepository(db),
+          profileRepository: ProfileRepository(db),
+          planRepository: PlanRepository(db),
+          airportRepository: AirportRepository(airportDb),
+          nowUtcMs: () => clockMs,
+          solve: capturingSolver,
+        );
+        await controller.generate(trip.id);
+        expect(captured!.profile.clinicalScreen.pregnantOrNursing, isTrue);
+        expect(eng.evaluateClinicalGates(captured!.profile).dailyCaffeineCapMg, 200);
+        await expectLater(
+          controller.generate(trip.id, settings: const PlanSettings(useMelatonin: true)),
+          throwsA(isA<MelatoninContraindicatedError>()),
+        );
+      },
+    );
+
+    test('block clinical metadata is persisted and replayed in a prior plan', () async {
+      final trip = await makeTrip();
+      var calls = 0;
+      eng.PlanResult? seenPrior;
+      Future<eng.SegmentedPlanResult> metadataSolver(eng.SolverInput input) async {
+        calls++;
+        if (calls > 1) {
+          seenPrior = input.priorPlan;
+        }
+        final start = input.legs.first.depUtcMs;
+        final block = eng.ActionBlock(
+          startUtcMs: start,
+          endUtcMs: start + hourMs,
+          type: eng.ActionType.avoidLight,
+          contextEnv: eng.ContextEnv.groundDay,
+          guidanceCode: 'avoid_light',
+          targetLuxMin: 0,
+          targetLuxMax: 10,
+          eyewearMode: eng.EyewearMode.cat3Driving,
+          napTier: eng.NapTier.power15Min,
+        );
+        final checkpoint = eng.StateCheckpoint(
+          timestampUtcMs: start + hourMs,
+          predictedCbtminMs: start + 2 * hourMs,
+          state: const eng.EngineState(x: 0.5, xc: 0.1, n: 0.2, s: 0.4),
+        );
+        final plan = eng.PlanResult(
+          blocks: [block],
+          checkpoints: [checkpoint],
+          strategy: eng.Strategy.shiftAdvance,
+        );
+        final segment = eng.TripSegment(index: 0, type: eng.SegmentType.outbound, legs: input.legs);
+        return eng.SegmentedPlanResult(
+          segments: [eng.SegmentPlan(segment: segment, plan: plan)],
+          stitchedPlan: plan,
+        );
+      }
+
+      final controller = PlanController(
+        tripRepository: TripRepository(db),
+        profileRepository: ProfileRepository(db),
+        planRepository: PlanRepository(db),
+        airportRepository: AirportRepository(airportDb),
+        nowUtcMs: () => clockMs,
+        solve: metadataSolver,
+      );
+      final first = await controller.generate(trip.id);
+      final stored = (await PlanRepository(db).getPlanBlocks(first.plans.single.id)).single;
+      expect(stored.eyewearMode, 'CAT3_DRIVING');
+      expect(stored.napTier, 'POWER_15_MIN');
+      await controller.generate(trip.id);
+      final replayed = seenPrior!.blocks.firstWhere((b) => b.type == eng.ActionType.avoidLight);
+      expect(replayed.eyewearMode, eng.EyewearMode.cat3Driving);
+      expect(replayed.napTier, eng.NapTier.power15Min);
     });
 
     test('missing airport is a typed error with no partial plan', () async {
@@ -480,10 +649,10 @@ void main() {
         expect(inputs, hasLength(1));
         expect(inputs.single.priorPlan, isNull);
         expect(inputs.single.replanFromNow, isFalse);
-        expect(outcome.plans.single.engineVersion, 'circadian_engine-0.2.0');
+        expect(outcome.plans.single.engineVersion, 'circadian_engine-0.3.0');
         final snapshot =
             jsonDecode(outcome.plans.single.profileSnapshotJson) as Map<String, dynamic>;
-        expect(snapshot['engine_version'], 'circadian_engine-0.2.0');
+        expect(snapshot['engine_version'], 'circadian_engine-0.3.0');
         currents = await PlanRepository(db).getCurrentPlans(trip.id);
         expect(currents.single.id, outcome.plans.single.id);
         expect((await PlanRepository(db).getPlan(legacy.id))!.isCurrent, 0);
@@ -506,17 +675,39 @@ void main() {
       );
 
       final first = await controller.generate(trip.id);
-      expect(first.plans.single.engineVersion, 'circadian_engine-0.2.0');
+      expect(first.plans.single.engineVersion, 'circadian_engine-0.3.0');
       expect(inputs, hasLength(1));
       expect(inputs[0].priorPlan, isNull);
       expect(inputs[0].replanFromNow, isFalse);
 
       final second = await controller.generate(trip.id);
-      expect(second.plans.single.engineVersion, 'circadian_engine-0.2.0');
+      expect(second.plans.single.engineVersion, 'circadian_engine-0.3.0');
       expect(inputs, hasLength(2));
       expect(inputs[1].priorPlan, isNotNull);
       expect(inputs[1].priorPlan!.blocks, isNotEmpty);
       expect(inputs[1].replanFromNow, isTrue);
+    });
+
+    test('short-notice fresh plan regenerates without a false horizon mismatch', () async {
+      clockMs = depMs - 12 * hourMs;
+      final trip = await makeTrip();
+      final controller = makeController();
+      final first = await controller.generate(trip.id);
+      final firstStart = first.segmented.stitchedPlan.blocks
+          .where((b) => b.priority == 1)
+          .map((b) => b.startUtcMs)
+          .reduce((a, b) => a < b ? a : b);
+      final desired = depMs - 3 * 24 * hourMs;
+      expect(firstStart, greaterThan(desired));
+      expect(first.segmented.stitchedPlan.requestedHorizonStartUtcMs, desired);
+
+      clockMs = depMs - 11 * hourMs;
+      final second = await controller.generate(trip.id);
+      final replannedStart = second.segmented.stitchedPlan.blocks
+          .where((b) => b.priority == 1)
+          .map((b) => b.startUtcMs)
+          .reduce((a, b) => a < b ? a : b);
+      expect(replannedStart, firstStart);
     });
 
     test('DRAFT trip becomes UPCOMING on first generation', () async {
@@ -1089,6 +1280,328 @@ void main() {
       expect(RegExp(r'ends \d{2}:\d{2}$').hasMatch(line.data!), isTrue);
     });
 
+    testWidgets('clinical warning codes render as actionable clinical guidance', (tester) async {
+      clockMs = depMs - hourMs;
+      final trip = await makeTrip();
+      await seedPlan(
+        trip.id,
+        profileSnapshotJson: jsonEncode({
+          'clinical_warnings': ['NON_24_SPECIALIST_REFERRAL', 'MELATONIN_CONTRAINDICATED'],
+        }),
+        blocks: [blk(depMs, depMs + hourMs, 'NEUTRAL', 'GROUND_DAY', 'neutral')],
+      );
+      await pumpPlan(tester, trip);
+      expect(byId('clinical_warnings_banner'), findsOneWidget);
+      expect(find.textContaining('sleep specialist'), findsOneWidget);
+      expect(find.textContaining('Melatonin is suppressed'), findsOneWidget);
+      expect(find.textContaining('NON_24_SPECIALIST_REFERRAL'), findsNothing);
+    });
+
+    testWidgets('pregnancy profile suppresses old plan melatonin blocks and prompts regeneration', (
+      tester,
+    ) async {
+      clockMs = depMs - hourMs;
+      final trip = await makeTrip();
+      await seedPlan(
+        trip.id,
+        blocks: [
+          blk(
+            depMs,
+            depMs + 30 * Duration.millisecondsPerMinute,
+            'SEEK_LIGHT',
+            'GROUND_DAY',
+            'seek_light',
+          ),
+          BlockUpsert(
+            startUtcMs: depMs + hourMs,
+            endUtcMs: depMs + hourMs,
+            actionType: 'MELATONIN',
+            contextEnv: 'GROUND_DAY',
+            guidanceCode: 'melatonin',
+            priority: 2,
+            doseMgMin: 0.5,
+            doseMgMax: 0.5,
+          ),
+        ],
+      );
+      await ProfileRepository(db).upsert(
+        ProfileUpsert(
+          id: profile.id,
+          sleepStartMin: 1380,
+          sleepEndMin: 420,
+          chronotype: 'INTERMEDIATE',
+          ageYears: 30,
+          sex: 'FEMALE',
+          pregnantOrNursing: true,
+          melatoninConsentUtc: 123456,
+        ),
+      );
+      await pumpPlan(tester, trip);
+      expect(byId('melatonin_safety_override_banner'), findsOneWidget);
+      expect(find.textContaining('Melatonin withdrawn from this plan'), findsOneWidget);
+      await tapId(tester, 'plan_view_toggle_list');
+      expect(find.text('MELATONIN'), findsNothing);
+    });
+
+    testWidgets('existing plan downgrades seek-light and warns after bipolar profile edit', (
+      tester,
+    ) async {
+      clockMs = depMs - hourMs;
+      final trip = await makeTrip();
+      await seedPlan(
+        trip.id,
+        blocks: [blk(depMs, depMs + hourMs, 'SEEK_LIGHT', 'GROUND_DAY', 'seek_light')],
+      );
+      await ProfileRepository(db).upsert(
+        ProfileUpsert(
+          id: profile.id,
+          sleepStartMin: 1380,
+          sleepEndMin: 420,
+          chronotype: 'INTERMEDIATE',
+          ageYears: 30,
+          sex: 'FEMALE',
+          bipolarHistory: true,
+        ),
+      );
+      await pumpPlan(tester, trip);
+      expect(byId('light_safety_override_banner'), findsOneWidget);
+      expect(find.textContaining('Bipolar spectrum history'), findsOneWidget);
+      await tapId(tester, 'plan_view_toggle_list');
+      expect(find.text('SEEK_LIGHT'), findsNothing);
+    });
+
+    testWidgets(
+      'existing plan suppresses seek-light and shows referral when light perception off',
+      (tester) async {
+        clockMs = depMs - hourMs;
+        final trip = await makeTrip();
+        await seedPlan(
+          trip.id,
+          blocks: [blk(depMs, depMs + hourMs, 'SEEK_LIGHT', 'GROUND_DAY', 'seek_light')],
+        );
+        await ProfileRepository(db).upsert(
+          ProfileUpsert(
+            id: profile.id,
+            sleepStartMin: 1380,
+            sleepEndMin: 420,
+            chronotype: 'INTERMEDIATE',
+            ageYears: 30,
+            sex: 'FEMALE',
+            lightPerception: false,
+          ),
+        );
+        await pumpPlan(tester, trip);
+        expect(byId('light_safety_override_banner'), findsOneWidget);
+        expect(find.textContaining('sleep specialist'), findsOneWidget);
+        await tapId(tester, 'plan_view_toggle_list');
+        expect(find.text('SEEK_LIGHT'), findsNothing);
+      },
+    );
+
+    testWidgets('fresh bipolar plan keeps phase-delay seek-light without override banner', (
+      tester,
+    ) async {
+      clockMs = depMs - hourMs;
+      final trip = await makeTrip();
+      await seedPlan(
+        trip.id,
+        profileSnapshotJson: jsonEncode({
+          'profile': {
+            'clinical_screen': {'bipolar_history': true, 'light_perception': true},
+          },
+        }),
+        blocks: [blk(depMs, depMs + hourMs, 'SEEK_LIGHT', 'GROUND_DAY', 'seek_light')],
+      );
+      await ProfileRepository(db).upsert(
+        ProfileUpsert(
+          id: profile.id,
+          sleepStartMin: 1380,
+          sleepEndMin: 420,
+          chronotype: 'INTERMEDIATE',
+          ageYears: 30,
+          sex: 'FEMALE',
+          bipolarHistory: true,
+        ),
+      );
+      await pumpPlan(tester, trip);
+      expect(byId('light_safety_override_banner'), findsNothing);
+      expect(
+        tester
+            .widget<PlanVisual>(find.byType(PlanVisual))
+            .blocks
+            .where((b) => b.actionType == 'SEEK_LIGHT'),
+        isNotEmpty,
+      );
+    });
+
+    testWidgets('long interval caffeine block triggers pregnancy cap override', (tester) async {
+      clockMs = depMs - hourMs;
+      final trip = await makeTrip();
+      await seedPlan(
+        trip.id,
+        blocks: [
+          blk(depMs, depMs + hourMs, 'SEEK_LIGHT', 'GROUND_DAY', 'seek_light'),
+          BlockUpsert(
+            startUtcMs: depMs + hourMs,
+            endUtcMs: depMs + hourMs + 18 * hourMs,
+            actionType: 'CAFFEINE_OK',
+            contextEnv: 'GROUND_DAY',
+            guidanceCode: 'caffeine_ok',
+            priority: 2,
+            doseMgMin: 42,
+            doseMgMax: 42,
+          ),
+        ],
+      );
+      await ProfileRepository(db).upsert(
+        ProfileUpsert(
+          id: profile.id,
+          sleepStartMin: 1380,
+          sleepEndMin: 420,
+          chronotype: 'INTERMEDIATE',
+          ageYears: 30,
+          sex: 'FEMALE',
+          pregnantOrNursing: true,
+        ),
+      );
+      await pumpPlan(tester, trip);
+      expect(byId('caffeine_safety_override_banner'), findsOneWidget);
+      expect(
+        tester
+            .widget<PlanVisual>(find.byType(PlanVisual))
+            .blocks
+            .where((b) => b.actionType == 'CAFFEINE_OK'),
+        isEmpty,
+      );
+    });
+
+    testWidgets('existing plan suppresses over-cap caffeine blocks after pregnancy edit', (
+      tester,
+    ) async {
+      clockMs = depMs - hourMs;
+      final trip = await makeTrip();
+      await seedPlan(
+        trip.id,
+        blocks: [
+          blk(
+            depMs,
+            depMs + 15 * Duration.millisecondsPerMinute,
+            'SEEK_LIGHT',
+            'GROUND_DAY',
+            'seek_light',
+          ),
+          for (var i = 0; i < 6; i++)
+            BlockUpsert(
+              startUtcMs: depMs + (1 + 2 * i) * hourMs,
+              endUtcMs: depMs + (1 + 2 * i) * hourMs + 15 * Duration.millisecondsPerMinute,
+              actionType: 'CAFFEINE_OK',
+              contextEnv: 'GROUND_DAY',
+              guidanceCode: 'caffeine_ok',
+              priority: 2,
+              doseMgMin: 42,
+              doseMgMax: 42,
+            ),
+        ],
+      );
+      await ProfileRepository(db).upsert(
+        ProfileUpsert(
+          id: profile.id,
+          sleepStartMin: 1380,
+          sleepEndMin: 420,
+          chronotype: 'INTERMEDIATE',
+          ageYears: 30,
+          sex: 'FEMALE',
+          pregnantOrNursing: true,
+        ),
+      );
+      await pumpPlan(tester, trip);
+      expect(byId('caffeine_safety_override_banner'), findsOneWidget);
+      expect(find.byType(PlanVisual), findsOneWidget);
+      // Caffeine overlay markers are removed from the visible plan.
+      expect(
+        tester
+            .widget<PlanVisual>(find.byType(PlanVisual))
+            .blocks
+            .where((b) => b.actionType == 'CAFFEINE_OK'),
+        isEmpty,
+      );
+    });
+
+    testWidgets('light-restricted users get clinician-safe seek-light guidance', (tester) async {
+      final block = ActionBlock(
+        id: 'seek-meta',
+        planId: 'p1',
+        startUtcMs: depMs,
+        endUtcMs: depMs + 30 * Duration.millisecondsPerMinute,
+        actionType: 'SEEK_LIGHT',
+        priority: 1,
+        contextEnv: 'GROUND_DAY',
+        guidanceCode: 'seek_light',
+        targetLuxMin: 250,
+        targetLuxMax: 500,
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            home: Scaffold(body: BlockDetailSheet(block: block, lightRestricted: true)),
+          ),
+        ),
+      );
+      await pumpUntilFound(tester, find.textContaining('Do not seek outdoor daylight'));
+      expect(find.textContaining('UV-protective eyewear'), findsWidgets);
+      expect(find.textContaining('Leave sunglasses off'), findsNothing);
+    });
+
+    testWidgets('block detail surfaces eyewear, melatonin mode, and nap tier metadata', (
+      tester,
+    ) async {
+      final melBlock = ActionBlock(
+        id: 'mel-meta',
+        planId: 'p1',
+        startUtcMs: depMs,
+        endUtcMs: depMs,
+        actionType: 'MELATONIN',
+        priority: 2,
+        contextEnv: 'GROUND_NIGHT',
+        guidanceCode: 'melatonin',
+        doseMgMin: 0.5,
+        doseMgMax: 0.5,
+        eyewearMode: 'AMBER_INDOOR_530NM',
+        melatoninMode: 'CHRONOBIOTIC',
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            home: Scaffold(body: BlockDetailSheet(block: melBlock)),
+          ),
+        ),
+      );
+      await pumpUntilFound(tester, find.textContaining('Melatonin'));
+      expect(find.textContaining('Melatonin mode: Chronobiotic'), findsOneWidget);
+      expect(find.textContaining('Eyewear: Amber indoor'), findsOneWidget);
+
+      final napBlock = ActionBlock(
+        id: 'nap-meta',
+        planId: 'p1',
+        startUtcMs: depMs,
+        endUtcMs: depMs + 75 * Duration.millisecondsPerMinute,
+        actionType: 'NAP',
+        priority: 1,
+        contextEnv: 'GROUND_DAY',
+        guidanceCode: 'nap',
+        napTier: 'RECOVERY_75_MIN',
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            home: Scaffold(body: BlockDetailSheet(block: napBlock)),
+          ),
+        ),
+      );
+      await pumpUntilFound(tester, find.textContaining('Nap tier'));
+      expect(find.textContaining('Nap tier: Recovery (75 min)'), findsOneWidget);
+    });
+
     testWidgets('non-SLEEP detail keeps no sleep duration line or FR-10 fallback', (tester) async {
       clockMs = depMs - hourMs;
       final trip = await makeTrip();
@@ -1361,7 +1874,7 @@ void main() {
       expect(find.textContaining('older engine'), findsNothing);
     });
 
-    testWidgets('legacy plan regeneration routes through fresh confirmation and persists 0.2.0', (
+    testWidgets('legacy plan regeneration routes through fresh confirmation and persists 0.3.0', (
       tester,
     ) async {
       clockMs = depMs - 12 * hourMs;
@@ -1391,7 +1904,7 @@ void main() {
       await tapId(tester, 'disruption_regenerate_fresh');
       currents = await PlanRepository(db).getCurrentPlans(trip.id);
       expect(currents.single.id, isNot(seeded.id));
-      expect(currents.single.engineVersion, 'circadian_engine-0.2.0');
+      expect(currents.single.engineVersion, 'circadian_engine-0.3.0');
     });
 
     testWidgets('ACTIVE status alone triggers the regenerate dialog (I1)', (tester) async {

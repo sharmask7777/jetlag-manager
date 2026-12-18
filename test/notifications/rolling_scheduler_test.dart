@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:drift/drift.dart' show OrderingTerm;
 import 'package:flutter_test/flutter_test.dart';
@@ -190,6 +191,7 @@ void main() {
     String planId,
     List<BlockUpsert> blocks, {
     String segmentType = 'OUTBOUND',
+    String profileSnapshotJson = '{}',
   }) {
     final start = blocks.first.startUtcMs;
     final end = blocks.map((b) => b.endUtcMs).reduce((a, b) => a > b ? a : b);
@@ -200,7 +202,7 @@ void main() {
         segmentType: segmentType,
         strategy: 'SHIFT_ADVANCE',
         engineVersion: 'test-engine',
-        profileSnapshotJson: '{}',
+        profileSnapshotJson: profileSnapshotJson,
         horizonStartUtcMs: start,
         horizonEndUtcMs: end,
       ),
@@ -368,6 +370,126 @@ void main() {
     expect(result.exactAlarmsDenied, isTrue);
     expect(scheduler.exactAlarmsDenied, isTrue);
     expect(gateway.scheduled.single.exact, isFalse);
+  });
+
+  test('pregnancy profile suppresses melatonin notifications from an existing plan', () async {
+    await seedPlan('plan-1', [
+      blk('m', t0 + _hourMs, t0 + _hourMs, 'MELATONIN', priority: 2),
+      blk('s', t0 + 2 * _hourMs, t0 + 2 * _hourMs + 30 * _minuteMs, 'SEEK_LIGHT'),
+    ]);
+    await ProfileRepository(db).upsert(
+      const ProfileUpsert(
+        id: 'profile-1',
+        sleepStartMin: 1380,
+        sleepEndMin: 420,
+        chronotype: 'INTERMEDIATE',
+        ageYears: 30,
+        sex: 'FEMALE',
+        pregnantOrNursing: true,
+      ),
+    );
+    await scheduler.reconcileQueue();
+    expect(gateway.scheduled.any((entry) => entry.title == 'Melatonin'), isFalse);
+    expect(gateway.scheduled, isNotEmpty);
+  });
+
+  test('caregiver warning for retinal/photosensitive profile rewrites seek-light copy', () async {
+    await seedPlan('plan-1', [blk('s', t0 + _hourMs, t0 + _hourMs + 30 * _minuteMs, 'SEEK_LIGHT')]);
+    await ProfileRepository(db).upsert(
+      const ProfileUpsert(
+        id: 'profile-1',
+        sleepStartMin: 1380,
+        sleepEndMin: 420,
+        chronotype: 'INTERMEDIATE',
+        ageYears: 30,
+        sex: 'FEMALE',
+        retinalDisease: true,
+      ),
+    );
+    await scheduler.reconcileQueue();
+    final notification = gateway.scheduled.single;
+    expect(notification.title, 'Capped light only');
+    expect(notification.body, contains('avoid direct outdoor sun'));
+  });
+
+  test(
+    'profile safety edit after scheduling rewrites seek-light copy and cancels melatonin',
+    () async {
+      await seedPlan('plan-1', [
+        blk('s', t0 + _hourMs, t0 + _hourMs + 30 * _minuteMs, 'SEEK_LIGHT'),
+        blk('m', t0 + 2 * _hourMs, t0 + 2 * _hourMs, 'MELATONIN', priority: 2),
+      ]);
+      await scheduler.reconcileQueue();
+      expect(gateway.scheduled.map((entry) => entry.title), contains('Seek light'));
+      expect(gateway.scheduled.map((entry) => entry.title), contains('Melatonin'));
+      final ids = {for (final entry in gateway.scheduled) entry.title: entry.id};
+
+      // Same scheduler instance: safety copy change must reschedule in place;
+      // contraindicated melatonin must be canceled.
+      await ProfileRepository(db).upsert(
+        const ProfileUpsert(
+          id: 'profile-1',
+          sleepStartMin: 1380,
+          sleepEndMin: 420,
+          chronotype: 'INTERMEDIATE',
+          ageYears: 30,
+          sex: 'FEMALE',
+          retinalDisease: true,
+          pregnantOrNursing: true,
+        ),
+      );
+      await scheduler.reconcileQueue();
+      expect(gateway.scheduled.map((entry) => entry.title), isNot(contains('Seek light')));
+      expect(gateway.scheduled.map((entry) => entry.title), contains('Capped light only'));
+      expect(gateway.scheduled.map((entry) => entry.title), isNot(contains('Melatonin')));
+      expect(gateway.canceled, contains(ids['Seek light']));
+      expect(gateway.canceled, contains(ids['Melatonin']));
+    },
+  );
+
+  test('bipolar profile suppresses seek-light notifications from an existing plan', () async {
+    await seedPlan('plan-1', [blk('s', t0 + _hourMs, t0 + _hourMs + 30 * _minuteMs, 'SEEK_LIGHT')]);
+    await scheduler.reconcileQueue();
+    expect(gateway.scheduled, hasLength(1));
+    await ProfileRepository(db).upsert(
+      const ProfileUpsert(
+        id: 'profile-1',
+        sleepStartMin: 1380,
+        sleepEndMin: 420,
+        chronotype: 'INTERMEDIATE',
+        ageYears: 30,
+        sex: 'FEMALE',
+        bipolarHistory: true,
+      ),
+    );
+    await scheduler.reconcileQueue();
+    expect(gateway.scheduled, isEmpty);
+  });
+
+  test('fresh bipolar plan keeps allowed phase-delay seek-light notifications', () async {
+    await seedPlan(
+      'plan-1',
+      [blk('s', t0 + _hourMs, t0 + _hourMs + 30 * _minuteMs, 'SEEK_LIGHT')],
+      profileSnapshotJson: jsonEncode({
+        'profile': {
+          'clinical_screen': {'bipolar_history': true, 'light_perception': true},
+        },
+      }),
+    );
+    await ProfileRepository(db).upsert(
+      const ProfileUpsert(
+        id: 'profile-1',
+        sleepStartMin: 1380,
+        sleepEndMin: 420,
+        chronotype: 'INTERMEDIATE',
+        ageYears: 30,
+        sex: 'FEMALE',
+        bipolarHistory: true,
+      ),
+    );
+    await scheduler.reconcileQueue();
+    expect(gateway.scheduled, hasLength(1));
+    expect(gateway.scheduled.single.title, 'Seek light');
   });
 
   test('reconcile is idempotent: identical desired set cancels/schedules nothing', () async {

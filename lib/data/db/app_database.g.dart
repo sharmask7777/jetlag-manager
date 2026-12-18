@@ -81,10 +81,166 @@ class $UserProfilesTable extends UserProfiles with TableInfo<$UserProfilesTable,
     'caffeine_metabolism',
     aliasedName,
     false,
-    check: () => caffeineMetabolism.isIn(const ['FAST', 'NORMAL', 'SLOW']),
+    check: () =>
+        caffeineMetabolism.isIn(const ['FAST', 'NORMAL', 'SLOW', 'CYP1A2_INHIBITED', 'PREGNANCY']),
     type: DriftSqlType.string,
     requiredDuringInsert: false,
     defaultValue: const Constant('NORMAL'),
+  );
+  static const VerificationMeta _workSleepStartMinMeta = const VerificationMeta(
+    'workSleepStartMin',
+  );
+  @override
+  late final GeneratedColumn<int> workSleepStartMin = GeneratedColumn<int>(
+    'work_sleep_start_min',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _workSleepEndMinMeta = const VerificationMeta('workSleepEndMin');
+  @override
+  late final GeneratedColumn<int> workSleepEndMin = GeneratedColumn<int>(
+    'work_sleep_end_min',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _freeSleepStartMinMeta = const VerificationMeta(
+    'freeSleepStartMin',
+  );
+  @override
+  late final GeneratedColumn<int> freeSleepStartMin = GeneratedColumn<int>(
+    'free_sleep_start_min',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _freeSleepEndMinMeta = const VerificationMeta('freeSleepEndMin');
+  @override
+  late final GeneratedColumn<int> freeSleepEndMin = GeneratedColumn<int>(
+    'free_sleep_end_min',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _meqScoreMeta = const VerificationMeta('meqScore');
+  @override
+  late final GeneratedColumn<int> meqScore = GeneratedColumn<int>(
+    'meq_score',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _bodyWeightKgMeta = const VerificationMeta('bodyWeightKg');
+  @override
+  late final GeneratedColumn<double> bodyWeightKg = GeneratedColumn<double>(
+    'body_weight_kg',
+    aliasedName,
+    false,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(70),
+  );
+  static const VerificationMeta _habitualCaffeineMgMeta = const VerificationMeta(
+    'habitualCaffeineMg',
+  );
+  @override
+  late final GeneratedColumn<double> habitualCaffeineMg = GeneratedColumn<double>(
+    'habitual_caffeine_mg',
+    aliasedName,
+    false,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _bipolarHistoryMeta = const VerificationMeta('bipolarHistory');
+  @override
+  late final GeneratedColumn<int> bipolarHistory = GeneratedColumn<int>(
+    'bipolar_history',
+    aliasedName,
+    false,
+    check: () => bipolarHistory.isIn(const [0, 1]),
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _retinalDiseaseMeta = const VerificationMeta('retinalDisease');
+  @override
+  late final GeneratedColumn<int> retinalDisease = GeneratedColumn<int>(
+    'retinal_disease',
+    aliasedName,
+    false,
+    check: () => retinalDisease.isIn(const [0, 1]),
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _photosensitizingMedsMeta = const VerificationMeta(
+    'photosensitizingMeds',
+  );
+  @override
+  late final GeneratedColumn<int> photosensitizingMeds = GeneratedColumn<int>(
+    'photosensitizing_meds',
+    aliasedName,
+    false,
+    check: () => photosensitizingMeds.isIn(const [0, 1]),
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _melatoninContraindicationsJsonMeta = const VerificationMeta(
+    'melatoninContraindicationsJson',
+  );
+  @override
+  late final GeneratedColumn<String> melatoninContraindicationsJson = GeneratedColumn<String>(
+    'melatonin_contraindications_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('[]'),
+  );
+  static const VerificationMeta _lightPerceptionMeta = const VerificationMeta('lightPerception');
+  @override
+  late final GeneratedColumn<int> lightPerception = GeneratedColumn<int>(
+    'light_perception',
+    aliasedName,
+    false,
+    check: () => lightPerception.isIn(const [0, 1]),
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(1),
+  );
+  static const VerificationMeta _caffeineSensitiveMeta = const VerificationMeta(
+    'caffeineSensitive',
+  );
+  @override
+  late final GeneratedColumn<int> caffeineSensitive = GeneratedColumn<int>(
+    'caffeine_sensitive',
+    aliasedName,
+    false,
+    check: () => caffeineSensitive.isIn(const [0, 1]),
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _pregnantOrNursingMeta = const VerificationMeta(
+    'pregnantOrNursing',
+  );
+  @override
+  late final GeneratedColumn<int> pregnantOrNursing = GeneratedColumn<int>(
+    'pregnant_or_nursing',
+    aliasedName,
+    false,
+    check: () => pregnantOrNursing.isIn(const [0, 1]),
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
   );
   static const VerificationMeta _defaultUseMelatoninMeta = const VerificationMeta(
     'defaultUseMelatonin',
@@ -186,6 +342,20 @@ class $UserProfilesTable extends UserProfiles with TableInfo<$UserProfilesTable,
     ageYears,
     sex,
     caffeineMetabolism,
+    workSleepStartMin,
+    workSleepEndMin,
+    freeSleepStartMin,
+    freeSleepEndMin,
+    meqScore,
+    bodyWeightKg,
+    habitualCaffeineMg,
+    bipolarHistory,
+    retinalDisease,
+    photosensitizingMeds,
+    melatoninContraindicationsJson,
+    lightPerception,
+    caffeineSensitive,
+    pregnantOrNursing,
     defaultUseMelatonin,
     melatoninConsentUtc,
     defaultUseCaffeine,
@@ -255,6 +425,111 @@ class $UserProfilesTable extends UserProfiles with TableInfo<$UserProfilesTable,
         caffeineMetabolism.isAcceptableOrUnknown(
           data['caffeine_metabolism']!,
           _caffeineMetabolismMeta,
+        ),
+      );
+    }
+    if (data.containsKey('work_sleep_start_min')) {
+      context.handle(
+        _workSleepStartMinMeta,
+        workSleepStartMin.isAcceptableOrUnknown(
+          data['work_sleep_start_min']!,
+          _workSleepStartMinMeta,
+        ),
+      );
+    }
+    if (data.containsKey('work_sleep_end_min')) {
+      context.handle(
+        _workSleepEndMinMeta,
+        workSleepEndMin.isAcceptableOrUnknown(data['work_sleep_end_min']!, _workSleepEndMinMeta),
+      );
+    }
+    if (data.containsKey('free_sleep_start_min')) {
+      context.handle(
+        _freeSleepStartMinMeta,
+        freeSleepStartMin.isAcceptableOrUnknown(
+          data['free_sleep_start_min']!,
+          _freeSleepStartMinMeta,
+        ),
+      );
+    }
+    if (data.containsKey('free_sleep_end_min')) {
+      context.handle(
+        _freeSleepEndMinMeta,
+        freeSleepEndMin.isAcceptableOrUnknown(data['free_sleep_end_min']!, _freeSleepEndMinMeta),
+      );
+    }
+    if (data.containsKey('meq_score')) {
+      context.handle(
+        _meqScoreMeta,
+        meqScore.isAcceptableOrUnknown(data['meq_score']!, _meqScoreMeta),
+      );
+    }
+    if (data.containsKey('body_weight_kg')) {
+      context.handle(
+        _bodyWeightKgMeta,
+        bodyWeightKg.isAcceptableOrUnknown(data['body_weight_kg']!, _bodyWeightKgMeta),
+      );
+    }
+    if (data.containsKey('habitual_caffeine_mg')) {
+      context.handle(
+        _habitualCaffeineMgMeta,
+        habitualCaffeineMg.isAcceptableOrUnknown(
+          data['habitual_caffeine_mg']!,
+          _habitualCaffeineMgMeta,
+        ),
+      );
+    }
+    if (data.containsKey('bipolar_history')) {
+      context.handle(
+        _bipolarHistoryMeta,
+        bipolarHistory.isAcceptableOrUnknown(data['bipolar_history']!, _bipolarHistoryMeta),
+      );
+    }
+    if (data.containsKey('retinal_disease')) {
+      context.handle(
+        _retinalDiseaseMeta,
+        retinalDisease.isAcceptableOrUnknown(data['retinal_disease']!, _retinalDiseaseMeta),
+      );
+    }
+    if (data.containsKey('photosensitizing_meds')) {
+      context.handle(
+        _photosensitizingMedsMeta,
+        photosensitizingMeds.isAcceptableOrUnknown(
+          data['photosensitizing_meds']!,
+          _photosensitizingMedsMeta,
+        ),
+      );
+    }
+    if (data.containsKey('melatonin_contraindications_json')) {
+      context.handle(
+        _melatoninContraindicationsJsonMeta,
+        melatoninContraindicationsJson.isAcceptableOrUnknown(
+          data['melatonin_contraindications_json']!,
+          _melatoninContraindicationsJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('light_perception')) {
+      context.handle(
+        _lightPerceptionMeta,
+        lightPerception.isAcceptableOrUnknown(data['light_perception']!, _lightPerceptionMeta),
+      );
+    }
+    if (data.containsKey('caffeine_sensitive')) {
+      context.handle(
+        _caffeineSensitiveMeta,
+        caffeineSensitive.isAcceptableOrUnknown(
+          data['caffeine_sensitive']!,
+          _caffeineSensitiveMeta,
+        ),
+      );
+    }
+    if (data.containsKey('pregnant_or_nursing')) {
+      context.handle(
+        _pregnantOrNursingMeta,
+        pregnantOrNursing.isAcceptableOrUnknown(
+          data['pregnant_or_nursing']!,
+          _pregnantOrNursingMeta,
         ),
       );
     }
@@ -351,6 +626,62 @@ class $UserProfilesTable extends UserProfiles with TableInfo<$UserProfilesTable,
         DriftSqlType.string,
         data['${effectivePrefix}caffeine_metabolism'],
       )!,
+      workSleepStartMin: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}work_sleep_start_min'],
+      ),
+      workSleepEndMin: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}work_sleep_end_min'],
+      ),
+      freeSleepStartMin: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}free_sleep_start_min'],
+      ),
+      freeSleepEndMin: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}free_sleep_end_min'],
+      ),
+      meqScore: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}meq_score'],
+      ),
+      bodyWeightKg: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}body_weight_kg'],
+      )!,
+      habitualCaffeineMg: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}habitual_caffeine_mg'],
+      )!,
+      bipolarHistory: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}bipolar_history'],
+      )!,
+      retinalDisease: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}retinal_disease'],
+      )!,
+      photosensitizingMeds: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}photosensitizing_meds'],
+      )!,
+      melatoninContraindicationsJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}melatonin_contraindications_json'],
+      )!,
+      lightPerception: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}light_perception'],
+      )!,
+      caffeineSensitive: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}caffeine_sensitive'],
+      )!,
+      pregnantOrNursing: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}pregnant_or_nursing'],
+      )!,
       defaultUseMelatonin: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}default_use_melatonin'],
@@ -400,6 +731,23 @@ class UserProfile extends DataClass implements Insertable<UserProfile> {
   final int ageYears;
   final String sex;
   final String caffeineMetabolism;
+  final int? workSleepStartMin;
+  final int? workSleepEndMin;
+  final int? freeSleepStartMin;
+  final int? freeSleepEndMin;
+  final int? meqScore;
+  final double bodyWeightKg;
+  final double habitualCaffeineMg;
+  final int bipolarHistory;
+  final int retinalDisease;
+  final int photosensitizingMeds;
+  final String melatoninContraindicationsJson;
+  final int lightPerception;
+  final int caffeineSensitive;
+
+  /// Explicit pregnancy/lactation safety flag (independent of caffeine
+  /// metabolism phenotype): suppresses melatonin and caps caffeine at 200 mg.
+  final int pregnantOrNursing;
   final int defaultUseMelatonin;
 
   /// Epoch ms when melatonin contraindications were acknowledged; NULL until then.
@@ -418,6 +766,20 @@ class UserProfile extends DataClass implements Insertable<UserProfile> {
     required this.ageYears,
     required this.sex,
     required this.caffeineMetabolism,
+    this.workSleepStartMin,
+    this.workSleepEndMin,
+    this.freeSleepStartMin,
+    this.freeSleepEndMin,
+    this.meqScore,
+    required this.bodyWeightKg,
+    required this.habitualCaffeineMg,
+    required this.bipolarHistory,
+    required this.retinalDisease,
+    required this.photosensitizingMeds,
+    required this.melatoninContraindicationsJson,
+    required this.lightPerception,
+    required this.caffeineSensitive,
+    required this.pregnantOrNursing,
     required this.defaultUseMelatonin,
     this.melatoninConsentUtc,
     required this.defaultUseCaffeine,
@@ -437,6 +799,30 @@ class UserProfile extends DataClass implements Insertable<UserProfile> {
     map['age_years'] = Variable<int>(ageYears);
     map['sex'] = Variable<String>(sex);
     map['caffeine_metabolism'] = Variable<String>(caffeineMetabolism);
+    if (!nullToAbsent || workSleepStartMin != null) {
+      map['work_sleep_start_min'] = Variable<int>(workSleepStartMin);
+    }
+    if (!nullToAbsent || workSleepEndMin != null) {
+      map['work_sleep_end_min'] = Variable<int>(workSleepEndMin);
+    }
+    if (!nullToAbsent || freeSleepStartMin != null) {
+      map['free_sleep_start_min'] = Variable<int>(freeSleepStartMin);
+    }
+    if (!nullToAbsent || freeSleepEndMin != null) {
+      map['free_sleep_end_min'] = Variable<int>(freeSleepEndMin);
+    }
+    if (!nullToAbsent || meqScore != null) {
+      map['meq_score'] = Variable<int>(meqScore);
+    }
+    map['body_weight_kg'] = Variable<double>(bodyWeightKg);
+    map['habitual_caffeine_mg'] = Variable<double>(habitualCaffeineMg);
+    map['bipolar_history'] = Variable<int>(bipolarHistory);
+    map['retinal_disease'] = Variable<int>(retinalDisease);
+    map['photosensitizing_meds'] = Variable<int>(photosensitizingMeds);
+    map['melatonin_contraindications_json'] = Variable<String>(melatoninContraindicationsJson);
+    map['light_perception'] = Variable<int>(lightPerception);
+    map['caffeine_sensitive'] = Variable<int>(caffeineSensitive);
+    map['pregnant_or_nursing'] = Variable<int>(pregnantOrNursing);
     map['default_use_melatonin'] = Variable<int>(defaultUseMelatonin);
     if (!nullToAbsent || melatoninConsentUtc != null) {
       map['melatonin_consent_utc'] = Variable<int>(melatoninConsentUtc);
@@ -459,6 +845,28 @@ class UserProfile extends DataClass implements Insertable<UserProfile> {
       ageYears: Value(ageYears),
       sex: Value(sex),
       caffeineMetabolism: Value(caffeineMetabolism),
+      workSleepStartMin: workSleepStartMin == null && nullToAbsent
+          ? const Value.absent()
+          : Value(workSleepStartMin),
+      workSleepEndMin: workSleepEndMin == null && nullToAbsent
+          ? const Value.absent()
+          : Value(workSleepEndMin),
+      freeSleepStartMin: freeSleepStartMin == null && nullToAbsent
+          ? const Value.absent()
+          : Value(freeSleepStartMin),
+      freeSleepEndMin: freeSleepEndMin == null && nullToAbsent
+          ? const Value.absent()
+          : Value(freeSleepEndMin),
+      meqScore: meqScore == null && nullToAbsent ? const Value.absent() : Value(meqScore),
+      bodyWeightKg: Value(bodyWeightKg),
+      habitualCaffeineMg: Value(habitualCaffeineMg),
+      bipolarHistory: Value(bipolarHistory),
+      retinalDisease: Value(retinalDisease),
+      photosensitizingMeds: Value(photosensitizingMeds),
+      melatoninContraindicationsJson: Value(melatoninContraindicationsJson),
+      lightPerception: Value(lightPerception),
+      caffeineSensitive: Value(caffeineSensitive),
+      pregnantOrNursing: Value(pregnantOrNursing),
       defaultUseMelatonin: Value(defaultUseMelatonin),
       melatoninConsentUtc: melatoninConsentUtc == null && nullToAbsent
           ? const Value.absent()
@@ -482,6 +890,22 @@ class UserProfile extends DataClass implements Insertable<UserProfile> {
       ageYears: serializer.fromJson<int>(json['ageYears']),
       sex: serializer.fromJson<String>(json['sex']),
       caffeineMetabolism: serializer.fromJson<String>(json['caffeineMetabolism']),
+      workSleepStartMin: serializer.fromJson<int?>(json['workSleepStartMin']),
+      workSleepEndMin: serializer.fromJson<int?>(json['workSleepEndMin']),
+      freeSleepStartMin: serializer.fromJson<int?>(json['freeSleepStartMin']),
+      freeSleepEndMin: serializer.fromJson<int?>(json['freeSleepEndMin']),
+      meqScore: serializer.fromJson<int?>(json['meqScore']),
+      bodyWeightKg: serializer.fromJson<double>(json['bodyWeightKg']),
+      habitualCaffeineMg: serializer.fromJson<double>(json['habitualCaffeineMg']),
+      bipolarHistory: serializer.fromJson<int>(json['bipolarHistory']),
+      retinalDisease: serializer.fromJson<int>(json['retinalDisease']),
+      photosensitizingMeds: serializer.fromJson<int>(json['photosensitizingMeds']),
+      melatoninContraindicationsJson: serializer.fromJson<String>(
+        json['melatoninContraindicationsJson'],
+      ),
+      lightPerception: serializer.fromJson<int>(json['lightPerception']),
+      caffeineSensitive: serializer.fromJson<int>(json['caffeineSensitive']),
+      pregnantOrNursing: serializer.fromJson<int>(json['pregnantOrNursing']),
       defaultUseMelatonin: serializer.fromJson<int>(json['defaultUseMelatonin']),
       melatoninConsentUtc: serializer.fromJson<int?>(json['melatoninConsentUtc']),
       defaultUseCaffeine: serializer.fromJson<int>(json['defaultUseCaffeine']),
@@ -503,6 +927,20 @@ class UserProfile extends DataClass implements Insertable<UserProfile> {
       'ageYears': serializer.toJson<int>(ageYears),
       'sex': serializer.toJson<String>(sex),
       'caffeineMetabolism': serializer.toJson<String>(caffeineMetabolism),
+      'workSleepStartMin': serializer.toJson<int?>(workSleepStartMin),
+      'workSleepEndMin': serializer.toJson<int?>(workSleepEndMin),
+      'freeSleepStartMin': serializer.toJson<int?>(freeSleepStartMin),
+      'freeSleepEndMin': serializer.toJson<int?>(freeSleepEndMin),
+      'meqScore': serializer.toJson<int?>(meqScore),
+      'bodyWeightKg': serializer.toJson<double>(bodyWeightKg),
+      'habitualCaffeineMg': serializer.toJson<double>(habitualCaffeineMg),
+      'bipolarHistory': serializer.toJson<int>(bipolarHistory),
+      'retinalDisease': serializer.toJson<int>(retinalDisease),
+      'photosensitizingMeds': serializer.toJson<int>(photosensitizingMeds),
+      'melatoninContraindicationsJson': serializer.toJson<String>(melatoninContraindicationsJson),
+      'lightPerception': serializer.toJson<int>(lightPerception),
+      'caffeineSensitive': serializer.toJson<int>(caffeineSensitive),
+      'pregnantOrNursing': serializer.toJson<int>(pregnantOrNursing),
       'defaultUseMelatonin': serializer.toJson<int>(defaultUseMelatonin),
       'melatoninConsentUtc': serializer.toJson<int?>(melatoninConsentUtc),
       'defaultUseCaffeine': serializer.toJson<int>(defaultUseCaffeine),
@@ -522,6 +960,20 @@ class UserProfile extends DataClass implements Insertable<UserProfile> {
     int? ageYears,
     String? sex,
     String? caffeineMetabolism,
+    Value<int?> workSleepStartMin = const Value.absent(),
+    Value<int?> workSleepEndMin = const Value.absent(),
+    Value<int?> freeSleepStartMin = const Value.absent(),
+    Value<int?> freeSleepEndMin = const Value.absent(),
+    Value<int?> meqScore = const Value.absent(),
+    double? bodyWeightKg,
+    double? habitualCaffeineMg,
+    int? bipolarHistory,
+    int? retinalDisease,
+    int? photosensitizingMeds,
+    String? melatoninContraindicationsJson,
+    int? lightPerception,
+    int? caffeineSensitive,
+    int? pregnantOrNursing,
     int? defaultUseMelatonin,
     Value<int?> melatoninConsentUtc = const Value.absent(),
     int? defaultUseCaffeine,
@@ -538,6 +990,21 @@ class UserProfile extends DataClass implements Insertable<UserProfile> {
     ageYears: ageYears ?? this.ageYears,
     sex: sex ?? this.sex,
     caffeineMetabolism: caffeineMetabolism ?? this.caffeineMetabolism,
+    workSleepStartMin: workSleepStartMin.present ? workSleepStartMin.value : this.workSleepStartMin,
+    workSleepEndMin: workSleepEndMin.present ? workSleepEndMin.value : this.workSleepEndMin,
+    freeSleepStartMin: freeSleepStartMin.present ? freeSleepStartMin.value : this.freeSleepStartMin,
+    freeSleepEndMin: freeSleepEndMin.present ? freeSleepEndMin.value : this.freeSleepEndMin,
+    meqScore: meqScore.present ? meqScore.value : this.meqScore,
+    bodyWeightKg: bodyWeightKg ?? this.bodyWeightKg,
+    habitualCaffeineMg: habitualCaffeineMg ?? this.habitualCaffeineMg,
+    bipolarHistory: bipolarHistory ?? this.bipolarHistory,
+    retinalDisease: retinalDisease ?? this.retinalDisease,
+    photosensitizingMeds: photosensitizingMeds ?? this.photosensitizingMeds,
+    melatoninContraindicationsJson:
+        melatoninContraindicationsJson ?? this.melatoninContraindicationsJson,
+    lightPerception: lightPerception ?? this.lightPerception,
+    caffeineSensitive: caffeineSensitive ?? this.caffeineSensitive,
+    pregnantOrNursing: pregnantOrNursing ?? this.pregnantOrNursing,
     defaultUseMelatonin: defaultUseMelatonin ?? this.defaultUseMelatonin,
     melatoninConsentUtc: melatoninConsentUtc.present
         ? melatoninConsentUtc.value
@@ -560,6 +1027,40 @@ class UserProfile extends DataClass implements Insertable<UserProfile> {
       caffeineMetabolism: data.caffeineMetabolism.present
           ? data.caffeineMetabolism.value
           : this.caffeineMetabolism,
+      workSleepStartMin: data.workSleepStartMin.present
+          ? data.workSleepStartMin.value
+          : this.workSleepStartMin,
+      workSleepEndMin: data.workSleepEndMin.present
+          ? data.workSleepEndMin.value
+          : this.workSleepEndMin,
+      freeSleepStartMin: data.freeSleepStartMin.present
+          ? data.freeSleepStartMin.value
+          : this.freeSleepStartMin,
+      freeSleepEndMin: data.freeSleepEndMin.present
+          ? data.freeSleepEndMin.value
+          : this.freeSleepEndMin,
+      meqScore: data.meqScore.present ? data.meqScore.value : this.meqScore,
+      bodyWeightKg: data.bodyWeightKg.present ? data.bodyWeightKg.value : this.bodyWeightKg,
+      habitualCaffeineMg: data.habitualCaffeineMg.present
+          ? data.habitualCaffeineMg.value
+          : this.habitualCaffeineMg,
+      bipolarHistory: data.bipolarHistory.present ? data.bipolarHistory.value : this.bipolarHistory,
+      retinalDisease: data.retinalDisease.present ? data.retinalDisease.value : this.retinalDisease,
+      photosensitizingMeds: data.photosensitizingMeds.present
+          ? data.photosensitizingMeds.value
+          : this.photosensitizingMeds,
+      melatoninContraindicationsJson: data.melatoninContraindicationsJson.present
+          ? data.melatoninContraindicationsJson.value
+          : this.melatoninContraindicationsJson,
+      lightPerception: data.lightPerception.present
+          ? data.lightPerception.value
+          : this.lightPerception,
+      caffeineSensitive: data.caffeineSensitive.present
+          ? data.caffeineSensitive.value
+          : this.caffeineSensitive,
+      pregnantOrNursing: data.pregnantOrNursing.present
+          ? data.pregnantOrNursing.value
+          : this.pregnantOrNursing,
       defaultUseMelatonin: data.defaultUseMelatonin.present
           ? data.defaultUseMelatonin.value
           : this.defaultUseMelatonin,
@@ -589,6 +1090,20 @@ class UserProfile extends DataClass implements Insertable<UserProfile> {
           ..write('ageYears: $ageYears, ')
           ..write('sex: $sex, ')
           ..write('caffeineMetabolism: $caffeineMetabolism, ')
+          ..write('workSleepStartMin: $workSleepStartMin, ')
+          ..write('workSleepEndMin: $workSleepEndMin, ')
+          ..write('freeSleepStartMin: $freeSleepStartMin, ')
+          ..write('freeSleepEndMin: $freeSleepEndMin, ')
+          ..write('meqScore: $meqScore, ')
+          ..write('bodyWeightKg: $bodyWeightKg, ')
+          ..write('habitualCaffeineMg: $habitualCaffeineMg, ')
+          ..write('bipolarHistory: $bipolarHistory, ')
+          ..write('retinalDisease: $retinalDisease, ')
+          ..write('photosensitizingMeds: $photosensitizingMeds, ')
+          ..write('melatoninContraindicationsJson: $melatoninContraindicationsJson, ')
+          ..write('lightPerception: $lightPerception, ')
+          ..write('caffeineSensitive: $caffeineSensitive, ')
+          ..write('pregnantOrNursing: $pregnantOrNursing, ')
           ..write('defaultUseMelatonin: $defaultUseMelatonin, ')
           ..write('melatoninConsentUtc: $melatoninConsentUtc, ')
           ..write('defaultUseCaffeine: $defaultUseCaffeine, ')
@@ -602,7 +1117,7 @@ class UserProfile extends DataClass implements Insertable<UserProfile> {
   }
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll([
     id,
     sleepStartMin,
     sleepEndMin,
@@ -610,6 +1125,20 @@ class UserProfile extends DataClass implements Insertable<UserProfile> {
     ageYears,
     sex,
     caffeineMetabolism,
+    workSleepStartMin,
+    workSleepEndMin,
+    freeSleepStartMin,
+    freeSleepEndMin,
+    meqScore,
+    bodyWeightKg,
+    habitualCaffeineMg,
+    bipolarHistory,
+    retinalDisease,
+    photosensitizingMeds,
+    melatoninContraindicationsJson,
+    lightPerception,
+    caffeineSensitive,
+    pregnantOrNursing,
     defaultUseMelatonin,
     melatoninConsentUtc,
     defaultUseCaffeine,
@@ -618,7 +1147,7 @@ class UserProfile extends DataClass implements Insertable<UserProfile> {
     displayTzMode,
     revision,
     updatedAtUtcMs,
-  );
+  ]);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -630,6 +1159,20 @@ class UserProfile extends DataClass implements Insertable<UserProfile> {
           other.ageYears == this.ageYears &&
           other.sex == this.sex &&
           other.caffeineMetabolism == this.caffeineMetabolism &&
+          other.workSleepStartMin == this.workSleepStartMin &&
+          other.workSleepEndMin == this.workSleepEndMin &&
+          other.freeSleepStartMin == this.freeSleepStartMin &&
+          other.freeSleepEndMin == this.freeSleepEndMin &&
+          other.meqScore == this.meqScore &&
+          other.bodyWeightKg == this.bodyWeightKg &&
+          other.habitualCaffeineMg == this.habitualCaffeineMg &&
+          other.bipolarHistory == this.bipolarHistory &&
+          other.retinalDisease == this.retinalDisease &&
+          other.photosensitizingMeds == this.photosensitizingMeds &&
+          other.melatoninContraindicationsJson == this.melatoninContraindicationsJson &&
+          other.lightPerception == this.lightPerception &&
+          other.caffeineSensitive == this.caffeineSensitive &&
+          other.pregnantOrNursing == this.pregnantOrNursing &&
           other.defaultUseMelatonin == this.defaultUseMelatonin &&
           other.melatoninConsentUtc == this.melatoninConsentUtc &&
           other.defaultUseCaffeine == this.defaultUseCaffeine &&
@@ -648,6 +1191,20 @@ class UserProfilesCompanion extends UpdateCompanion<UserProfile> {
   final Value<int> ageYears;
   final Value<String> sex;
   final Value<String> caffeineMetabolism;
+  final Value<int?> workSleepStartMin;
+  final Value<int?> workSleepEndMin;
+  final Value<int?> freeSleepStartMin;
+  final Value<int?> freeSleepEndMin;
+  final Value<int?> meqScore;
+  final Value<double> bodyWeightKg;
+  final Value<double> habitualCaffeineMg;
+  final Value<int> bipolarHistory;
+  final Value<int> retinalDisease;
+  final Value<int> photosensitizingMeds;
+  final Value<String> melatoninContraindicationsJson;
+  final Value<int> lightPerception;
+  final Value<int> caffeineSensitive;
+  final Value<int> pregnantOrNursing;
   final Value<int> defaultUseMelatonin;
   final Value<int?> melatoninConsentUtc;
   final Value<int> defaultUseCaffeine;
@@ -665,6 +1222,20 @@ class UserProfilesCompanion extends UpdateCompanion<UserProfile> {
     this.ageYears = const Value.absent(),
     this.sex = const Value.absent(),
     this.caffeineMetabolism = const Value.absent(),
+    this.workSleepStartMin = const Value.absent(),
+    this.workSleepEndMin = const Value.absent(),
+    this.freeSleepStartMin = const Value.absent(),
+    this.freeSleepEndMin = const Value.absent(),
+    this.meqScore = const Value.absent(),
+    this.bodyWeightKg = const Value.absent(),
+    this.habitualCaffeineMg = const Value.absent(),
+    this.bipolarHistory = const Value.absent(),
+    this.retinalDisease = const Value.absent(),
+    this.photosensitizingMeds = const Value.absent(),
+    this.melatoninContraindicationsJson = const Value.absent(),
+    this.lightPerception = const Value.absent(),
+    this.caffeineSensitive = const Value.absent(),
+    this.pregnantOrNursing = const Value.absent(),
     this.defaultUseMelatonin = const Value.absent(),
     this.melatoninConsentUtc = const Value.absent(),
     this.defaultUseCaffeine = const Value.absent(),
@@ -683,6 +1254,20 @@ class UserProfilesCompanion extends UpdateCompanion<UserProfile> {
     required int ageYears,
     required String sex,
     this.caffeineMetabolism = const Value.absent(),
+    this.workSleepStartMin = const Value.absent(),
+    this.workSleepEndMin = const Value.absent(),
+    this.freeSleepStartMin = const Value.absent(),
+    this.freeSleepEndMin = const Value.absent(),
+    this.meqScore = const Value.absent(),
+    this.bodyWeightKg = const Value.absent(),
+    this.habitualCaffeineMg = const Value.absent(),
+    this.bipolarHistory = const Value.absent(),
+    this.retinalDisease = const Value.absent(),
+    this.photosensitizingMeds = const Value.absent(),
+    this.melatoninContraindicationsJson = const Value.absent(),
+    this.lightPerception = const Value.absent(),
+    this.caffeineSensitive = const Value.absent(),
+    this.pregnantOrNursing = const Value.absent(),
     this.defaultUseMelatonin = const Value.absent(),
     this.melatoninConsentUtc = const Value.absent(),
     this.defaultUseCaffeine = const Value.absent(),
@@ -707,6 +1292,20 @@ class UserProfilesCompanion extends UpdateCompanion<UserProfile> {
     Expression<int>? ageYears,
     Expression<String>? sex,
     Expression<String>? caffeineMetabolism,
+    Expression<int>? workSleepStartMin,
+    Expression<int>? workSleepEndMin,
+    Expression<int>? freeSleepStartMin,
+    Expression<int>? freeSleepEndMin,
+    Expression<int>? meqScore,
+    Expression<double>? bodyWeightKg,
+    Expression<double>? habitualCaffeineMg,
+    Expression<int>? bipolarHistory,
+    Expression<int>? retinalDisease,
+    Expression<int>? photosensitizingMeds,
+    Expression<String>? melatoninContraindicationsJson,
+    Expression<int>? lightPerception,
+    Expression<int>? caffeineSensitive,
+    Expression<int>? pregnantOrNursing,
     Expression<int>? defaultUseMelatonin,
     Expression<int>? melatoninConsentUtc,
     Expression<int>? defaultUseCaffeine,
@@ -725,6 +1324,21 @@ class UserProfilesCompanion extends UpdateCompanion<UserProfile> {
       if (ageYears != null) 'age_years': ageYears,
       if (sex != null) 'sex': sex,
       if (caffeineMetabolism != null) 'caffeine_metabolism': caffeineMetabolism,
+      if (workSleepStartMin != null) 'work_sleep_start_min': workSleepStartMin,
+      if (workSleepEndMin != null) 'work_sleep_end_min': workSleepEndMin,
+      if (freeSleepStartMin != null) 'free_sleep_start_min': freeSleepStartMin,
+      if (freeSleepEndMin != null) 'free_sleep_end_min': freeSleepEndMin,
+      if (meqScore != null) 'meq_score': meqScore,
+      if (bodyWeightKg != null) 'body_weight_kg': bodyWeightKg,
+      if (habitualCaffeineMg != null) 'habitual_caffeine_mg': habitualCaffeineMg,
+      if (bipolarHistory != null) 'bipolar_history': bipolarHistory,
+      if (retinalDisease != null) 'retinal_disease': retinalDisease,
+      if (photosensitizingMeds != null) 'photosensitizing_meds': photosensitizingMeds,
+      if (melatoninContraindicationsJson != null)
+        'melatonin_contraindications_json': melatoninContraindicationsJson,
+      if (lightPerception != null) 'light_perception': lightPerception,
+      if (caffeineSensitive != null) 'caffeine_sensitive': caffeineSensitive,
+      if (pregnantOrNursing != null) 'pregnant_or_nursing': pregnantOrNursing,
       if (defaultUseMelatonin != null) 'default_use_melatonin': defaultUseMelatonin,
       if (melatoninConsentUtc != null) 'melatonin_consent_utc': melatoninConsentUtc,
       if (defaultUseCaffeine != null) 'default_use_caffeine': defaultUseCaffeine,
@@ -745,6 +1359,20 @@ class UserProfilesCompanion extends UpdateCompanion<UserProfile> {
     Value<int>? ageYears,
     Value<String>? sex,
     Value<String>? caffeineMetabolism,
+    Value<int?>? workSleepStartMin,
+    Value<int?>? workSleepEndMin,
+    Value<int?>? freeSleepStartMin,
+    Value<int?>? freeSleepEndMin,
+    Value<int?>? meqScore,
+    Value<double>? bodyWeightKg,
+    Value<double>? habitualCaffeineMg,
+    Value<int>? bipolarHistory,
+    Value<int>? retinalDisease,
+    Value<int>? photosensitizingMeds,
+    Value<String>? melatoninContraindicationsJson,
+    Value<int>? lightPerception,
+    Value<int>? caffeineSensitive,
+    Value<int>? pregnantOrNursing,
     Value<int>? defaultUseMelatonin,
     Value<int?>? melatoninConsentUtc,
     Value<int>? defaultUseCaffeine,
@@ -763,6 +1391,21 @@ class UserProfilesCompanion extends UpdateCompanion<UserProfile> {
       ageYears: ageYears ?? this.ageYears,
       sex: sex ?? this.sex,
       caffeineMetabolism: caffeineMetabolism ?? this.caffeineMetabolism,
+      workSleepStartMin: workSleepStartMin ?? this.workSleepStartMin,
+      workSleepEndMin: workSleepEndMin ?? this.workSleepEndMin,
+      freeSleepStartMin: freeSleepStartMin ?? this.freeSleepStartMin,
+      freeSleepEndMin: freeSleepEndMin ?? this.freeSleepEndMin,
+      meqScore: meqScore ?? this.meqScore,
+      bodyWeightKg: bodyWeightKg ?? this.bodyWeightKg,
+      habitualCaffeineMg: habitualCaffeineMg ?? this.habitualCaffeineMg,
+      bipolarHistory: bipolarHistory ?? this.bipolarHistory,
+      retinalDisease: retinalDisease ?? this.retinalDisease,
+      photosensitizingMeds: photosensitizingMeds ?? this.photosensitizingMeds,
+      melatoninContraindicationsJson:
+          melatoninContraindicationsJson ?? this.melatoninContraindicationsJson,
+      lightPerception: lightPerception ?? this.lightPerception,
+      caffeineSensitive: caffeineSensitive ?? this.caffeineSensitive,
+      pregnantOrNursing: pregnantOrNursing ?? this.pregnantOrNursing,
       defaultUseMelatonin: defaultUseMelatonin ?? this.defaultUseMelatonin,
       melatoninConsentUtc: melatoninConsentUtc ?? this.melatoninConsentUtc,
       defaultUseCaffeine: defaultUseCaffeine ?? this.defaultUseCaffeine,
@@ -798,6 +1441,50 @@ class UserProfilesCompanion extends UpdateCompanion<UserProfile> {
     }
     if (caffeineMetabolism.present) {
       map['caffeine_metabolism'] = Variable<String>(caffeineMetabolism.value);
+    }
+    if (workSleepStartMin.present) {
+      map['work_sleep_start_min'] = Variable<int>(workSleepStartMin.value);
+    }
+    if (workSleepEndMin.present) {
+      map['work_sleep_end_min'] = Variable<int>(workSleepEndMin.value);
+    }
+    if (freeSleepStartMin.present) {
+      map['free_sleep_start_min'] = Variable<int>(freeSleepStartMin.value);
+    }
+    if (freeSleepEndMin.present) {
+      map['free_sleep_end_min'] = Variable<int>(freeSleepEndMin.value);
+    }
+    if (meqScore.present) {
+      map['meq_score'] = Variable<int>(meqScore.value);
+    }
+    if (bodyWeightKg.present) {
+      map['body_weight_kg'] = Variable<double>(bodyWeightKg.value);
+    }
+    if (habitualCaffeineMg.present) {
+      map['habitual_caffeine_mg'] = Variable<double>(habitualCaffeineMg.value);
+    }
+    if (bipolarHistory.present) {
+      map['bipolar_history'] = Variable<int>(bipolarHistory.value);
+    }
+    if (retinalDisease.present) {
+      map['retinal_disease'] = Variable<int>(retinalDisease.value);
+    }
+    if (photosensitizingMeds.present) {
+      map['photosensitizing_meds'] = Variable<int>(photosensitizingMeds.value);
+    }
+    if (melatoninContraindicationsJson.present) {
+      map['melatonin_contraindications_json'] = Variable<String>(
+        melatoninContraindicationsJson.value,
+      );
+    }
+    if (lightPerception.present) {
+      map['light_perception'] = Variable<int>(lightPerception.value);
+    }
+    if (caffeineSensitive.present) {
+      map['caffeine_sensitive'] = Variable<int>(caffeineSensitive.value);
+    }
+    if (pregnantOrNursing.present) {
+      map['pregnant_or_nursing'] = Variable<int>(pregnantOrNursing.value);
     }
     if (defaultUseMelatonin.present) {
       map['default_use_melatonin'] = Variable<int>(defaultUseMelatonin.value);
@@ -839,6 +1526,20 @@ class UserProfilesCompanion extends UpdateCompanion<UserProfile> {
           ..write('ageYears: $ageYears, ')
           ..write('sex: $sex, ')
           ..write('caffeineMetabolism: $caffeineMetabolism, ')
+          ..write('workSleepStartMin: $workSleepStartMin, ')
+          ..write('workSleepEndMin: $workSleepEndMin, ')
+          ..write('freeSleepStartMin: $freeSleepStartMin, ')
+          ..write('freeSleepEndMin: $freeSleepEndMin, ')
+          ..write('meqScore: $meqScore, ')
+          ..write('bodyWeightKg: $bodyWeightKg, ')
+          ..write('habitualCaffeineMg: $habitualCaffeineMg, ')
+          ..write('bipolarHistory: $bipolarHistory, ')
+          ..write('retinalDisease: $retinalDisease, ')
+          ..write('photosensitizingMeds: $photosensitizingMeds, ')
+          ..write('melatoninContraindicationsJson: $melatoninContraindicationsJson, ')
+          ..write('lightPerception: $lightPerception, ')
+          ..write('caffeineSensitive: $caffeineSensitive, ')
+          ..write('pregnantOrNursing: $pregnantOrNursing, ')
           ..write('defaultUseMelatonin: $defaultUseMelatonin, ')
           ..write('melatoninConsentUtc: $melatoninConsentUtc, ')
           ..write('defaultUseCaffeine: $defaultUseCaffeine, ')
@@ -2949,6 +3650,7 @@ class $ActionBlocksTable extends ActionBlocks with TableInfo<$ActionBlocksTable,
       'MELATONIN',
       'CAFFEINE_OK',
       'CAFFEINE_CUTOFF',
+      'PEAK_FATIGUE',
       'NEUTRAL',
     ]),
     type: DriftSqlType.string,
@@ -2998,6 +3700,37 @@ class $ActionBlocksTable extends ActionBlocks with TableInfo<$ActionBlocksTable,
     aliasedName,
     true,
     type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _eyewearModeMeta = const VerificationMeta('eyewearMode');
+  @override
+  late final GeneratedColumn<String> eyewearMode = GeneratedColumn<String>(
+    'eyewear_mode',
+    aliasedName,
+    true,
+    check: () =>
+        eyewearMode.isIn(const ['NONE', 'CAT3_DRIVING', 'AMBER_INDOOR_530NM', 'BLACKOUT_MASK']),
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _melatoninModeMeta = const VerificationMeta('melatoninMode');
+  @override
+  late final GeneratedColumn<String> melatoninMode = GeneratedColumn<String>(
+    'melatonin_mode',
+    aliasedName,
+    true,
+    check: () => melatoninMode.isIn(const ['CHRONOBIOTIC', 'COMBINED', 'SOPORIFIC']),
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _napTierMeta = const VerificationMeta('napTier');
+  @override
+  late final GeneratedColumn<String> napTier = GeneratedColumn<String>(
+    'nap_tier',
+    aliasedName,
+    true,
+    check: () => napTier.isIn(const ['POWER_15_MIN', 'RECOVERY_75_MIN']),
+    type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
   static const VerificationMeta _contextEnvMeta = const VerificationMeta('contextEnv');
@@ -3058,6 +3791,9 @@ class $ActionBlocksTable extends ActionBlocks with TableInfo<$ActionBlocksTable,
     targetLuxMax,
     doseMgMin,
     doseMgMax,
+    eyewearMode,
+    melatoninMode,
+    napTier,
     contextEnv,
     guidanceCode,
     adherenceStatus,
@@ -3139,6 +3875,21 @@ class $ActionBlocksTable extends ActionBlocks with TableInfo<$ActionBlocksTable,
         doseMgMax.isAcceptableOrUnknown(data['dose_mg_max']!, _doseMgMaxMeta),
       );
     }
+    if (data.containsKey('eyewear_mode')) {
+      context.handle(
+        _eyewearModeMeta,
+        eyewearMode.isAcceptableOrUnknown(data['eyewear_mode']!, _eyewearModeMeta),
+      );
+    }
+    if (data.containsKey('melatonin_mode')) {
+      context.handle(
+        _melatoninModeMeta,
+        melatoninMode.isAcceptableOrUnknown(data['melatonin_mode']!, _melatoninModeMeta),
+      );
+    }
+    if (data.containsKey('nap_tier')) {
+      context.handle(_napTierMeta, napTier.isAcceptableOrUnknown(data['nap_tier']!, _napTierMeta));
+    }
     if (data.containsKey('context_env')) {
       context.handle(
         _contextEnvMeta,
@@ -3216,6 +3967,18 @@ class $ActionBlocksTable extends ActionBlocks with TableInfo<$ActionBlocksTable,
         DriftSqlType.double,
         data['${effectivePrefix}dose_mg_max'],
       ),
+      eyewearMode: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}eyewear_mode'],
+      ),
+      melatoninMode: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}melatonin_mode'],
+      ),
+      napTier: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}nap_tier'],
+      ),
       contextEnv: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}context_env'],
@@ -3254,6 +4017,12 @@ class ActionBlock extends DataClass implements Insertable<ActionBlock> {
   final int? targetLuxMax;
   final double? doseMgMin;
   final double? doseMgMax;
+
+  /// Clinical metadata emitted by the v1 solver (lens safety, melatonin dosing
+  /// mode, nap tier), persisted so the UI can render the exact prescription.
+  final String? eyewearMode;
+  final String? melatoninMode;
+  final String? napTier;
   final String contextEnv;
 
   /// Maps to a localized UI guidance card (assets/copy/guidance_cards_en.json).
@@ -3271,6 +4040,9 @@ class ActionBlock extends DataClass implements Insertable<ActionBlock> {
     this.targetLuxMax,
     this.doseMgMin,
     this.doseMgMax,
+    this.eyewearMode,
+    this.melatoninMode,
+    this.napTier,
     required this.contextEnv,
     required this.guidanceCode,
     this.adherenceStatus,
@@ -3296,6 +4068,15 @@ class ActionBlock extends DataClass implements Insertable<ActionBlock> {
     }
     if (!nullToAbsent || doseMgMax != null) {
       map['dose_mg_max'] = Variable<double>(doseMgMax);
+    }
+    if (!nullToAbsent || eyewearMode != null) {
+      map['eyewear_mode'] = Variable<String>(eyewearMode);
+    }
+    if (!nullToAbsent || melatoninMode != null) {
+      map['melatonin_mode'] = Variable<String>(melatoninMode);
+    }
+    if (!nullToAbsent || napTier != null) {
+      map['nap_tier'] = Variable<String>(napTier);
     }
     map['context_env'] = Variable<String>(contextEnv);
     map['guidance_code'] = Variable<String>(guidanceCode);
@@ -3324,6 +4105,11 @@ class ActionBlock extends DataClass implements Insertable<ActionBlock> {
           : Value(targetLuxMax),
       doseMgMin: doseMgMin == null && nullToAbsent ? const Value.absent() : Value(doseMgMin),
       doseMgMax: doseMgMax == null && nullToAbsent ? const Value.absent() : Value(doseMgMax),
+      eyewearMode: eyewearMode == null && nullToAbsent ? const Value.absent() : Value(eyewearMode),
+      melatoninMode: melatoninMode == null && nullToAbsent
+          ? const Value.absent()
+          : Value(melatoninMode),
+      napTier: napTier == null && nullToAbsent ? const Value.absent() : Value(napTier),
       contextEnv: Value(contextEnv),
       guidanceCode: Value(guidanceCode),
       adherenceStatus: adherenceStatus == null && nullToAbsent
@@ -3348,6 +4134,9 @@ class ActionBlock extends DataClass implements Insertable<ActionBlock> {
       targetLuxMax: serializer.fromJson<int?>(json['targetLuxMax']),
       doseMgMin: serializer.fromJson<double?>(json['doseMgMin']),
       doseMgMax: serializer.fromJson<double?>(json['doseMgMax']),
+      eyewearMode: serializer.fromJson<String?>(json['eyewearMode']),
+      melatoninMode: serializer.fromJson<String?>(json['melatoninMode']),
+      napTier: serializer.fromJson<String?>(json['napTier']),
       contextEnv: serializer.fromJson<String>(json['contextEnv']),
       guidanceCode: serializer.fromJson<String>(json['guidanceCode']),
       adherenceStatus: serializer.fromJson<String?>(json['adherenceStatus']),
@@ -3368,6 +4157,9 @@ class ActionBlock extends DataClass implements Insertable<ActionBlock> {
       'targetLuxMax': serializer.toJson<int?>(targetLuxMax),
       'doseMgMin': serializer.toJson<double?>(doseMgMin),
       'doseMgMax': serializer.toJson<double?>(doseMgMax),
+      'eyewearMode': serializer.toJson<String?>(eyewearMode),
+      'melatoninMode': serializer.toJson<String?>(melatoninMode),
+      'napTier': serializer.toJson<String?>(napTier),
       'contextEnv': serializer.toJson<String>(contextEnv),
       'guidanceCode': serializer.toJson<String>(guidanceCode),
       'adherenceStatus': serializer.toJson<String?>(adherenceStatus),
@@ -3386,6 +4178,9 @@ class ActionBlock extends DataClass implements Insertable<ActionBlock> {
     Value<int?> targetLuxMax = const Value.absent(),
     Value<double?> doseMgMin = const Value.absent(),
     Value<double?> doseMgMax = const Value.absent(),
+    Value<String?> eyewearMode = const Value.absent(),
+    Value<String?> melatoninMode = const Value.absent(),
+    Value<String?> napTier = const Value.absent(),
     String? contextEnv,
     String? guidanceCode,
     Value<String?> adherenceStatus = const Value.absent(),
@@ -3401,6 +4196,9 @@ class ActionBlock extends DataClass implements Insertable<ActionBlock> {
     targetLuxMax: targetLuxMax.present ? targetLuxMax.value : this.targetLuxMax,
     doseMgMin: doseMgMin.present ? doseMgMin.value : this.doseMgMin,
     doseMgMax: doseMgMax.present ? doseMgMax.value : this.doseMgMax,
+    eyewearMode: eyewearMode.present ? eyewearMode.value : this.eyewearMode,
+    melatoninMode: melatoninMode.present ? melatoninMode.value : this.melatoninMode,
+    napTier: napTier.present ? napTier.value : this.napTier,
     contextEnv: contextEnv ?? this.contextEnv,
     guidanceCode: guidanceCode ?? this.guidanceCode,
     adherenceStatus: adherenceStatus.present ? adherenceStatus.value : this.adherenceStatus,
@@ -3418,6 +4216,9 @@ class ActionBlock extends DataClass implements Insertable<ActionBlock> {
       targetLuxMax: data.targetLuxMax.present ? data.targetLuxMax.value : this.targetLuxMax,
       doseMgMin: data.doseMgMin.present ? data.doseMgMin.value : this.doseMgMin,
       doseMgMax: data.doseMgMax.present ? data.doseMgMax.value : this.doseMgMax,
+      eyewearMode: data.eyewearMode.present ? data.eyewearMode.value : this.eyewearMode,
+      melatoninMode: data.melatoninMode.present ? data.melatoninMode.value : this.melatoninMode,
+      napTier: data.napTier.present ? data.napTier.value : this.napTier,
       contextEnv: data.contextEnv.present ? data.contextEnv.value : this.contextEnv,
       guidanceCode: data.guidanceCode.present ? data.guidanceCode.value : this.guidanceCode,
       adherenceStatus: data.adherenceStatus.present
@@ -3442,6 +4243,9 @@ class ActionBlock extends DataClass implements Insertable<ActionBlock> {
           ..write('targetLuxMax: $targetLuxMax, ')
           ..write('doseMgMin: $doseMgMin, ')
           ..write('doseMgMax: $doseMgMax, ')
+          ..write('eyewearMode: $eyewearMode, ')
+          ..write('melatoninMode: $melatoninMode, ')
+          ..write('napTier: $napTier, ')
           ..write('contextEnv: $contextEnv, ')
           ..write('guidanceCode: $guidanceCode, ')
           ..write('adherenceStatus: $adherenceStatus, ')
@@ -3462,6 +4266,9 @@ class ActionBlock extends DataClass implements Insertable<ActionBlock> {
     targetLuxMax,
     doseMgMin,
     doseMgMax,
+    eyewearMode,
+    melatoninMode,
+    napTier,
     contextEnv,
     guidanceCode,
     adherenceStatus,
@@ -3481,6 +4288,9 @@ class ActionBlock extends DataClass implements Insertable<ActionBlock> {
           other.targetLuxMax == this.targetLuxMax &&
           other.doseMgMin == this.doseMgMin &&
           other.doseMgMax == this.doseMgMax &&
+          other.eyewearMode == this.eyewearMode &&
+          other.melatoninMode == this.melatoninMode &&
+          other.napTier == this.napTier &&
           other.contextEnv == this.contextEnv &&
           other.guidanceCode == this.guidanceCode &&
           other.adherenceStatus == this.adherenceStatus &&
@@ -3498,6 +4308,9 @@ class ActionBlocksCompanion extends UpdateCompanion<ActionBlock> {
   final Value<int?> targetLuxMax;
   final Value<double?> doseMgMin;
   final Value<double?> doseMgMax;
+  final Value<String?> eyewearMode;
+  final Value<String?> melatoninMode;
+  final Value<String?> napTier;
   final Value<String> contextEnv;
   final Value<String> guidanceCode;
   final Value<String?> adherenceStatus;
@@ -3514,6 +4327,9 @@ class ActionBlocksCompanion extends UpdateCompanion<ActionBlock> {
     this.targetLuxMax = const Value.absent(),
     this.doseMgMin = const Value.absent(),
     this.doseMgMax = const Value.absent(),
+    this.eyewearMode = const Value.absent(),
+    this.melatoninMode = const Value.absent(),
+    this.napTier = const Value.absent(),
     this.contextEnv = const Value.absent(),
     this.guidanceCode = const Value.absent(),
     this.adherenceStatus = const Value.absent(),
@@ -3531,6 +4347,9 @@ class ActionBlocksCompanion extends UpdateCompanion<ActionBlock> {
     this.targetLuxMax = const Value.absent(),
     this.doseMgMin = const Value.absent(),
     this.doseMgMax = const Value.absent(),
+    this.eyewearMode = const Value.absent(),
+    this.melatoninMode = const Value.absent(),
+    this.napTier = const Value.absent(),
     required String contextEnv,
     required String guidanceCode,
     this.adherenceStatus = const Value.absent(),
@@ -3554,6 +4373,9 @@ class ActionBlocksCompanion extends UpdateCompanion<ActionBlock> {
     Expression<int>? targetLuxMax,
     Expression<double>? doseMgMin,
     Expression<double>? doseMgMax,
+    Expression<String>? eyewearMode,
+    Expression<String>? melatoninMode,
+    Expression<String>? napTier,
     Expression<String>? contextEnv,
     Expression<String>? guidanceCode,
     Expression<String>? adherenceStatus,
@@ -3571,6 +4393,9 @@ class ActionBlocksCompanion extends UpdateCompanion<ActionBlock> {
       if (targetLuxMax != null) 'target_lux_max': targetLuxMax,
       if (doseMgMin != null) 'dose_mg_min': doseMgMin,
       if (doseMgMax != null) 'dose_mg_max': doseMgMax,
+      if (eyewearMode != null) 'eyewear_mode': eyewearMode,
+      if (melatoninMode != null) 'melatonin_mode': melatoninMode,
+      if (napTier != null) 'nap_tier': napTier,
       if (contextEnv != null) 'context_env': contextEnv,
       if (guidanceCode != null) 'guidance_code': guidanceCode,
       if (adherenceStatus != null) 'adherence_status': adherenceStatus,
@@ -3590,6 +4415,9 @@ class ActionBlocksCompanion extends UpdateCompanion<ActionBlock> {
     Value<int?>? targetLuxMax,
     Value<double?>? doseMgMin,
     Value<double?>? doseMgMax,
+    Value<String?>? eyewearMode,
+    Value<String?>? melatoninMode,
+    Value<String?>? napTier,
     Value<String>? contextEnv,
     Value<String>? guidanceCode,
     Value<String?>? adherenceStatus,
@@ -3607,6 +4435,9 @@ class ActionBlocksCompanion extends UpdateCompanion<ActionBlock> {
       targetLuxMax: targetLuxMax ?? this.targetLuxMax,
       doseMgMin: doseMgMin ?? this.doseMgMin,
       doseMgMax: doseMgMax ?? this.doseMgMax,
+      eyewearMode: eyewearMode ?? this.eyewearMode,
+      melatoninMode: melatoninMode ?? this.melatoninMode,
+      napTier: napTier ?? this.napTier,
       contextEnv: contextEnv ?? this.contextEnv,
       guidanceCode: guidanceCode ?? this.guidanceCode,
       adherenceStatus: adherenceStatus ?? this.adherenceStatus,
@@ -3648,6 +4479,15 @@ class ActionBlocksCompanion extends UpdateCompanion<ActionBlock> {
     if (doseMgMax.present) {
       map['dose_mg_max'] = Variable<double>(doseMgMax.value);
     }
+    if (eyewearMode.present) {
+      map['eyewear_mode'] = Variable<String>(eyewearMode.value);
+    }
+    if (melatoninMode.present) {
+      map['melatonin_mode'] = Variable<String>(melatoninMode.value);
+    }
+    if (napTier.present) {
+      map['nap_tier'] = Variable<String>(napTier.value);
+    }
     if (contextEnv.present) {
       map['context_env'] = Variable<String>(contextEnv.value);
     }
@@ -3679,6 +4519,9 @@ class ActionBlocksCompanion extends UpdateCompanion<ActionBlock> {
           ..write('targetLuxMax: $targetLuxMax, ')
           ..write('doseMgMin: $doseMgMin, ')
           ..write('doseMgMax: $doseMgMax, ')
+          ..write('eyewearMode: $eyewearMode, ')
+          ..write('melatoninMode: $melatoninMode, ')
+          ..write('napTier: $napTier, ')
           ..write('contextEnv: $contextEnv, ')
           ..write('guidanceCode: $guidanceCode, ')
           ..write('adherenceStatus: $adherenceStatus, ')
@@ -3772,6 +4615,56 @@ class $CircadianStateCheckpointsTable extends CircadianStateCheckpoints
     type: DriftSqlType.int,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _sleepInertiaWMeta = const VerificationMeta('sleepInertiaW');
+  @override
+  late final GeneratedColumn<double> sleepInertiaW = GeneratedColumn<double>(
+    'sleep_inertia_w',
+    aliasedName,
+    false,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _phaseSigmaHMeta = const VerificationMeta('phaseSigmaH');
+  @override
+  late final GeneratedColumn<double> phaseSigmaH = GeneratedColumn<double>(
+    'phase_sigma_h',
+    aliasedName,
+    false,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(1.5),
+  );
+  static const VerificationMeta _melatoninH1Meta = const VerificationMeta('melatoninH1');
+  @override
+  late final GeneratedColumn<double> melatoninH1 = GeneratedColumn<double>(
+    'melatonin_h1',
+    aliasedName,
+    false,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _melatoninH2Meta = const VerificationMeta('melatoninH2');
+  @override
+  late final GeneratedColumn<double> melatoninH2 = GeneratedColumn<double>(
+    'melatonin_h2',
+    aliasedName,
+    false,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _melatoninH3Meta = const VerificationMeta('melatoninH3');
+  @override
+  late final GeneratedColumn<double> melatoninH3 = GeneratedColumn<double>(
+    'melatonin_h3',
+    aliasedName,
+    false,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     planId,
@@ -3782,6 +4675,11 @@ class $CircadianStateCheckpointsTable extends CircadianStateCheckpoints
     sleepPressureS,
     caffeinePlasmaC,
     predictedCbtminMs,
+    sleepInertiaW,
+    phaseSigmaH,
+    melatoninH1,
+    melatoninH2,
+    melatoninH3,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -3853,6 +4751,36 @@ class $CircadianStateCheckpointsTable extends CircadianStateCheckpoints
     } else if (isInserting) {
       context.missing(_predictedCbtminMsMeta);
     }
+    if (data.containsKey('sleep_inertia_w')) {
+      context.handle(
+        _sleepInertiaWMeta,
+        sleepInertiaW.isAcceptableOrUnknown(data['sleep_inertia_w']!, _sleepInertiaWMeta),
+      );
+    }
+    if (data.containsKey('phase_sigma_h')) {
+      context.handle(
+        _phaseSigmaHMeta,
+        phaseSigmaH.isAcceptableOrUnknown(data['phase_sigma_h']!, _phaseSigmaHMeta),
+      );
+    }
+    if (data.containsKey('melatonin_h1')) {
+      context.handle(
+        _melatoninH1Meta,
+        melatoninH1.isAcceptableOrUnknown(data['melatonin_h1']!, _melatoninH1Meta),
+      );
+    }
+    if (data.containsKey('melatonin_h2')) {
+      context.handle(
+        _melatoninH2Meta,
+        melatoninH2.isAcceptableOrUnknown(data['melatonin_h2']!, _melatoninH2Meta),
+      );
+    }
+    if (data.containsKey('melatonin_h3')) {
+      context.handle(
+        _melatoninH3Meta,
+        melatoninH3.isAcceptableOrUnknown(data['melatonin_h3']!, _melatoninH3Meta),
+      );
+    }
     return context;
   }
 
@@ -3894,6 +4822,26 @@ class $CircadianStateCheckpointsTable extends CircadianStateCheckpoints
         DriftSqlType.int,
         data['${effectivePrefix}predicted_cbtmin_ms'],
       )!,
+      sleepInertiaW: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}sleep_inertia_w'],
+      )!,
+      phaseSigmaH: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}phase_sigma_h'],
+      )!,
+      melatoninH1: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}melatonin_h1'],
+      )!,
+      melatoninH2: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}melatonin_h2'],
+      )!,
+      melatoninH3: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}melatonin_h3'],
+      )!,
     );
   }
 
@@ -3912,6 +4860,11 @@ class CircadianStateCheckpoint extends DataClass implements Insertable<Circadian
   final double sleepPressureS;
   final double caffeinePlasmaC;
   final int predictedCbtminMs;
+  final double sleepInertiaW;
+  final double phaseSigmaH;
+  final double melatoninH1;
+  final double melatoninH2;
+  final double melatoninH3;
   const CircadianStateCheckpoint({
     required this.planId,
     required this.timestampUtcMs,
@@ -3921,6 +4874,11 @@ class CircadianStateCheckpoint extends DataClass implements Insertable<Circadian
     required this.sleepPressureS,
     required this.caffeinePlasmaC,
     required this.predictedCbtminMs,
+    required this.sleepInertiaW,
+    required this.phaseSigmaH,
+    required this.melatoninH1,
+    required this.melatoninH2,
+    required this.melatoninH3,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -3933,6 +4891,11 @@ class CircadianStateCheckpoint extends DataClass implements Insertable<Circadian
     map['sleep_pressure_s'] = Variable<double>(sleepPressureS);
     map['caffeine_plasma_c'] = Variable<double>(caffeinePlasmaC);
     map['predicted_cbtmin_ms'] = Variable<int>(predictedCbtminMs);
+    map['sleep_inertia_w'] = Variable<double>(sleepInertiaW);
+    map['phase_sigma_h'] = Variable<double>(phaseSigmaH);
+    map['melatonin_h1'] = Variable<double>(melatoninH1);
+    map['melatonin_h2'] = Variable<double>(melatoninH2);
+    map['melatonin_h3'] = Variable<double>(melatoninH3);
     return map;
   }
 
@@ -3946,6 +4909,11 @@ class CircadianStateCheckpoint extends DataClass implements Insertable<Circadian
       sleepPressureS: Value(sleepPressureS),
       caffeinePlasmaC: Value(caffeinePlasmaC),
       predictedCbtminMs: Value(predictedCbtminMs),
+      sleepInertiaW: Value(sleepInertiaW),
+      phaseSigmaH: Value(phaseSigmaH),
+      melatoninH1: Value(melatoninH1),
+      melatoninH2: Value(melatoninH2),
+      melatoninH3: Value(melatoninH3),
     );
   }
 
@@ -3963,6 +4931,11 @@ class CircadianStateCheckpoint extends DataClass implements Insertable<Circadian
       sleepPressureS: serializer.fromJson<double>(json['sleepPressureS']),
       caffeinePlasmaC: serializer.fromJson<double>(json['caffeinePlasmaC']),
       predictedCbtminMs: serializer.fromJson<int>(json['predictedCbtminMs']),
+      sleepInertiaW: serializer.fromJson<double>(json['sleepInertiaW']),
+      phaseSigmaH: serializer.fromJson<double>(json['phaseSigmaH']),
+      melatoninH1: serializer.fromJson<double>(json['melatoninH1']),
+      melatoninH2: serializer.fromJson<double>(json['melatoninH2']),
+      melatoninH3: serializer.fromJson<double>(json['melatoninH3']),
     );
   }
   @override
@@ -3977,6 +4950,11 @@ class CircadianStateCheckpoint extends DataClass implements Insertable<Circadian
       'sleepPressureS': serializer.toJson<double>(sleepPressureS),
       'caffeinePlasmaC': serializer.toJson<double>(caffeinePlasmaC),
       'predictedCbtminMs': serializer.toJson<int>(predictedCbtminMs),
+      'sleepInertiaW': serializer.toJson<double>(sleepInertiaW),
+      'phaseSigmaH': serializer.toJson<double>(phaseSigmaH),
+      'melatoninH1': serializer.toJson<double>(melatoninH1),
+      'melatoninH2': serializer.toJson<double>(melatoninH2),
+      'melatoninH3': serializer.toJson<double>(melatoninH3),
     };
   }
 
@@ -3989,6 +4967,11 @@ class CircadianStateCheckpoint extends DataClass implements Insertable<Circadian
     double? sleepPressureS,
     double? caffeinePlasmaC,
     int? predictedCbtminMs,
+    double? sleepInertiaW,
+    double? phaseSigmaH,
+    double? melatoninH1,
+    double? melatoninH2,
+    double? melatoninH3,
   }) => CircadianStateCheckpoint(
     planId: planId ?? this.planId,
     timestampUtcMs: timestampUtcMs ?? this.timestampUtcMs,
@@ -3998,6 +4981,11 @@ class CircadianStateCheckpoint extends DataClass implements Insertable<Circadian
     sleepPressureS: sleepPressureS ?? this.sleepPressureS,
     caffeinePlasmaC: caffeinePlasmaC ?? this.caffeinePlasmaC,
     predictedCbtminMs: predictedCbtminMs ?? this.predictedCbtminMs,
+    sleepInertiaW: sleepInertiaW ?? this.sleepInertiaW,
+    phaseSigmaH: phaseSigmaH ?? this.phaseSigmaH,
+    melatoninH1: melatoninH1 ?? this.melatoninH1,
+    melatoninH2: melatoninH2 ?? this.melatoninH2,
+    melatoninH3: melatoninH3 ?? this.melatoninH3,
   );
   CircadianStateCheckpoint copyWithCompanion(CircadianStateCheckpointsCompanion data) {
     return CircadianStateCheckpoint(
@@ -4013,6 +5001,11 @@ class CircadianStateCheckpoint extends DataClass implements Insertable<Circadian
       predictedCbtminMs: data.predictedCbtminMs.present
           ? data.predictedCbtminMs.value
           : this.predictedCbtminMs,
+      sleepInertiaW: data.sleepInertiaW.present ? data.sleepInertiaW.value : this.sleepInertiaW,
+      phaseSigmaH: data.phaseSigmaH.present ? data.phaseSigmaH.value : this.phaseSigmaH,
+      melatoninH1: data.melatoninH1.present ? data.melatoninH1.value : this.melatoninH1,
+      melatoninH2: data.melatoninH2.present ? data.melatoninH2.value : this.melatoninH2,
+      melatoninH3: data.melatoninH3.present ? data.melatoninH3.value : this.melatoninH3,
     );
   }
 
@@ -4026,7 +5019,12 @@ class CircadianStateCheckpoint extends DataClass implements Insertable<Circadian
           ..write('photoreceptorN: $photoreceptorN, ')
           ..write('sleepPressureS: $sleepPressureS, ')
           ..write('caffeinePlasmaC: $caffeinePlasmaC, ')
-          ..write('predictedCbtminMs: $predictedCbtminMs')
+          ..write('predictedCbtminMs: $predictedCbtminMs, ')
+          ..write('sleepInertiaW: $sleepInertiaW, ')
+          ..write('phaseSigmaH: $phaseSigmaH, ')
+          ..write('melatoninH1: $melatoninH1, ')
+          ..write('melatoninH2: $melatoninH2, ')
+          ..write('melatoninH3: $melatoninH3')
           ..write(')'))
         .toString();
   }
@@ -4041,6 +5039,11 @@ class CircadianStateCheckpoint extends DataClass implements Insertable<Circadian
     sleepPressureS,
     caffeinePlasmaC,
     predictedCbtminMs,
+    sleepInertiaW,
+    phaseSigmaH,
+    melatoninH1,
+    melatoninH2,
+    melatoninH3,
   );
   @override
   bool operator ==(Object other) =>
@@ -4053,7 +5056,12 @@ class CircadianStateCheckpoint extends DataClass implements Insertable<Circadian
           other.photoreceptorN == this.photoreceptorN &&
           other.sleepPressureS == this.sleepPressureS &&
           other.caffeinePlasmaC == this.caffeinePlasmaC &&
-          other.predictedCbtminMs == this.predictedCbtminMs);
+          other.predictedCbtminMs == this.predictedCbtminMs &&
+          other.sleepInertiaW == this.sleepInertiaW &&
+          other.phaseSigmaH == this.phaseSigmaH &&
+          other.melatoninH1 == this.melatoninH1 &&
+          other.melatoninH2 == this.melatoninH2 &&
+          other.melatoninH3 == this.melatoninH3);
 }
 
 class CircadianStateCheckpointsCompanion extends UpdateCompanion<CircadianStateCheckpoint> {
@@ -4065,6 +5073,11 @@ class CircadianStateCheckpointsCompanion extends UpdateCompanion<CircadianStateC
   final Value<double> sleepPressureS;
   final Value<double> caffeinePlasmaC;
   final Value<int> predictedCbtminMs;
+  final Value<double> sleepInertiaW;
+  final Value<double> phaseSigmaH;
+  final Value<double> melatoninH1;
+  final Value<double> melatoninH2;
+  final Value<double> melatoninH3;
   final Value<int> rowid;
   const CircadianStateCheckpointsCompanion({
     this.planId = const Value.absent(),
@@ -4075,6 +5088,11 @@ class CircadianStateCheckpointsCompanion extends UpdateCompanion<CircadianStateC
     this.sleepPressureS = const Value.absent(),
     this.caffeinePlasmaC = const Value.absent(),
     this.predictedCbtminMs = const Value.absent(),
+    this.sleepInertiaW = const Value.absent(),
+    this.phaseSigmaH = const Value.absent(),
+    this.melatoninH1 = const Value.absent(),
+    this.melatoninH2 = const Value.absent(),
+    this.melatoninH3 = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   CircadianStateCheckpointsCompanion.insert({
@@ -4086,6 +5104,11 @@ class CircadianStateCheckpointsCompanion extends UpdateCompanion<CircadianStateC
     required double sleepPressureS,
     required double caffeinePlasmaC,
     required int predictedCbtminMs,
+    this.sleepInertiaW = const Value.absent(),
+    this.phaseSigmaH = const Value.absent(),
+    this.melatoninH1 = const Value.absent(),
+    this.melatoninH2 = const Value.absent(),
+    this.melatoninH3 = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : planId = Value(planId),
        timestampUtcMs = Value(timestampUtcMs),
@@ -4104,6 +5127,11 @@ class CircadianStateCheckpointsCompanion extends UpdateCompanion<CircadianStateC
     Expression<double>? sleepPressureS,
     Expression<double>? caffeinePlasmaC,
     Expression<int>? predictedCbtminMs,
+    Expression<double>? sleepInertiaW,
+    Expression<double>? phaseSigmaH,
+    Expression<double>? melatoninH1,
+    Expression<double>? melatoninH2,
+    Expression<double>? melatoninH3,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -4115,6 +5143,11 @@ class CircadianStateCheckpointsCompanion extends UpdateCompanion<CircadianStateC
       if (sleepPressureS != null) 'sleep_pressure_s': sleepPressureS,
       if (caffeinePlasmaC != null) 'caffeine_plasma_c': caffeinePlasmaC,
       if (predictedCbtminMs != null) 'predicted_cbtmin_ms': predictedCbtminMs,
+      if (sleepInertiaW != null) 'sleep_inertia_w': sleepInertiaW,
+      if (phaseSigmaH != null) 'phase_sigma_h': phaseSigmaH,
+      if (melatoninH1 != null) 'melatonin_h1': melatoninH1,
+      if (melatoninH2 != null) 'melatonin_h2': melatoninH2,
+      if (melatoninH3 != null) 'melatonin_h3': melatoninH3,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -4128,6 +5161,11 @@ class CircadianStateCheckpointsCompanion extends UpdateCompanion<CircadianStateC
     Value<double>? sleepPressureS,
     Value<double>? caffeinePlasmaC,
     Value<int>? predictedCbtminMs,
+    Value<double>? sleepInertiaW,
+    Value<double>? phaseSigmaH,
+    Value<double>? melatoninH1,
+    Value<double>? melatoninH2,
+    Value<double>? melatoninH3,
     Value<int>? rowid,
   }) {
     return CircadianStateCheckpointsCompanion(
@@ -4139,6 +5177,11 @@ class CircadianStateCheckpointsCompanion extends UpdateCompanion<CircadianStateC
       sleepPressureS: sleepPressureS ?? this.sleepPressureS,
       caffeinePlasmaC: caffeinePlasmaC ?? this.caffeinePlasmaC,
       predictedCbtminMs: predictedCbtminMs ?? this.predictedCbtminMs,
+      sleepInertiaW: sleepInertiaW ?? this.sleepInertiaW,
+      phaseSigmaH: phaseSigmaH ?? this.phaseSigmaH,
+      melatoninH1: melatoninH1 ?? this.melatoninH1,
+      melatoninH2: melatoninH2 ?? this.melatoninH2,
+      melatoninH3: melatoninH3 ?? this.melatoninH3,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -4170,6 +5213,21 @@ class CircadianStateCheckpointsCompanion extends UpdateCompanion<CircadianStateC
     if (predictedCbtminMs.present) {
       map['predicted_cbtmin_ms'] = Variable<int>(predictedCbtminMs.value);
     }
+    if (sleepInertiaW.present) {
+      map['sleep_inertia_w'] = Variable<double>(sleepInertiaW.value);
+    }
+    if (phaseSigmaH.present) {
+      map['phase_sigma_h'] = Variable<double>(phaseSigmaH.value);
+    }
+    if (melatoninH1.present) {
+      map['melatonin_h1'] = Variable<double>(melatoninH1.value);
+    }
+    if (melatoninH2.present) {
+      map['melatonin_h2'] = Variable<double>(melatoninH2.value);
+    }
+    if (melatoninH3.present) {
+      map['melatonin_h3'] = Variable<double>(melatoninH3.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -4187,6 +5245,11 @@ class CircadianStateCheckpointsCompanion extends UpdateCompanion<CircadianStateC
           ..write('sleepPressureS: $sleepPressureS, ')
           ..write('caffeinePlasmaC: $caffeinePlasmaC, ')
           ..write('predictedCbtminMs: $predictedCbtminMs, ')
+          ..write('sleepInertiaW: $sleepInertiaW, ')
+          ..write('phaseSigmaH: $phaseSigmaH, ')
+          ..write('melatoninH1: $melatoninH1, ')
+          ..write('melatoninH2: $melatoninH2, ')
+          ..write('melatoninH3: $melatoninH3, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -5907,6 +6970,20 @@ typedef $$UserProfilesTableCreateCompanionBuilder = UserProfilesCompanion Functi
   required int ageYears,
   required String sex,
   Value<String> caffeineMetabolism,
+  Value<int?> workSleepStartMin,
+  Value<int?> workSleepEndMin,
+  Value<int?> freeSleepStartMin,
+  Value<int?> freeSleepEndMin,
+  Value<int?> meqScore,
+  Value<double> bodyWeightKg,
+  Value<double> habitualCaffeineMg,
+  Value<int> bipolarHistory,
+  Value<int> retinalDisease,
+  Value<int> photosensitizingMeds,
+  Value<String> melatoninContraindicationsJson,
+  Value<int> lightPerception,
+  Value<int> caffeineSensitive,
+  Value<int> pregnantOrNursing,
   Value<int> defaultUseMelatonin,
   Value<int?> melatoninConsentUtc,
   Value<int> defaultUseCaffeine,
@@ -5925,6 +7002,20 @@ typedef $$UserProfilesTableUpdateCompanionBuilder = UserProfilesCompanion Functi
   Value<int> ageYears,
   Value<String> sex,
   Value<String> caffeineMetabolism,
+  Value<int?> workSleepStartMin,
+  Value<int?> workSleepEndMin,
+  Value<int?> freeSleepStartMin,
+  Value<int?> freeSleepEndMin,
+  Value<int?> meqScore,
+  Value<double> bodyWeightKg,
+  Value<double> habitualCaffeineMg,
+  Value<int> bipolarHistory,
+  Value<int> retinalDisease,
+  Value<int> photosensitizingMeds,
+  Value<String> melatoninContraindicationsJson,
+  Value<int> lightPerception,
+  Value<int> caffeineSensitive,
+  Value<int> pregnantOrNursing,
   Value<int> defaultUseMelatonin,
   Value<int?> melatoninConsentUtc,
   Value<int> defaultUseCaffeine,
@@ -5982,6 +7073,68 @@ class $$UserProfilesTableFilterComposer extends Composer<_$AppDatabase, $UserPro
 
   ColumnFilters<String> get caffeineMetabolism => $composableBuilder(
     column: $table.caffeineMetabolism,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get workSleepStartMin => $composableBuilder(
+    column: $table.workSleepStartMin,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get workSleepEndMin => $composableBuilder(
+    column: $table.workSleepEndMin,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get freeSleepStartMin => $composableBuilder(
+    column: $table.freeSleepStartMin,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get freeSleepEndMin => $composableBuilder(
+    column: $table.freeSleepEndMin,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get meqScore =>
+      $composableBuilder(column: $table.meqScore, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<double> get bodyWeightKg =>
+      $composableBuilder(column: $table.bodyWeightKg, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<double> get habitualCaffeineMg => $composableBuilder(
+    column: $table.habitualCaffeineMg,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get bipolarHistory =>
+      $composableBuilder(column: $table.bipolarHistory, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get retinalDisease =>
+      $composableBuilder(column: $table.retinalDisease, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get photosensitizingMeds => $composableBuilder(
+    column: $table.photosensitizingMeds,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get melatoninContraindicationsJson => $composableBuilder(
+    column: $table.melatoninContraindicationsJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get lightPerception => $composableBuilder(
+    column: $table.lightPerception,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get caffeineSensitive => $composableBuilder(
+    column: $table.caffeineSensitive,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get pregnantOrNursing => $composableBuilder(
+    column: $table.pregnantOrNursing,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -6069,6 +7222,72 @@ class $$UserProfilesTableOrderingComposer extends Composer<_$AppDatabase, $UserP
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<int> get workSleepStartMin => $composableBuilder(
+    column: $table.workSleepStartMin,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get workSleepEndMin => $composableBuilder(
+    column: $table.workSleepEndMin,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get freeSleepStartMin => $composableBuilder(
+    column: $table.freeSleepStartMin,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get freeSleepEndMin => $composableBuilder(
+    column: $table.freeSleepEndMin,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get meqScore =>
+      $composableBuilder(column: $table.meqScore, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<double> get bodyWeightKg =>
+      $composableBuilder(column: $table.bodyWeightKg, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<double> get habitualCaffeineMg => $composableBuilder(
+    column: $table.habitualCaffeineMg,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get bipolarHistory => $composableBuilder(
+    column: $table.bipolarHistory,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get retinalDisease => $composableBuilder(
+    column: $table.retinalDisease,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get photosensitizingMeds => $composableBuilder(
+    column: $table.photosensitizingMeds,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get melatoninContraindicationsJson => $composableBuilder(
+    column: $table.melatoninContraindicationsJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get lightPerception => $composableBuilder(
+    column: $table.lightPerception,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get caffeineSensitive => $composableBuilder(
+    column: $table.caffeineSensitive,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get pregnantOrNursing => $composableBuilder(
+    column: $table.pregnantOrNursing,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<int> get defaultUseMelatonin => $composableBuilder(
     column: $table.defaultUseMelatonin,
     builder: (column) => ColumnOrderings(column),
@@ -6136,6 +7355,50 @@ class $$UserProfilesTableAnnotationComposer extends Composer<_$AppDatabase, $Use
 
   GeneratedColumn<String> get caffeineMetabolism =>
       $composableBuilder(column: $table.caffeineMetabolism, builder: (column) => column);
+
+  GeneratedColumn<int> get workSleepStartMin =>
+      $composableBuilder(column: $table.workSleepStartMin, builder: (column) => column);
+
+  GeneratedColumn<int> get workSleepEndMin =>
+      $composableBuilder(column: $table.workSleepEndMin, builder: (column) => column);
+
+  GeneratedColumn<int> get freeSleepStartMin =>
+      $composableBuilder(column: $table.freeSleepStartMin, builder: (column) => column);
+
+  GeneratedColumn<int> get freeSleepEndMin =>
+      $composableBuilder(column: $table.freeSleepEndMin, builder: (column) => column);
+
+  GeneratedColumn<int> get meqScore =>
+      $composableBuilder(column: $table.meqScore, builder: (column) => column);
+
+  GeneratedColumn<double> get bodyWeightKg =>
+      $composableBuilder(column: $table.bodyWeightKg, builder: (column) => column);
+
+  GeneratedColumn<double> get habitualCaffeineMg =>
+      $composableBuilder(column: $table.habitualCaffeineMg, builder: (column) => column);
+
+  GeneratedColumn<int> get bipolarHistory =>
+      $composableBuilder(column: $table.bipolarHistory, builder: (column) => column);
+
+  GeneratedColumn<int> get retinalDisease =>
+      $composableBuilder(column: $table.retinalDisease, builder: (column) => column);
+
+  GeneratedColumn<int> get photosensitizingMeds =>
+      $composableBuilder(column: $table.photosensitizingMeds, builder: (column) => column);
+
+  GeneratedColumn<String> get melatoninContraindicationsJson => $composableBuilder(
+    column: $table.melatoninContraindicationsJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get lightPerception =>
+      $composableBuilder(column: $table.lightPerception, builder: (column) => column);
+
+  GeneratedColumn<int> get caffeineSensitive =>
+      $composableBuilder(column: $table.caffeineSensitive, builder: (column) => column);
+
+  GeneratedColumn<int> get pregnantOrNursing =>
+      $composableBuilder(column: $table.pregnantOrNursing, builder: (column) => column);
 
   GeneratedColumn<int> get defaultUseMelatonin =>
       $composableBuilder(column: $table.defaultUseMelatonin, builder: (column) => column);
@@ -6215,6 +7478,20 @@ class $$UserProfilesTableTableManager
                 Value<int> ageYears = const Value.absent(),
                 Value<String> sex = const Value.absent(),
                 Value<String> caffeineMetabolism = const Value.absent(),
+                Value<int?> workSleepStartMin = const Value.absent(),
+                Value<int?> workSleepEndMin = const Value.absent(),
+                Value<int?> freeSleepStartMin = const Value.absent(),
+                Value<int?> freeSleepEndMin = const Value.absent(),
+                Value<int?> meqScore = const Value.absent(),
+                Value<double> bodyWeightKg = const Value.absent(),
+                Value<double> habitualCaffeineMg = const Value.absent(),
+                Value<int> bipolarHistory = const Value.absent(),
+                Value<int> retinalDisease = const Value.absent(),
+                Value<int> photosensitizingMeds = const Value.absent(),
+                Value<String> melatoninContraindicationsJson = const Value.absent(),
+                Value<int> lightPerception = const Value.absent(),
+                Value<int> caffeineSensitive = const Value.absent(),
+                Value<int> pregnantOrNursing = const Value.absent(),
                 Value<int> defaultUseMelatonin = const Value.absent(),
                 Value<int?> melatoninConsentUtc = const Value.absent(),
                 Value<int> defaultUseCaffeine = const Value.absent(),
@@ -6232,6 +7509,20 @@ class $$UserProfilesTableTableManager
                 ageYears: ageYears,
                 sex: sex,
                 caffeineMetabolism: caffeineMetabolism,
+                workSleepStartMin: workSleepStartMin,
+                workSleepEndMin: workSleepEndMin,
+                freeSleepStartMin: freeSleepStartMin,
+                freeSleepEndMin: freeSleepEndMin,
+                meqScore: meqScore,
+                bodyWeightKg: bodyWeightKg,
+                habitualCaffeineMg: habitualCaffeineMg,
+                bipolarHistory: bipolarHistory,
+                retinalDisease: retinalDisease,
+                photosensitizingMeds: photosensitizingMeds,
+                melatoninContraindicationsJson: melatoninContraindicationsJson,
+                lightPerception: lightPerception,
+                caffeineSensitive: caffeineSensitive,
+                pregnantOrNursing: pregnantOrNursing,
                 defaultUseMelatonin: defaultUseMelatonin,
                 melatoninConsentUtc: melatoninConsentUtc,
                 defaultUseCaffeine: defaultUseCaffeine,
@@ -6251,6 +7542,20 @@ class $$UserProfilesTableTableManager
                 required int ageYears,
                 required String sex,
                 Value<String> caffeineMetabolism = const Value.absent(),
+                Value<int?> workSleepStartMin = const Value.absent(),
+                Value<int?> workSleepEndMin = const Value.absent(),
+                Value<int?> freeSleepStartMin = const Value.absent(),
+                Value<int?> freeSleepEndMin = const Value.absent(),
+                Value<int?> meqScore = const Value.absent(),
+                Value<double> bodyWeightKg = const Value.absent(),
+                Value<double> habitualCaffeineMg = const Value.absent(),
+                Value<int> bipolarHistory = const Value.absent(),
+                Value<int> retinalDisease = const Value.absent(),
+                Value<int> photosensitizingMeds = const Value.absent(),
+                Value<String> melatoninContraindicationsJson = const Value.absent(),
+                Value<int> lightPerception = const Value.absent(),
+                Value<int> caffeineSensitive = const Value.absent(),
+                Value<int> pregnantOrNursing = const Value.absent(),
                 Value<int> defaultUseMelatonin = const Value.absent(),
                 Value<int?> melatoninConsentUtc = const Value.absent(),
                 Value<int> defaultUseCaffeine = const Value.absent(),
@@ -6268,6 +7573,20 @@ class $$UserProfilesTableTableManager
                 ageYears: ageYears,
                 sex: sex,
                 caffeineMetabolism: caffeineMetabolism,
+                workSleepStartMin: workSleepStartMin,
+                workSleepEndMin: workSleepEndMin,
+                freeSleepStartMin: freeSleepStartMin,
+                freeSleepEndMin: freeSleepEndMin,
+                meqScore: meqScore,
+                bodyWeightKg: bodyWeightKg,
+                habitualCaffeineMg: habitualCaffeineMg,
+                bipolarHistory: bipolarHistory,
+                retinalDisease: retinalDisease,
+                photosensitizingMeds: photosensitizingMeds,
+                melatoninContraindicationsJson: melatoninContraindicationsJson,
+                lightPerception: lightPerception,
+                caffeineSensitive: caffeineSensitive,
+                pregnantOrNursing: pregnantOrNursing,
                 defaultUseMelatonin: defaultUseMelatonin,
                 melatoninConsentUtc: melatoninConsentUtc,
                 defaultUseCaffeine: defaultUseCaffeine,
@@ -7971,6 +9290,9 @@ typedef $$ActionBlocksTableCreateCompanionBuilder = ActionBlocksCompanion Functi
   Value<int?> targetLuxMax,
   Value<double?> doseMgMin,
   Value<double?> doseMgMax,
+  Value<String?> eyewearMode,
+  Value<String?> melatoninMode,
+  Value<String?> napTier,
   required String contextEnv,
   required String guidanceCode,
   Value<String?> adherenceStatus,
@@ -7988,6 +9310,9 @@ typedef $$ActionBlocksTableUpdateCompanionBuilder = ActionBlocksCompanion Functi
   Value<int?> targetLuxMax,
   Value<double?> doseMgMin,
   Value<double?> doseMgMax,
+  Value<String?> eyewearMode,
+  Value<String?> melatoninMode,
+  Value<String?> napTier,
   Value<String> contextEnv,
   Value<String> guidanceCode,
   Value<String?> adherenceStatus,
@@ -8065,6 +9390,15 @@ class $$ActionBlocksTableFilterComposer extends Composer<_$AppDatabase, $ActionB
 
   ColumnFilters<double> get doseMgMax =>
       $composableBuilder(column: $table.doseMgMax, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get eyewearMode =>
+      $composableBuilder(column: $table.eyewearMode, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get melatoninMode =>
+      $composableBuilder(column: $table.melatoninMode, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get napTier =>
+      $composableBuilder(column: $table.napTier, builder: (column) => ColumnFilters(column));
 
   ColumnFilters<String> get contextEnv =>
       $composableBuilder(column: $table.contextEnv, builder: (column) => ColumnFilters(column));
@@ -8156,6 +9490,17 @@ class $$ActionBlocksTableOrderingComposer extends Composer<_$AppDatabase, $Actio
   ColumnOrderings<double> get doseMgMax =>
       $composableBuilder(column: $table.doseMgMax, builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<String> get eyewearMode =>
+      $composableBuilder(column: $table.eyewearMode, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get melatoninMode => $composableBuilder(
+    column: $table.melatoninMode,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get napTier =>
+      $composableBuilder(column: $table.napTier, builder: (column) => ColumnOrderings(column));
+
   ColumnOrderings<String> get contextEnv =>
       $composableBuilder(column: $table.contextEnv, builder: (column) => ColumnOrderings(column));
 
@@ -8225,6 +9570,15 @@ class $$ActionBlocksTableAnnotationComposer extends Composer<_$AppDatabase, $Act
 
   GeneratedColumn<double> get doseMgMax =>
       $composableBuilder(column: $table.doseMgMax, builder: (column) => column);
+
+  GeneratedColumn<String> get eyewearMode =>
+      $composableBuilder(column: $table.eyewearMode, builder: (column) => column);
+
+  GeneratedColumn<String> get melatoninMode =>
+      $composableBuilder(column: $table.melatoninMode, builder: (column) => column);
+
+  GeneratedColumn<String> get napTier =>
+      $composableBuilder(column: $table.napTier, builder: (column) => column);
 
   GeneratedColumn<String> get contextEnv =>
       $composableBuilder(column: $table.contextEnv, builder: (column) => column);
@@ -8313,6 +9667,9 @@ class $$ActionBlocksTableTableManager
                 Value<int?> targetLuxMax = const Value.absent(),
                 Value<double?> doseMgMin = const Value.absent(),
                 Value<double?> doseMgMax = const Value.absent(),
+                Value<String?> eyewearMode = const Value.absent(),
+                Value<String?> melatoninMode = const Value.absent(),
+                Value<String?> napTier = const Value.absent(),
                 Value<String> contextEnv = const Value.absent(),
                 Value<String> guidanceCode = const Value.absent(),
                 Value<String?> adherenceStatus = const Value.absent(),
@@ -8329,6 +9686,9 @@ class $$ActionBlocksTableTableManager
                 targetLuxMax: targetLuxMax,
                 doseMgMin: doseMgMin,
                 doseMgMax: doseMgMax,
+                eyewearMode: eyewearMode,
+                melatoninMode: melatoninMode,
+                napTier: napTier,
                 contextEnv: contextEnv,
                 guidanceCode: guidanceCode,
                 adherenceStatus: adherenceStatus,
@@ -8347,6 +9707,9 @@ class $$ActionBlocksTableTableManager
                 Value<int?> targetLuxMax = const Value.absent(),
                 Value<double?> doseMgMin = const Value.absent(),
                 Value<double?> doseMgMax = const Value.absent(),
+                Value<String?> eyewearMode = const Value.absent(),
+                Value<String?> melatoninMode = const Value.absent(),
+                Value<String?> napTier = const Value.absent(),
                 required String contextEnv,
                 required String guidanceCode,
                 Value<String?> adherenceStatus = const Value.absent(),
@@ -8363,6 +9726,9 @@ class $$ActionBlocksTableTableManager
                 targetLuxMax: targetLuxMax,
                 doseMgMin: doseMgMin,
                 doseMgMax: doseMgMax,
+                eyewearMode: eyewearMode,
+                melatoninMode: melatoninMode,
+                napTier: napTier,
                 contextEnv: contextEnv,
                 guidanceCode: guidanceCode,
                 adherenceStatus: adherenceStatus,
@@ -8458,6 +9824,11 @@ typedef $$CircadianStateCheckpointsTableCreateCompanionBuilder =
       required double sleepPressureS,
       required double caffeinePlasmaC,
       required int predictedCbtminMs,
+      Value<double> sleepInertiaW,
+      Value<double> phaseSigmaH,
+      Value<double> melatoninH1,
+      Value<double> melatoninH2,
+      Value<double> melatoninH3,
       Value<int> rowid,
     });
 typedef $$CircadianStateCheckpointsTableUpdateCompanionBuilder =
@@ -8470,6 +9841,11 @@ typedef $$CircadianStateCheckpointsTableUpdateCompanionBuilder =
       Value<double> sleepPressureS,
       Value<double> caffeinePlasmaC,
       Value<int> predictedCbtminMs,
+      Value<double> sleepInertiaW,
+      Value<double> phaseSigmaH,
+      Value<double> melatoninH1,
+      Value<double> melatoninH2,
+      Value<double> melatoninH3,
       Value<int> rowid,
     });
 
@@ -8527,6 +9903,21 @@ class $$CircadianStateCheckpointsTableFilterComposer
     column: $table.predictedCbtminMs,
     builder: (column) => ColumnFilters(column),
   );
+
+  ColumnFilters<double> get sleepInertiaW =>
+      $composableBuilder(column: $table.sleepInertiaW, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<double> get phaseSigmaH =>
+      $composableBuilder(column: $table.phaseSigmaH, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<double> get melatoninH1 =>
+      $composableBuilder(column: $table.melatoninH1, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<double> get melatoninH2 =>
+      $composableBuilder(column: $table.melatoninH2, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<double> get melatoninH3 =>
+      $composableBuilder(column: $table.melatoninH3, builder: (column) => ColumnFilters(column));
 
   $$CircadianPlansTableFilterComposer get planId {
     final $$CircadianPlansTableFilterComposer composer = $composerBuilder(
@@ -8587,6 +9978,23 @@ class $$CircadianStateCheckpointsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<double> get sleepInertiaW => $composableBuilder(
+    column: $table.sleepInertiaW,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get phaseSigmaH =>
+      $composableBuilder(column: $table.phaseSigmaH, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<double> get melatoninH1 =>
+      $composableBuilder(column: $table.melatoninH1, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<double> get melatoninH2 =>
+      $composableBuilder(column: $table.melatoninH2, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<double> get melatoninH3 =>
+      $composableBuilder(column: $table.melatoninH3, builder: (column) => ColumnOrderings(column));
+
   $$CircadianPlansTableOrderingComposer get planId {
     final $$CircadianPlansTableOrderingComposer composer = $composerBuilder(
       composer: this,
@@ -8635,6 +10043,21 @@ class $$CircadianStateCheckpointsTableAnnotationComposer
 
   GeneratedColumn<int> get predictedCbtminMs =>
       $composableBuilder(column: $table.predictedCbtminMs, builder: (column) => column);
+
+  GeneratedColumn<double> get sleepInertiaW =>
+      $composableBuilder(column: $table.sleepInertiaW, builder: (column) => column);
+
+  GeneratedColumn<double> get phaseSigmaH =>
+      $composableBuilder(column: $table.phaseSigmaH, builder: (column) => column);
+
+  GeneratedColumn<double> get melatoninH1 =>
+      $composableBuilder(column: $table.melatoninH1, builder: (column) => column);
+
+  GeneratedColumn<double> get melatoninH2 =>
+      $composableBuilder(column: $table.melatoninH2, builder: (column) => column);
+
+  GeneratedColumn<double> get melatoninH3 =>
+      $composableBuilder(column: $table.melatoninH3, builder: (column) => column);
 
   $$CircadianPlansTableAnnotationComposer get planId {
     final $$CircadianPlansTableAnnotationComposer composer = $composerBuilder(
@@ -8693,6 +10116,11 @@ class $$CircadianStateCheckpointsTableTableManager
                 Value<double> sleepPressureS = const Value.absent(),
                 Value<double> caffeinePlasmaC = const Value.absent(),
                 Value<int> predictedCbtminMs = const Value.absent(),
+                Value<double> sleepInertiaW = const Value.absent(),
+                Value<double> phaseSigmaH = const Value.absent(),
+                Value<double> melatoninH1 = const Value.absent(),
+                Value<double> melatoninH2 = const Value.absent(),
+                Value<double> melatoninH3 = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => CircadianStateCheckpointsCompanion(
                 planId: planId,
@@ -8703,6 +10131,11 @@ class $$CircadianStateCheckpointsTableTableManager
                 sleepPressureS: sleepPressureS,
                 caffeinePlasmaC: caffeinePlasmaC,
                 predictedCbtminMs: predictedCbtminMs,
+                sleepInertiaW: sleepInertiaW,
+                phaseSigmaH: phaseSigmaH,
+                melatoninH1: melatoninH1,
+                melatoninH2: melatoninH2,
+                melatoninH3: melatoninH3,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -8715,6 +10148,11 @@ class $$CircadianStateCheckpointsTableTableManager
                 required double sleepPressureS,
                 required double caffeinePlasmaC,
                 required int predictedCbtminMs,
+                Value<double> sleepInertiaW = const Value.absent(),
+                Value<double> phaseSigmaH = const Value.absent(),
+                Value<double> melatoninH1 = const Value.absent(),
+                Value<double> melatoninH2 = const Value.absent(),
+                Value<double> melatoninH3 = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => CircadianStateCheckpointsCompanion.insert(
                 planId: planId,
@@ -8725,6 +10163,11 @@ class $$CircadianStateCheckpointsTableTableManager
                 sleepPressureS: sleepPressureS,
                 caffeinePlasmaC: caffeinePlasmaC,
                 predictedCbtminMs: predictedCbtminMs,
+                sleepInertiaW: sleepInertiaW,
+                phaseSigmaH: phaseSigmaH,
+                melatoninH1: melatoninH1,
+                melatoninH2: melatoninH2,
+                melatoninH3: melatoninH3,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0

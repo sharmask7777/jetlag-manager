@@ -32,6 +32,7 @@ Future<void> pumpNow(
   required int nowMs,
   Brightness brightness = Brightness.light,
   List<ActionBlock>? tapped,
+  bool lightRestricted = false,
 }) async {
   await tester.pumpWidget(
     MaterialApp(
@@ -42,6 +43,7 @@ Future<void> pumpNow(
           nowMs: nowMs,
           labelFor: (b) => '${b.startUtcMs}→${b.endUtcMs}',
           onTapBlock: (b) => tapped?.add(b),
+          lightRestricted: lightRestricted,
         ),
       ),
     ),
@@ -169,6 +171,23 @@ void main() {
       expect(find.textContaining('Plan complete'), findsWidgets);
       expect(find.byIcon(Icons.check_circle), findsOneWidget);
       expect(find.byType(LinearProgressIndicator), findsNothing);
+    });
+
+    testWidgets('light-restricted current SEEK_LIGHT uses capped-light label', (tester) async {
+      await pumpNow(
+        tester,
+        blocks: [blk('cur', at(8), at(9), 'SEEK_LIGHT')],
+        nowMs: at(8, 30),
+        lightRestricted: true,
+      );
+      expect(
+        find.descendant(of: byId('now_current_action'), matching: find.text('Capped light only')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: byId('now_current_action'), matching: find.text('Seek light')),
+        findsNothing,
+      );
     });
 
     testWidgets('empty plan shows both placeholder cards', (tester) async {

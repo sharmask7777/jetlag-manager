@@ -52,6 +52,9 @@ class BlockUpsert {
     this.targetLuxMax,
     this.doseMgMin,
     this.doseMgMax,
+    this.eyewearMode,
+    this.melatoninMode,
+    this.napTier,
     this.adherenceStatus,
     this.adherenceLoggedMs,
   });
@@ -71,6 +74,9 @@ class BlockUpsert {
   final int? targetLuxMax;
   final double? doseMgMin;
   final double? doseMgMax;
+  final String? eyewearMode;
+  final String? melatoninMode;
+  final String? napTier;
 
   /// GROUND_DAY | GROUND_NIGHT | AIRPORT_TRANSIT | IN_FLIGHT |
   /// TAKEOFF_LANDING (column CHECK).
@@ -90,6 +96,11 @@ class CheckpointUpsert {
     required this.sleepPressureS,
     required this.caffeinePlasmaC,
     required this.predictedCbtminMs,
+    this.sleepInertiaW = 0,
+    this.phaseSigmaH = 1.5,
+    this.melatoninH1 = 0,
+    this.melatoninH2 = 0,
+    this.melatoninH3 = 0,
   });
 
   final int timestampUtcMs;
@@ -99,6 +110,11 @@ class CheckpointUpsert {
   final double sleepPressureS;
   final double caffeinePlasmaC;
   final int predictedCbtminMs;
+  final double sleepInertiaW;
+  final double phaseSigmaH;
+  final double melatoninH1;
+  final double melatoninH2;
+  final double melatoninH3;
 }
 
 /// One segment's slice of a whole-trip generation (Task 10 fix round 1):
@@ -416,6 +432,9 @@ class PlanRepository {
               targetLuxMax: Value(block.targetLuxMax),
               doseMgMin: Value(block.doseMgMin),
               doseMgMax: Value(block.doseMgMax),
+              eyewearMode: Value(block.eyewearMode),
+              melatoninMode: Value(block.melatoninMode),
+              napTier: Value(block.napTier),
               contextEnv: block.contextEnv,
               guidanceCode: block.guidanceCode,
               adherenceStatus: Value(block.adherenceStatus),
@@ -439,6 +458,11 @@ class PlanRepository {
               sleepPressureS: checkpoint.sleepPressureS,
               caffeinePlasmaC: checkpoint.caffeinePlasmaC,
               predictedCbtminMs: checkpoint.predictedCbtminMs,
+              sleepInertiaW: Value(checkpoint.sleepInertiaW),
+              phaseSigmaH: Value(checkpoint.phaseSigmaH),
+              melatoninH1: Value(checkpoint.melatoninH1),
+              melatoninH2: Value(checkpoint.melatoninH2),
+              melatoninH3: Value(checkpoint.melatoninH3),
             ),
           );
     }

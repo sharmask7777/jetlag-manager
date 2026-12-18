@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:circadian_engine/circadian_engine.dart' as eng;
+import 'package:jetlag_manager/core/clinical_guard.dart';
 import 'package:jetlag_manager/data/db/app_database.dart';
 import 'package:jetlag_manager/data/repositories/airport_repository.dart';
 import 'package:jetlag_manager/data/repositories/plan_repository.dart';
@@ -11,7 +12,7 @@ import 'package:jetlag_manager/data/repositories/trip_repository.dart';
 /// Engine stamp stored on every generated plan row (and in its snapshot).
 /// Mirrors `version` in `packages/circadian_engine/pubspec.yaml`; bump both
 /// together when the solver behaviour changes.
-const String planEngineVersion = 'circadian_engine-0.2.0';
+const String planEngineVersion = 'circadian_engine-0.3.0';
 
 /// The trip does not exist (or is soft-deleted).
 final class TripNotFoundError implements Exception {
@@ -31,6 +32,17 @@ final class MelatoninConsentRequiredError implements Exception {
 
   @override
   String toString() => 'MelatoninConsentRequiredError: melatonin consent required';
+}
+
+/// Melatonin is requested for this generation while the profile records a
+/// hard contraindication (e.g. fluvoxamine/warfarin/epilepsy/autoimmune
+/// therapy) or pregnancy/lactation. Generation fails closed before solving.
+final class MelatoninContraindicatedError implements Exception {
+  const new();
+
+  @override
+  String toString() =>
+      'MelatoninContraindicatedError: melatonin contraindicated by clinical screen';
 }
 
 /// The persisted profile carries a sleep window outside the engine's accepted
@@ -139,6 +151,20 @@ PlanSettings planSettingsFromSnapshotJson(String snapshotJson) {
   );
 }
 
+/// Reads the persisted unclamped requested horizon start (new snapshots);
+/// legacy snapshots return null so replan keeps its previous desired-start
+/// semantics.
+int? requestedHorizonStartFromSnapshotJson(String snapshotJson) {
+  try {
+    final decoded = jsonDecode(snapshotJson);
+    if (decoded is! Map<String, dynamic>) return null;
+    final value = decoded['requested_horizon_start_utc_ms'];
+    return value is int ? value : null;
+  } on Object {
+    return null;
+  }
+}
+
 /// Injectable solver seam: production runs the engine in a background
 /// isolate ([eng.computeTripPlanOffline]); widget tests substitute a canned
 /// result so the fake-async zone never waits on a real isolate.
@@ -238,6 +264,9 @@ final class PlanController {
     final profile = await _requireProfile(trip.profileId);
     _ensureValidProfileWindow(profile);
     final effective = settings ?? PlanSettings.fromProfile(profile);
+    if (effective.useMelatonin && isMelatoninContraindicatedProfile(profile)) {
+      throw const MelatoninContraindicatedError();
+    }
     if (effective.useMelatonin && profile.melatoninConsentUtc == null) {
       throw const MelatoninConsentRequiredError();
     }
@@ -263,12 +292,19 @@ final class PlanController {
     final airports = await _airportLocations(legs);
     final prior = await _resolvePrior(existing, freshSolveOnMismatch: freshSolveOnMismatch);
     final priorPlan = prior?.plan;
+    final nowMs = nowUtcMs();
+    final complianceConfirmed =
+        prior == null ||
+        prior.rows
+            .where((row) => row.priority == 1 && row.startUtcMs < nowMs)
+            .every((row) => row.adherenceStatus == 'FOLLOWED');
     final input = _solverInput(
       profile: profile,
       settings: effective,
       legs: legs,
       airports: airports,
       priorPlan: priorPlan,
+      complianceConfirmed: complianceConfirmed,
     );
     final segmented = await _solve(input, allowFresh: freshSolveOnMismatch);
     final outcome = await _persist(
@@ -327,6 +363,7 @@ final class PlanController {
       preTravelDays: input.preTravelDays,
       targetMode: input.targetMode,
       quickTurnaroundOverride: input.quickTurnaroundOverride,
+      complianceConfirmed: input.complianceConfirmed,
     );
   }
 
@@ -403,15 +440,35 @@ final class PlanController {
     required List<FlightLeg> legs,
     required Map<String, eng.AirportLocation> airports,
     required eng.PlanResult? priorPlan,
+    required bool complianceConfirmed,
   }) {
     return eng.SolverInput(
       profile: eng.ProfileSnapshot(
         sleepStartMin: profile.sleepStartMin,
         sleepEndMin: profile.sleepEndMin,
+        workSleepStartMin: profile.workSleepStartMin,
+        workSleepEndMin: profile.workSleepEndMin,
+        freeSleepStartMin: profile.freeSleepStartMin,
+        freeSleepEndMin: profile.freeSleepEndMin,
+        meqScore: profile.meqScore,
         chronotype: _chronotypeFor(profile.chronotype),
         ageYears: profile.ageYears,
         sex: _sexFor(profile.sex),
         caffeineMetabolism: _caffeineFor(profile.caffeineMetabolism),
+        bodyWeightKg: profile.bodyWeightKg,
+        habitualCaffeineMg: profile.habitualCaffeineMg,
+        clinicalScreen: eng.ClinicalScreen(
+          bipolarHistory: profile.bipolarHistory == 1,
+          retinalDisease: profile.retinalDisease == 1,
+          photosensitizingMeds: profile.photosensitizingMeds == 1,
+          melatoninContraindications: hasMelatoninContraindications(
+            profile.melatoninContraindicationsJson,
+          ),
+          lightPerception: profile.lightPerception == 1,
+          caffeineSensitive: profile.caffeineSensitive == 1,
+          pregnantOrNursing:
+              profile.pregnantOrNursing == 1 || profile.caffeineMetabolism == 'PREGNANCY',
+        ),
         useMelatonin: settings.useMelatonin,
         useCaffeine: settings.useCaffeine,
         usePreTravel: settings.usePreTravel,
@@ -435,6 +492,7 @@ final class PlanController {
       priorPlan: priorPlan,
       preTravelDays: settings.preTravelDays,
       quickTurnaroundOverride: settings.quickTurnaroundOverride,
+      complianceConfirmed: complianceConfirmed,
     );
   }
 
@@ -464,6 +522,9 @@ final class PlanController {
         blocks: blocks,
         checkpoints: checkpoints,
         strategy: _strategyFor(plans.first.strategy),
+        requestedHorizonStartUtcMs: plans.isEmpty
+            ? null
+            : requestedHorizonStartFromSnapshotJson(plans.first.profileSnapshotJson),
       ),
       rows: rows,
     );
@@ -489,7 +550,34 @@ final class PlanController {
       targetLuxMax: row.targetLuxMax,
       doseMgMin: row.doseMgMin,
       doseMgMax: row.doseMgMax,
+      eyewearMode: _eyewearModeFor(row.eyewearMode),
+      melatoninMode: _melatoninModeFor(row.melatoninMode),
+      napTier: _napTierFor(row.napTier),
     );
+  }
+
+  static eng.EyewearMode? _eyewearModeFor(String? dbValue) {
+    if (dbValue == null) return null;
+    for (final value in eng.EyewearMode.values) {
+      if (value.dbValue == dbValue) return value;
+    }
+    return null;
+  }
+
+  static eng.MelatoninMode? _melatoninModeFor(String? dbValue) {
+    if (dbValue == null) return null;
+    for (final value in eng.MelatoninMode.values) {
+      if (value.dbValue == dbValue) return value;
+    }
+    return null;
+  }
+
+  static eng.NapTier? _napTierFor(String? dbValue) {
+    if (dbValue == null) return null;
+    for (final value in eng.NapTier.values) {
+      if (value.dbValue == dbValue) return value;
+    }
+    return null;
   }
 
   eng.StateCheckpoint _engineCheckpoint(CircadianStateCheckpoint row) {
@@ -501,6 +589,11 @@ final class PlanController {
         n: row.photoreceptorN,
         s: row.sleepPressureS,
         caffeineMgL: row.caffeinePlasmaC,
+        sleepInertiaW: row.sleepInertiaW,
+        phaseSigmaH: row.phaseSigmaH,
+        melatoninH1: row.melatoninH1,
+        melatoninH2: row.melatoninH2,
+        melatoninH3: row.melatoninH3,
       ),
       predictedCbtminMs: row.predictedCbtminMs,
     );
@@ -520,6 +613,8 @@ final class PlanController {
       settings: settings,
       tzdataVersion: legs.first.tzdataVersion,
       generatedAtMs: now,
+      clinicalWarnings: segmented.clinicalWarnings,
+      requestedHorizonStartMs: segmented.stitchedPlan.requestedHorizonStartUtcMs,
     );
     final strategy = segmented.quickTurnaroundEvaluation?.strategy ?? segmented.strategy;
     final locked = trip.status == 'ACTIVE';
@@ -579,6 +674,11 @@ final class PlanController {
           sleepPressureS: checkpoint.state.s,
           caffeinePlasmaC: checkpoint.state.caffeineMgL,
           predictedCbtminMs: checkpoint.predictedCbtminMs,
+          sleepInertiaW: checkpoint.state.sleepInertiaW,
+          phaseSigmaH: checkpoint.state.phaseSigmaH,
+          melatoninH1: checkpoint.state.melatoninH1,
+          melatoninH2: checkpoint.state.melatoninH2,
+          melatoninH3: checkpoint.state.melatoninH3,
         ),
       );
     }
@@ -625,6 +725,9 @@ final class PlanController {
       targetLuxMax: block.targetLuxMax,
       doseMgMin: block.doseMgMin,
       doseMgMax: block.doseMgMax,
+      eyewearMode: block.eyewearMode?.dbValue,
+      melatoninMode: block.melatoninMode?.dbValue,
+      napTier: block.napTier?.dbValue,
       adherenceStatus: match?.adherenceStatus,
       adherenceLoggedMs: match?.adherenceLoggedMs,
     );
@@ -637,15 +740,33 @@ final class PlanController {
     required PlanSettings settings,
     required String tzdataVersion,
     required int generatedAtMs,
+    List<String> clinicalWarnings = const [],
+    int? requestedHorizonStartMs,
   }) {
     return jsonEncode({
       'profile': {
         'sleep_start_min': profile.sleepStartMin,
         'sleep_end_min': profile.sleepEndMin,
+        'work_sleep_start_min': profile.workSleepStartMin,
+        'work_sleep_end_min': profile.workSleepEndMin,
+        'free_sleep_start_min': profile.freeSleepStartMin,
+        'free_sleep_end_min': profile.freeSleepEndMin,
+        'meq_score': profile.meqScore,
         'chronotype': profile.chronotype,
         'age_years': profile.ageYears,
         'sex': profile.sex,
         'caffeine_metabolism': profile.caffeineMetabolism,
+        'body_weight_kg': profile.bodyWeightKg,
+        'habitual_caffeine_mg': profile.habitualCaffeineMg,
+        'clinical_screen': {
+          'bipolar_history': profile.bipolarHistory == 1,
+          'retinal_disease': profile.retinalDisease == 1,
+          'photosensitizing_meds': profile.photosensitizingMeds == 1,
+          'melatonin_contraindications_json': profile.melatoninContraindicationsJson,
+          'light_perception': profile.lightPerception == 1,
+          'caffeine_sensitive': profile.caffeineSensitive == 1,
+          'pregnant_or_nursing': profile.pregnantOrNursing == 1,
+        },
       },
       'toggles': {
         'use_melatonin': settings.useMelatonin,
@@ -653,11 +774,13 @@ final class PlanController {
         'use_pre_travel': settings.usePreTravel,
         'use_naps': settings.useNaps,
       },
+      'clinical_warnings': clinicalWarnings,
       'pre_travel_days': settings.preTravelDays,
       'quick_turnaround_override': settings.quickTurnaroundOverride.dbValue,
       'engine_version': planEngineVersion,
       'tzdata_version': tzdataVersion,
       'generated_at_utc_ms': generatedAtMs,
+      'requested_horizon_start_utc_ms': ?requestedHorizonStartMs,
     });
   }
 

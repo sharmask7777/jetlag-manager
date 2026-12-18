@@ -32,9 +32,9 @@ const double _colGap = 6;
 const double _melatoninZoneHeight = 36;
 
 /// Human-readable label for a persisted `action_type` value.
-String planActionLabel(String actionType) {
+String planActionLabel(String actionType, {bool lightRestricted = false}) {
   return switch (actionType) {
-    'SEEK_LIGHT' => 'Seek light',
+    'SEEK_LIGHT' => lightRestricted ? 'Capped light only' : 'Seek light',
     'AVOID_LIGHT' => 'Avoid light',
     'SLEEP' => 'Sleep',
     'NAP' => 'Nap',
@@ -42,6 +42,7 @@ String planActionLabel(String actionType) {
     'MELATONIN' => 'Melatonin',
     'CAFFEINE_OK' => 'Caffeine OK',
     'CAFFEINE_CUTOFF' => 'Caffeine cutoff',
+    'PEAK_FATIGUE' => 'Peak fatigue',
     _ => actionType,
   };
 }
@@ -56,6 +57,7 @@ IconData planActionIcon(String actionType) {
     'MELATONIN' => Icons.medication,
     'CAFFEINE_OK' => Icons.coffee,
     'CAFFEINE_CUTOFF' => Icons.coffee_outlined,
+    'PEAK_FATIGUE' => Icons.warning_amber_rounded,
     _ => Icons.schedule,
   };
 }
@@ -70,6 +72,7 @@ Color planActionColor(String actionType, Brightness brightness) {
     'AVOID_LIGHT' => planAvoidColor,
     'SLEEP' => planSleepColor,
     'NAP' => planNapColor,
+    'PEAK_FATIGUE' => const Color(0xFFD32F2F),
     _ => Colors.transparent,
   };
   if (brightness != Brightness.dark || base == Colors.transparent) {
@@ -82,7 +85,7 @@ Color planActionColor(String actionType, Brightness brightness) {
 /// the deep-blue sleep fill, near-black on the bright fills.
 Color planActionOnColor(String actionType, Brightness brightness) {
   return switch (actionType) {
-    'SLEEP' => Colors.white,
+    'SLEEP' || 'PEAK_FATIGUE' => Colors.white,
     _ =>
       brightness == Brightness.dark && actionType == 'AVOID_LIGHT'
           ? Colors.white
@@ -174,7 +177,8 @@ final class CoffeeSlashPainter extends CustomPainter {
 bool _isMarkerBlock(ActionBlock block) {
   return block.actionType == 'MELATONIN' ||
       block.actionType == 'CAFFEINE_OK' ||
-      block.actionType == 'CAFFEINE_CUTOFF';
+      block.actionType == 'CAFFEINE_CUTOFF' ||
+      block.actionType == 'PEAK_FATIGUE';
 }
 
 bool _isFlightContext(ActionBlock block) {
@@ -366,6 +370,7 @@ class PlanVisual extends ConsumerStatefulWidget {
     required this.nowUtcMs,
     required this.onTapBlock,
     this.shrinkWrap = false,
+    this.lightRestricted = false,
     super.key,
   });
 
@@ -374,6 +379,7 @@ class PlanVisual extends ConsumerStatefulWidget {
   final List<LegSpan> legs;
   final int nowUtcMs;
   final void Function(ActionBlock) onTapBlock;
+  final bool lightRestricted;
 
   /// When true, disables internal scrolling for embedding inside an outer
   /// scroll view; standalone and TimelineScreen Visual mode keep false so
@@ -473,8 +479,9 @@ class _PlanVisualState extends ConsumerState<PlanVisual> {
             mode: widget.mode,
             legs: widget.legs,
             onTapBlock: widget.onTapBlock,
+            lightRestricted: widget.lightRestricted,
           ),
-        const _PlanLegend(),
+        _PlanLegend(lightRestricted: widget.lightRestricted),
       ],
     );
     return Semantics(
@@ -498,6 +505,7 @@ class _DaySection extends StatelessWidget {
     required this.mode,
     required this.legs,
     required this.onTapBlock,
+    this.lightRestricted = false,
   });
 
   final _DayData day;
@@ -506,6 +514,7 @@ class _DaySection extends StatelessWidget {
   final DisplayTzMode mode;
   final List<LegSpan> legs;
   final void Function(ActionBlock) onTapBlock;
+  final bool lightRestricted;
 
   @override
   Widget build(BuildContext context) {
@@ -532,6 +541,7 @@ class _DaySection extends StatelessWidget {
                 mode: mode,
                 legs: legs,
                 onTapBlock: onTapBlock,
+                lightRestricted: lightRestricted,
               ),
             ),
           ],
@@ -594,6 +604,7 @@ class _VerticalDayTrack extends StatelessWidget {
     required this.mode,
     required this.legs,
     required this.onTapBlock,
+    this.lightRestricted = false,
   });
 
   final _DayData day;
@@ -602,6 +613,7 @@ class _VerticalDayTrack extends StatelessWidget {
   final DisplayTzMode mode;
   final List<LegSpan> legs;
   final void Function(ActionBlock) onTapBlock;
+  final bool lightRestricted;
 
   double _yFor(double minutes) => minutes / _minutesPerDay * _dayTrackHeight;
 
@@ -728,6 +740,42 @@ class _VerticalDayTrack extends StatelessWidget {
             ),
           ),
         );
+      } else if (marker.actionType == 'PEAK_FATIGUE') {
+        final top = y.clamp(0.0, _dayTrackHeight - 24);
+        widgets.add(
+          Positioned(
+            left: cols.primaryLeft,
+            top: top,
+            width: cols.primaryWidth,
+            height: 24,
+            child: Semantics(
+              identifier: 'peak_fatigue_${marker.id}',
+              button: true,
+              label: 'Peak fatigue — avoid driving',
+              child: GestureDetector(
+                onTap: () => onTapBlock(marker),
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFD32F2F),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  alignment: Alignment.centerLeft,
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  child: const Text(
+                    'Peak fatigue — avoid driving',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
       }
     }
     return widgets;
@@ -812,6 +860,7 @@ class _VerticalDayTrack extends StatelessWidget {
                 mode: mode,
                 legs: legs,
                 barHeight: h,
+                lightRestricted: lightRestricted,
                 onTap: () => onTapBlock(p.block),
               ),
             ),
@@ -824,6 +873,7 @@ class _VerticalDayTrack extends StatelessWidget {
                 mode: mode,
                 legs: legs,
                 barHeight: h,
+                lightRestricted: lightRestricted,
                 onTap: () => onTapBlock(p.block),
               ),
             ),
@@ -856,6 +906,7 @@ class _Segment extends StatelessWidget {
     required this.legs,
     required this.barHeight,
     required this.onTap,
+    this.lightRestricted = false,
   });
 
   final ActionBlock block;
@@ -863,11 +914,12 @@ class _Segment extends StatelessWidget {
   final List<LegSpan> legs;
   final double barHeight;
   final VoidCallback onTap;
+  final bool lightRestricted;
 
   String get _label {
     final start = formatDisplayTimeOfDay(displayDateTime(block.startUtcMs, mode, legs));
     final end = formatDisplayTimeOfDay(displayDateTime(block.endUtcMs, mode, legs));
-    return '${planActionLabel(block.actionType)} $start–$end';
+    return '${planActionLabel(block.actionType, lightRestricted: lightRestricted)} $start–$end';
   }
 
   Widget _contentOverlay(BuildContext context, Color onColor) {
@@ -887,7 +939,7 @@ class _Segment extends StatelessWidget {
                 const SizedBox(width: 4),
                 Expanded(
                   child: Text(
-                    planActionLabel(block.actionType),
+                    planActionLabel(block.actionType, lightRestricted: lightRestricted),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: Theme.of(context).textTheme.labelSmall
@@ -1127,7 +1179,9 @@ class _MelatoninZone extends StatelessWidget {
 }
 
 class _PlanLegend extends StatelessWidget {
-  const new();
+  const new({this.lightRestricted = false});
+
+  final bool lightRestricted;
 
   Widget _chip(Color color, String label) {
     return Row(
@@ -1155,10 +1209,14 @@ class _PlanLegend extends StatelessWidget {
           spacing: 12,
           runSpacing: 8,
           children: [
-            _chip(planActionColor('SEEK_LIGHT', brightness), 'Seek light'),
+            _chip(
+              planActionColor('SEEK_LIGHT', brightness),
+              planActionLabel('SEEK_LIGHT', lightRestricted: lightRestricted),
+            ),
             _chip(planActionColor('AVOID_LIGHT', brightness), 'Avoid light'),
             _chip(planActionColor('SLEEP', brightness), 'Sleep'),
             _chip(planActionColor('NAP', brightness), 'Nap'),
+            _chip(planActionColor('PEAK_FATIGUE', brightness), 'Peak fatigue'),
             const Row(
               mainAxisSize: MainAxisSize.min,
               children: [

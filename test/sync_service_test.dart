@@ -329,7 +329,7 @@ void main() {
         final request = adapter.requests.single;
         expect(request.path, '/api/v1/sync');
         expect(_header(request.headers, 'Authorization'), 'Bearer test-token');
-        expect(_header(request.headers, 'X-Client-Engine-Version'), 'circadian_engine-0.2.0');
+        expect(_header(request.headers, 'X-Client-Engine-Version'), 'circadian_engine-0.3.0');
         expect(_header(request.headers, 'X-Tzdata-Version'), bundledTzdataVersion);
         expect(_header(request.headers, 'Idempotency-Key'), outboxId);
         final body = request.body!;
@@ -356,6 +356,68 @@ void main() {
         final payload = mutation['payload'] as Map<String, dynamic>;
         expect(payload['sleep_start_min'], 1380);
         expect(payload['chronotype'], 'INTERMEDIATE');
+      },
+    );
+
+    test(
+      'push includes pregnant_or_nursing and pull applies it on a server profile change',
+      () async {
+        await profiles.upsert(
+          const ProfileUpsert(
+            id: 'profile-1',
+            sleepStartMin: 1380,
+            sleepEndMin: 420,
+            chronotype: 'INTERMEDIATE',
+            ageYears: 34,
+            sex: 'FEMALE',
+            pregnantOrNursing: true,
+            melatoninContraindicationsJson: '["fluvoxamine"]',
+          ),
+        );
+        final outboxId = (await outboxRows()).single.id;
+        adapter.handler = (_) async => (
+          200,
+          <String, dynamic>{
+            'new_sync_cursor': 'cursor-preg',
+            'mutation_results': [
+              {'outbox_id': outboxId, 'status': 'APPLIED', 'new_revision': 2},
+            ],
+            'server_changes': <dynamic>[],
+          },
+        );
+        await makeSync().pushOutbox();
+        final mutation =
+            (adapter.requests.single.body!['mutations'] as List<dynamic>).single
+                as Map<String, dynamic>;
+        final payload = mutation['payload'] as Map<String, dynamic>;
+        expect(payload['pregnant_or_nursing'], isTrue);
+        expect(payload['melatonin_contraindications_json'], '["fluvoxamine"]');
+
+        final profile = (await profiles.get('profile-1'))!;
+        adapter.handler = (_) async => (
+          200,
+          <String, dynamic>{
+            'new_sync_cursor': 'cursor-preg-pull',
+            'mutation_results': <dynamic>[],
+            'server_changes': [
+              {
+                'entity_type': 'PROFILE',
+                'entity_id': profile.id,
+                'revision': 3,
+                'payload': {
+                  'sleep_start_min': 1380,
+                  'sleep_end_min': 420,
+                  'chronotype': 'INTERMEDIATE',
+                  'age_years': 34,
+                  'sex': 'FEMALE',
+                  'pregnant_or_nursing': false,
+                },
+              },
+            ],
+          },
+        );
+        await makeSync().pullChanges(null);
+        expect((await profiles.get('profile-1'))!.pregnantOrNursing, 0);
       },
     );
 

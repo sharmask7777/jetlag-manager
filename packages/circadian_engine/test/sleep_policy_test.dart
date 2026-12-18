@@ -8,13 +8,13 @@ final int _day0 = DateTime.utc(2026, 12, 20).millisecondsSinceEpoch;
 
 void main() {
   group('sleep policy constants', () {
-    test('match design 5.1 bounds and 30-min slot grid', () {
+    test('match design 5.1 bounds and 15-min slot grid', () {
       expect(minHabitualSleepMin, 240);
       expect(maxHabitualSleepMin, 720);
       expect(minTargetSleepMin, 360);
       expect(maxTargetSleepMin, 570);
-      expect(sleepPolicySlotMs, 1800000);
-      expect(rollingSleepWindowSlots, 48);
+      expect(sleepPolicySlotMs, 900000);
+      expect(rollingSleepWindowSlots, 96);
       expect(rollingSleepWindowSlots * sleepPolicySlotMs, 24 * _hourMs);
     });
   });
@@ -61,18 +61,18 @@ void main() {
       expect(eight.targetSleepMin, 480);
     });
 
-    test('caps for 6 h, 8 h, and 9.5 h targets floor to 30-min slots', () {
+    test('caps for 6 h, 8 h, and 9.5 h targets floor to 15-min slots', () {
       final six = sleepBudgetForWindow(sleepStartMin: 1380, sleepEndMin: 180);
-      expect(six.maxContinuousSleepSlots, 15);
-      expect(six.maxRolling24hSleepSlots, 16);
+      expect(six.maxContinuousSleepSlots, 30);
+      expect(six.maxRolling24hSleepSlots, 32);
 
       final eight = sleepBudgetForWindow(sleepStartMin: 1380, sleepEndMin: 420);
-      expect(eight.maxContinuousSleepSlots, 19);
-      expect(eight.maxRolling24hSleepSlots, 20);
+      expect(eight.maxContinuousSleepSlots, 38);
+      expect(eight.maxRolling24hSleepSlots, 40);
 
       final nineHalf = sleepBudgetForWindow(sleepStartMin: 1320, sleepEndMin: 600);
-      expect(nineHalf.maxContinuousSleepSlots, 20);
-      expect(nineHalf.maxRolling24hSleepSlots, 22);
+      expect(nineHalf.maxContinuousSleepSlots, 40);
+      expect(nineHalf.maxRolling24hSleepSlots, 44);
     });
 
     test('throws ArgumentError for invalid windows', () {
@@ -86,15 +86,15 @@ void main() {
     test('exposes slot caps and converts them to milliseconds', () {
       const budget = SleepBudget(
         targetSleepMin: 480,
-        maxContinuousSleepSlots: 19,
-        maxRolling24hSleepSlots: 20,
+        maxContinuousSleepSlots: 38,
+        maxRolling24hSleepSlots: 40,
       );
       expect(budget.targetSleepMin, 480);
-      expect(budget.maxContinuousSleepSlots, 19);
-      expect(budget.maxRolling24hSleepSlots, 20);
-      expect(budget.maxContinuousSleepMs, 19 * sleepPolicySlotMs);
+      expect(budget.maxContinuousSleepSlots, 38);
+      expect(budget.maxRolling24hSleepSlots, 40);
+      expect(budget.maxContinuousSleepMs, 38 * sleepPolicySlotMs);
       expect(budget.maxContinuousSleepMs, 34200000);
-      expect(budget.maxRolling24hSleepMs, 20 * sleepPolicySlotMs);
+      expect(budget.maxRolling24hSleepMs, 40 * sleepPolicySlotMs);
       expect(budget.maxRolling24hSleepMs, 36000000);
     });
   });

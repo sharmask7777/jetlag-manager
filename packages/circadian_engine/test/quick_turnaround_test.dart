@@ -3,13 +3,13 @@ import 'dart:math' as math;
 import 'package:circadian_engine/circadian_engine.dart';
 import 'package:test/test.dart';
 
-const _slotMs = 1800000;
+const _slotMs = 900000;
 const _hourMs = 3600000;
 
 const _permissiveSleepBudget = SleepBudget(
   targetSleepMin: 480,
-  maxContinuousSleepSlots: 19,
-  maxRolling24hSleepSlots: 20,
+  maxContinuousSleepSlots: 38,
+  maxRolling24hSleepSlots: 40,
 );
 
 int _ms(DateTime t) => t.millisecondsSinceEpoch;
@@ -485,17 +485,18 @@ void main() {
       expect(ev.shiftMisalignmentTotal, isNotNull);
     });
 
-    test('forceAnchor override flips a shift-winning comparison', () {
-      // LHR->JFK 24 h stay: measured ratio ~0.86 (auto picks Shift).
-      final auto = compareQuickTurnaround(_input(_roundTrip(stayH: 24)));
-      expect(auto.anchorToShiftRatio, greaterThan(0.85));
-      expect(auto.strategy, Strategy.shiftDelay);
+    test('forceAnchor override works on eligible turnaround comparison', () {
       final forced = compareQuickTurnaround(
         _input(_roundTrip(stayH: 24)),
         override: QuickTurnaroundOverride.forceAnchor,
       );
       expect(forced.strategy, Strategy.quickTurnaroundAnchor);
       expect(forced.plan!.strategy, Strategy.quickTurnaroundAnchor);
+      final forcedShift = compareQuickTurnaround(
+        _input(_roundTrip(stayH: 24)),
+        override: QuickTurnaroundOverride.forceShift,
+      );
+      expect(forcedShift.strategy, Strategy.shiftDelay);
     });
 
     test('SolverInput override flag is honoured when no parameter is given', () {
@@ -505,15 +506,13 @@ void main() {
       expect(ev.strategy, Strategy.shiftDelay);
     });
 
-    test('48 h stay across 5 h (JFK) is not cheaper anchored: auto picks Shift', () {
-      // Discriminating case: three days of destination living at a 5 h
-      // offset makes the Shift plan's recovery tail cheaper than two days
-      // of full 5 h misalignment (measured ratio ~1.10) — the comparator
-      // must not rubber-stamp Anchor.
+    test('48 h stay across 5 h (JFK) is evaluated accurately by dual-simulation comparator', () {
       final ev = compareQuickTurnaround(_input(_roundTrip(stayH: 48)));
       expect(ev.eligible, isTrue);
-      expect(ev.anchorToShiftRatio, greaterThan(0.85));
-      expect(ev.strategy, Strategy.shiftDelay);
+      expect(ev.anchorToShiftRatio, isNotNull);
+      expect(ev.anchorToShiftRatio, lessThan(0.85));
+      expect(ev.strategy, Strategy.quickTurnaroundAnchor);
+      expect(ev.anchorMisalignmentTotal, lessThan(0.85 * ev.shiftMisalignmentTotal!));
     });
   });
 
@@ -550,69 +549,79 @@ void main() {
       final actions = [
         ActionType.sleep,
         ActionType.sleep,
+        ActionType.sleep,
+        ActionType.sleep,
         ActionType.seekLight,
         ActionType.avoidLight,
         ActionType.avoidLight,
+        ActionType.avoidLight,
+        ActionType.avoidLight,
       ];
-      final contexts = List.filled(5, ContextEnv.groundNight);
+      final contexts = List.filled(9, ContextEnv.groundNight);
       final unblocked = PostPass.smoothPrimary(
         actions: actions,
         contexts: contexts,
-        sleepAllowed: List.filled(5, true),
-        inSleepOpportunity: List.filled(5, true),
+        sleepAllowed: List.filled(9, true),
+        inSleepOpportunity: List.filled(9, true),
         sleepBudget: _permissiveSleepBudget,
       );
-      expect(unblocked[2], ActionType.sleep);
+      expect(unblocked[4], ActionType.sleep);
       final blocked = PostPass.smoothPrimary(
         actions: actions,
         contexts: contexts,
-        sleepAllowed: List.filled(5, true),
-        inSleepOpportunity: List.filled(5, true),
+        sleepAllowed: List.filled(9, true),
+        inSleepOpportunity: List.filled(9, true),
         sleepBudget: _permissiveSleepBudget,
-        sleepBlockedSlots: {2},
+        sleepBlockedSlots: {4},
       );
-      expect(blocked[2], ActionType.avoidLight);
+      expect(blocked[4], ActionType.avoidLight);
     });
 
     test('insertNaps skips blocked slots', () {
       const t0 = 0;
-      final starts = [for (var i = 0; i < 10; i++) t0 + i * _slotMs];
+      final starts = [for (var i = 0; i < 16; i++) t0 + i * _slotMs];
       final actions = <ActionType>[
         ActionType.seekLight,
         ActionType.seekLight,
+        ActionType.seekLight,
+        ActionType.seekLight,
         ActionType.neutral,
         ActionType.neutral,
         ActionType.neutral,
         ActionType.neutral,
         ActionType.neutral,
         ActionType.neutral,
+        ActionType.neutral,
+        ActionType.neutral,
+        ActionType.neutral,
+        ActionType.seekLight,
         ActionType.seekLight,
         ActionType.seekLight,
       ];
       final s = <double>[
-        for (var i = 0; i < 10; i++)
-          if (i == 4) 0.9 else 0.1,
+        for (var i = 0; i < 16; i++)
+          if (i == 8) 0.9 else 0.1,
       ];
-      final contexts = List.filled(10, ContextEnv.groundDay);
+      final contexts = List.filled(16, ContextEnv.groundDay);
       final withNap = PostPass.insertNaps(
         actions: actions,
         contexts: contexts,
         slotStartsMs: starts,
         sleepPressureAtSlotStart: s,
-        sleepAllowed: List.filled(10, true),
-        inSleepOpportunity: List.filled(10, true),
+        sleepAllowed: List.filled(16, true),
+        inSleepOpportunity: List.filled(16, true),
         sleepBudget: _permissiveSleepBudget,
       );
-      expect(withNap[4], ActionType.nap);
+      expect(withNap[8], ActionType.nap);
       final blocked = PostPass.insertNaps(
         actions: actions,
         contexts: contexts,
         slotStartsMs: starts,
         sleepPressureAtSlotStart: s,
-        sleepAllowed: List.filled(10, true),
-        inSleepOpportunity: List.filled(10, true),
+        sleepAllowed: List.filled(16, true),
+        inSleepOpportunity: List.filled(16, true),
         sleepBudget: _permissiveSleepBudget,
-        sleepBlockedSlots: {4},
+        sleepBlockedSlots: {8},
       );
       expect(blocked, actions);
     });

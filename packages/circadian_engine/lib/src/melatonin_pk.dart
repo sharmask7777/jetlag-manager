@@ -14,7 +14,7 @@ import 'package:circadian_engine/src/models.dart';
 /// ```
 ///
 /// [step] freezes `A(phi)` and the light drive `B` within each single
-/// <=0.1 h step (operator splitting); callers MUST use `dtH <= 0.1` h
+/// <=0.25 h step (operator splitting); callers MUST use `dtH <= 0.25` h
 /// ([step] throws [ArgumentError] otherwise).
 class MelatoninPk {
   const new();
@@ -28,20 +28,8 @@ class MelatoninPk {
   /// analytic t1/2 = ln2/beta_CP ≈ 35 min).
   static const double betaCpPerH = 1.206;
 
-  /// Oral absorption rate `beta_AP`, calibrated to the spec §2.2
-  /// immediate-release profile (plasma peak 45-60 min).
-  ///
-  /// Calibration basis: Breslow et al. (2013) report simulated peaks of
-  /// ~50 min for their Aldhous gelatin preparation
-  /// (`beta_AP = 6.67e-4 s^-1`, `epsilon = 0.03`) and ~100 min for their
-  /// Wyatt preparation (`beta_AP = 1.62e-4 s^-1`, `epsilon = 0.10`). Note
-  /// the undisclosed discrepancy: the simple two-exponential analytic peak
-  /// for those same beta values is ~35 / ~70 min, so the paper's simulated
-  /// peaks are later than a bare H3->H2 analytic estimate; that difference
-  /// is not explained in the paper and is not reproduced here. Our
-  /// `beta_AP = 1.4 h^-1` (= 3.89e-4 s^-1, between the two published
-  /// preparations) yields a measured 46 min peak in this model, inside the
-  /// spec's 45-60 min band.
+  /// Oral absorption rate `beta_AP` calibrated to immediate-release
+  /// melatonin (plasma peak ~46 min, inside the 45-60 min IR band).
   static const double betaApPerH = 1.4;
 
   /// Maximum melatonin receptor drive (Breslow 2013 Table 2).
@@ -85,8 +73,8 @@ class MelatoninPk {
   /// interval 11.0 ± 1.4 h; 10 h keeps the modelled offset inside that band).
   static const double synthesisDurationH = 10;
 
-  /// Fixed RK4 step in hours.
-  static const double integrationStepH = 0.1;
+  /// Fixed RK4 step in hours (3 min).
+  static const double integrationStepH = 0.05;
 
   /// Absorption-compartment bolus (pmol/L) produced by an oral [doseMg] dose.
   static double bolusH3PmolPerL(double doseMg) =>
@@ -106,20 +94,23 @@ class MelatoninPk {
   }
 
   /// Melatonin receptor drive `M(H2)` in [0, [mMax]].
-  double effect(double h2PmolPerL) =>
-      mMax / (1 + math.exp((hSatPmolPerL - h2PmolPerL) / sigmaPmolPerL));
+  double effect(double h2PmolPerL) {
+    if (!h2PmolPerL.isFinite) {
+      throw ArgumentError.value(h2PmolPerL, 'h2PmolPerL', 'must be finite');
+    }
+    return mMax / (1 + math.exp((hSatPmolPerL - h2PmolPerL) / sigmaPmolPerL));
+  }
 
   /// Advances the melatonin compartments by [dtH] hours.
   ///
-  /// **Step-size contract (enforced):** callers MUST pass `dtH <=`
-  /// [integrationStepH] (0.1 h); larger or negative [dtH] throws
-  /// [ArgumentError]. Endogenous synthesis `A(phi)` and the light drive `B`
-  /// are frozen within each single <=0.1 h step.
+  /// **Step-size contract (enforced):** callers MUST pass `dtH` in `[0, 0.25]` h
+  /// (sub-stepped at [integrationStepH] = 0.05 h); larger, negative, or non-finite
+  /// [dtH] throws [ArgumentError]. Endogenous synthesis `A(phi)` and the light drive
+  /// `B` are frozen within each sub-step.
   ///
   /// [lightDrive] is the oscillator's photic drive `B` at the current state
-  /// (see `JfkOscillator.lightDrive`). During SLEEP slots callers MUST pass
-  /// the drive computed at 0 lux (see the SLEEP contract on
-  /// `JfkOscillator.step`). An [oralDoseMg] bolus is added to `H3` at the
+  /// (see `CircadianOscillator.lightDrive`). During SLEEP slots callers MUST pass
+  /// the drive computed at 0 lux. An [oralDoseMg] bolus is added to `H3` at the
   /// start of the interval. Only the three melatonin compartments change;
   /// the oscillator, Process S and caffeine are preserved.
   EngineState step(
@@ -128,19 +119,24 @@ class MelatoninPk {
     required double lightDrive,
     double oralDoseMg = 0,
   }) {
-    if (dtH < 0 || dtH > integrationStepH) {
+    if (oralDoseMg < 0 || !oralDoseMg.isFinite) {
+      throw ArgumentError.value(oralDoseMg, 'oralDoseMg', 'must be finite and >= 0');
+    }
+    if (!dtH.isFinite || dtH < 0 || dtH > 0.25) {
       throw ArgumentError.value(
         dtH,
         'dtH',
-        'must be in [0, $integrationStepH] h; subdivide larger slots into <=0.1 h steps',
+        'must be in [0, 0.25] h; subdivide larger slots into <=0.25 h steps',
       );
+    }
+    if (dtH == 0) {
+      return state;
     }
     var h1 = state.melatoninH1;
     var h2 = state.melatoninH2;
     var h3 = state.melatoninH3 + bolusH3PmolPerL(oralDoseMg);
-    final suppression = 1 - lightSuppressionM * lightDrive;
-    final synthesis =
-        endogenousSynthesisPmolPerLPerH(state.phaseRad) * (suppression > 0 ? suppression : 0);
+    final suppression = (1 - lightSuppressionM * lightDrive).clamp(0.0, 1.0);
+    final synthesis = endogenousSynthesisPmolPerLPerH(state.phaseRad) * suppression;
     var remaining = dtH;
     while (remaining > 1e-12) {
       final h = remaining < integrationStepH ? remaining : integrationStepH;

@@ -1,6 +1,7 @@
 import 'dart:isolate';
 
 import 'package:circadian_engine/src/beam_search_solver.dart';
+import 'package:circadian_engine/src/hierarchical_solver.dart';
 import 'package:circadian_engine/src/models.dart';
 import 'package:circadian_engine/src/quick_turnaround.dart';
 import 'package:circadian_engine/src/trip_segments.dart';
@@ -55,6 +56,7 @@ class SegmentedPlanResult {
   Strategy get strategy => stitchedPlan.strategy;
   List<ActionBlock> get blocks => stitchedPlan.blocks;
   List<StateCheckpoint> get checkpoints => stitchedPlan.checkpoints;
+  List<String> get clinicalWarnings => stitchedPlan.clinicalWarnings;
 }
 
 /// Synchronous engine entry point for a whole trip ([SolverInput] legs).
@@ -91,20 +93,20 @@ QuickTurnaroundEvaluation? _maybeEvaluate(SolverInput input) {
 }
 
 PlanResult _solveWholeTrip(SolverInput input, QuickTurnaroundEvaluation? evaluation) {
-  const solver = CircadianBeamSolver();
+  const solver = HierarchicalCircadianSolver();
   if (input.targetMode != SolverTargetMode.finalDestination) {
     return solver.solve(input);
   }
   if (describeTurnaround(input.legs) != null) {
     // Long-stay round trip (ineligible only because stay > 72 h).
-    return solver.solve(solverInputWithTargetMode(input, SolverTargetMode.shiftExcursion));
+    return solver.solve(input, overrideMode: SolverTargetMode.shiftExcursion);
   }
   return solver.solve(input);
 }
 
 /// Slices [whole] into per-segment plans. Segment boundaries sit at the
 /// primary-block start nearest each >36 h layover midpoint (floored to a
-/// 30-min slot first): boundaries are block starts, so no primary block is
+/// 15-min slot first): boundaries are block starts, so no primary block is
 /// ever split, segment slices tile the horizon, and overlay markers are
 /// owned by the segment containing their start instant.
 SegmentedPlanResult _sliceSegments(
@@ -136,7 +138,7 @@ List<int> _segmentBoundaries(List<TripSegment> segments, List<ActionBlock> prima
   final boundaries = <int>[];
   for (var i = 0; i + 1 < segments.length; i++) {
     final layoverMidMs = (segments[i].lastArrivalMs + segments[i + 1].firstDepartureMs) ~/ 2;
-    final floored = (layoverMidMs ~/ 1800000) * 1800000;
+    final floored = (layoverMidMs ~/ 900000) * 900000;
     boundaries.add(_blockStartAtOrAfter(primaries, floored));
   }
   return boundaries;
@@ -161,7 +163,14 @@ PlanResult _sliceRange(PlanResult whole, int startMs, int endMs, bool isFirst) {
             c.timestampUtcMs <= endMs,
       )
       .toList();
-  return PlanResult(blocks: blocks, checkpoints: checkpoints, strategy: whole.strategy);
+  return PlanResult(
+    blocks: blocks,
+    checkpoints: checkpoints,
+    strategy: whole.strategy,
+    solvedDeltaPhiRad: whole.solvedDeltaPhiRad,
+    clinicalWarnings: whole.clinicalWarnings,
+    requestedHorizonStartUtcMs: whole.requestedHorizonStartUtcMs,
+  );
 }
 
 int _compareBlocks(ActionBlock a, ActionBlock b) {

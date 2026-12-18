@@ -37,26 +37,77 @@ enum Sex {
   final String dbValue;
 }
 
-/// Caffeine metabolizer phenotype (spec §2.3 / FR-13).
+/// Caffeine metabolizer phenotype (spec §2.3 / FR-13 & v1.0 CYP1A2/pregnancy).
 enum CaffeineMetabolism {
   fast(dbValue: 'FAST', halfLifeH: 3.5),
-  normal(dbValue: 'NORMAL', halfLifeH: 5),
-  slow(dbValue: 'SLOW', halfLifeH: 7);
+  normal(dbValue: 'NORMAL', halfLifeH: 4.5),
+  slow(dbValue: 'SLOW', halfLifeH: 7),
+  cyp1a2Inhibited(dbValue: 'CYP1A2_INHIBITED', halfLifeH: 8),
+  pregnancy(dbValue: 'PREGNANCY', halfLifeH: 12);
 
   new({required this.dbValue, required this.halfLifeH});
 
   final String dbValue;
 
-  /// Elimination half-life in hours (spec §2.3: 3.5 / 5.0 / 7.0 h).
+  /// Elimination half-life in hours.
   final double halfLifeH;
 }
 
-/// Immutable profile snapshot consumed by the engine (FR-02).
-///
-/// Mirrors the engine-relevant columns of `user_profiles` plus the four
-/// intervention toggles and a body weight used for caffeine's volume of
-/// distribution. Defaults match the schema defaults (melatonin off until
-/// consent; caffeine, pre-travel and naps on).
+/// Hard clinical safety & contraindication screen (Module 7).
+class ClinicalScreen {
+  const new({
+    this.bipolarHistory = false,
+    this.retinalDisease = false,
+    this.photosensitizingMeds = false,
+    this.melatoninContraindications = false,
+    this.lightPerception = true,
+    this.caffeineSensitive = false,
+    this.pregnantOrNursing = false,
+  });
+
+  final bool bipolarHistory;
+  final bool retinalDisease;
+  final bool photosensitizingMeds;
+  final bool melatoninContraindications;
+  final bool lightPerception;
+  final bool caffeineSensitive;
+  final bool pregnantOrNursing;
+}
+
+/// Eyewear recommendation attached to light-avoidance or sleep blocks.
+enum EyewearMode {
+  none(dbValue: 'NONE'),
+  cat3Driving(dbValue: 'CAT3_DRIVING'),
+  amberIndoor530nm(dbValue: 'AMBER_INDOOR_530NM'),
+  blackoutMask(dbValue: 'BLACKOUT_MASK');
+
+  new({required this.dbValue});
+
+  final String dbValue;
+}
+
+/// Melatonin dosing mode (Module 4).
+enum MelatoninMode {
+  chronobiotic(dbValue: 'CHRONOBIOTIC'),
+  combined(dbValue: 'COMBINED'),
+  soporific(dbValue: 'SOPORIFIC');
+
+  new({required this.dbValue});
+
+  final String dbValue;
+}
+
+/// Nap tier (Module 4: 15-20 min power nap vs 60-90 min recovery nap).
+enum NapTier {
+  power15Min(dbValue: 'POWER_15_MIN'),
+  recovery75Min(dbValue: 'RECOVERY_75_MIN');
+
+  new({required this.dbValue});
+
+  final String dbValue;
+}
+
+/// Immutable profile snapshot consumed by the engine (FR-02 / v1.0).
 class ProfileSnapshot {
   const new({
     required this.sleepStartMin,
@@ -64,19 +115,56 @@ class ProfileSnapshot {
     required this.chronotype,
     required this.ageYears,
     required this.sex,
+    int? workSleepStartMin,
+    int? workSleepEndMin,
+    int? freeSleepStartMin,
+    int? freeSleepEndMin,
+    this.meqScore,
     this.caffeineMetabolism = CaffeineMetabolism.normal,
     this.useMelatonin = false,
     this.useCaffeine = true,
     this.usePreTravel = true,
     this.useNaps = true,
     this.bodyWeightKg = 70,
-  }) : assert(sleepStartMin >= 0 && sleepStartMin <= 1439, 'sleepStartMin must be 0-1439'),
+    this.habitualCaffeineMg = 0,
+    this.clinicalScreen = const ClinicalScreen(),
+  }) : workSleepStartMin = workSleepStartMin ?? sleepStartMin,
+       workSleepEndMin = workSleepEndMin ?? sleepEndMin,
+       freeSleepStartMin = freeSleepStartMin ?? sleepStartMin,
+       freeSleepEndMin = freeSleepEndMin ?? sleepEndMin,
+       assert(sleepStartMin >= 0 && sleepStartMin <= 1439, 'sleepStartMin must be 0-1439'),
        assert(sleepEndMin >= 0 && sleepEndMin <= 1439, 'sleepEndMin must be 0-1439'),
+       assert(
+         workSleepStartMin == null || (workSleepStartMin >= 0 && workSleepStartMin <= 1439),
+         'workSleepStartMin must be 0-1439',
+       ),
+       assert(
+         workSleepEndMin == null || (workSleepEndMin >= 0 && workSleepEndMin <= 1439),
+         'workSleepEndMin must be 0-1439',
+       ),
+       assert(
+         freeSleepStartMin == null || (freeSleepStartMin >= 0 && freeSleepStartMin <= 1439),
+         'freeSleepStartMin must be 0-1439',
+       ),
+       assert(
+         freeSleepEndMin == null || (freeSleepEndMin >= 0 && freeSleepEndMin <= 1439),
+         'freeSleepEndMin must be 0-1439',
+       ),
+       assert(meqScore == null || (meqScore >= 16 && meqScore <= 86), 'meqScore must be 16-86'),
        assert(ageYears >= 18 && ageYears <= 100, 'ageYears must be 18-100'),
-       assert(bodyWeightKg > 0, 'bodyWeightKg must be positive');
+       assert(bodyWeightKg > 0 && bodyWeightKg < double.infinity, 'bodyWeightKg must be positive'),
+       assert(
+         habitualCaffeineMg >= 0 && habitualCaffeineMg < double.infinity,
+         'habitualCaffeineMg must be >= 0',
+       );
 
   final int sleepStartMin;
   final int sleepEndMin;
+  final int workSleepStartMin;
+  final int workSleepEndMin;
+  final int freeSleepStartMin;
+  final int freeSleepEndMin;
+  final int? meqScore;
   final Chronotype chronotype;
   final int ageYears;
   final Sex sex;
@@ -86,6 +174,8 @@ class ProfileSnapshot {
   final bool usePreTravel;
   final bool useNaps;
   final double bodyWeightKg;
+  final double habitualCaffeineMg;
+  final ClinicalScreen clinicalScreen;
 }
 
 /// One flight leg with authoritative UTC instants (spec §3.2 `flight_legs`).
@@ -124,6 +214,7 @@ enum ActionType {
   melatonin(dbValue: 'MELATONIN'),
   caffeineOk(dbValue: 'CAFFEINE_OK'),
   caffeineCutoff(dbValue: 'CAFFEINE_CUTOFF'),
+  peakFatigue(dbValue: 'PEAK_FATIGUE'),
   neutral(dbValue: 'NEUTRAL');
 
   new({required this.dbValue});
@@ -160,6 +251,9 @@ class ActionBlock {
     this.targetLuxMax,
     this.doseMgMin,
     this.doseMgMax,
+    this.eyewearMode,
+    this.melatoninMode,
+    this.napTier,
   }) : assert(endUtcMs >= startUtcMs, 'block end must not precede start');
 
   final int startUtcMs;
@@ -168,12 +262,15 @@ class ActionBlock {
   final ContextEnv contextEnv;
   final String guidanceCode;
 
-  /// 1 = primary photic/sleep layer, 2 = melatonin/caffeine overlay.
+  /// 1 = primary photic/sleep layer, 2 = melatonin/caffeine/fatigue overlay.
   final int priority;
   final int? targetLuxMin;
   final int? targetLuxMax;
   final double? doseMgMin;
   final double? doseMgMax;
+  final EyewearMode? eyewearMode;
+  final MelatoninMode? melatoninMode;
+  final NapTier? napTier;
 
   double get durationH => (endUtcMs - startUtcMs) / Duration.millisecondsPerHour;
 
@@ -228,11 +325,26 @@ enum QuickTurnaroundOverride {
 
 /// Result of one solver run.
 class PlanResult {
-  const new({required this.blocks, required this.checkpoints, required this.strategy});
+  const new({
+    required this.blocks,
+    required this.checkpoints,
+    required this.strategy,
+    this.solvedDeltaPhiRad,
+    this.clinicalWarnings = const [],
+    this.requestedHorizonStartUtcMs,
+  });
 
   final List<ActionBlock> blocks;
   final List<StateCheckpoint> checkpoints;
   final Strategy strategy;
+  final double? solvedDeltaPhiRad;
+  final List<String> clinicalWarnings;
+
+  /// Unclamped desired horizon start (`floorSlot(dep - preDays)`) used when
+  /// this plan was generated. Replan uses it with the prior actual start to
+  /// distinguish a short-notice plan clamped to its generation wall-clock
+  /// from a genuine earlier-departure coverage gap.
+  final int? requestedHorizonStartUtcMs;
 }
 
 /// Complete physiological state at one instant.
@@ -240,7 +352,7 @@ class PlanResult {
 /// The JFK oscillator (`x`, `xc`) and Process L (`n`) are advanced by
 /// `JfkOscillator`; Process S, plasma caffeine and the melatonin compartments
 /// are advanced by their respective models. Keeping them in one immutable
-/// value lets the solver chain states across 30-minute decision slots without
+/// value lets the solver chain states across 15-minute decision slots without
 /// hidden mutable caches (NFR-07 determinism).
 class EngineState {
   const new({
@@ -252,6 +364,8 @@ class EngineState {
     this.melatoninH1 = 0,
     this.melatoninH2 = 0,
     this.melatoninH3 = 0,
+    this.sleepInertiaW = 0,
+    this.phaseSigmaH = 1.5,
   });
 
   /// JFK pacemaker activity; CBTmin occurs at `x ≈ -1`, `xc = 0`.
@@ -278,7 +392,14 @@ class EngineState {
   /// Oral absorption compartment (pmol/L).
   final double melatoninH3;
 
-  /// Limit-cycle radius `sqrt(x^2 + xc^2)`; the solver guards `r >= 0.75`.
+  /// Post-awakening sleep inertia W(t) in [0, 1].
+  final double sleepInertiaW;
+
+  /// Open-loop phase uncertainty standard deviation (hours).
+  final double phaseSigmaH;
+
+  /// Limit-cycle radius `sqrt(x^2 + xc^2)`; the solver guards `r >= 0.6`
+  /// (soft barrier) and aborts below `r_min = 0.45`.
   double get r => math.sqrt(x * x + xc * xc);
 
   /// Phase `atan2(xc, x)` in radians; CBTmin sits at `pi` (spec §2.1).
@@ -293,6 +414,8 @@ class EngineState {
     double? melatoninH1,
     double? melatoninH2,
     double? melatoninH3,
+    double? sleepInertiaW,
+    double? phaseSigmaH,
   }) {
     return EngineState(
       x: x ?? this.x,
@@ -303,6 +426,8 @@ class EngineState {
       melatoninH1: melatoninH1 ?? this.melatoninH1,
       melatoninH2: melatoninH2 ?? this.melatoninH2,
       melatoninH3: melatoninH3 ?? this.melatoninH3,
+      sleepInertiaW: sleepInertiaW ?? this.sleepInertiaW,
+      phaseSigmaH: phaseSigmaH ?? this.phaseSigmaH,
     );
   }
 }

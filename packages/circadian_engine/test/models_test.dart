@@ -23,11 +23,19 @@ void main() {
   });
 
   group('CaffeineMetabolism', () {
-    test('half-lives follow spec 2.3 (3.5 / 5.0 / 7.0 h)', () {
+    test('half-lives follow v1.0 profile (3.5 / 4.5 / 7.0 / 8.0 / 12.0 h)', () {
       expect(CaffeineMetabolism.fast.halfLifeH, 3.5);
-      expect(CaffeineMetabolism.normal.halfLifeH, 5.0);
+      expect(CaffeineMetabolism.normal.halfLifeH, 4.5);
       expect(CaffeineMetabolism.slow.halfLifeH, 7.0);
-      expect(CaffeineMetabolism.values.map((m) => m.dbValue), ['FAST', 'NORMAL', 'SLOW']);
+      expect(CaffeineMetabolism.cyp1a2Inhibited.halfLifeH, 8.0);
+      expect(CaffeineMetabolism.pregnancy.halfLifeH, 12.0);
+      expect(CaffeineMetabolism.values.map((m) => m.dbValue), [
+        'FAST',
+        'NORMAL',
+        'SLOW',
+        'CYP1A2_INHIBITED',
+        'PREGNANCY',
+      ]);
     });
   });
 
@@ -96,6 +104,7 @@ void main() {
         'MELATONIN',
         'CAFFEINE_OK',
         'CAFFEINE_CUTOFF',
+        'PEAK_FATIGUE',
         'NEUTRAL',
       ]);
     });

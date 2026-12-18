@@ -1,13 +1,13 @@
 import 'package:circadian_engine/circadian_engine.dart';
 import 'package:test/test.dart';
 
-const _slotMs = 1800000;
+const _slotMs = 900000;
 const _hourMs = 3600000;
 
 const _permissiveSleepBudget = SleepBudget(
   targetSleepMin: 480,
-  maxContinuousSleepSlots: 19,
-  maxRolling24hSleepSlots: 20,
+  maxContinuousSleepSlots: 38,
+  maxRolling24hSleepSlots: 40,
 );
 
 List<bool> _allAllowed(int length) => List<bool>.filled(length, true);
@@ -85,8 +85,8 @@ SolverInput _input({
 T? _firstOrNull<T>(Iterable<T> items) => items.isEmpty ? null : items.first;
 
 /// Fragment invariant (I2): no priority-1 action run shorter than 60 min
-/// except NAP (30 or 90 min). Context-uniform block emission splits a run at
-/// a 30-min context boundary (e.g. TAKEOFF_LANDING) without changing the
+/// except NAP (15 or 75 min). Context-uniform block emission splits a run at
+/// a context boundary (e.g. the 30-min TAKEOFF_LANDING window) without changing the
 /// underlying per-slot action run, so adjacent same-action primary blocks are
 /// coalesced before checking the run duration. Applied to every solver e2e
 /// fixture below.
@@ -96,7 +96,7 @@ void _expectNoShortPrimaryFragments(PlanResult r) {
   void checkRun(ActionType type, int startMs, int endMs) {
     final durMs = endMs - startMs;
     if (type == ActionType.nap) {
-      expect(durMs, anyOf(30 * 60000, 90 * 60000), reason: 'NAP duration $durMs');
+      expect(durMs, anyOf(15 * 60000, 75 * 60000), reason: 'NAP duration $durMs');
     } else {
       expect(
         durMs,
@@ -123,9 +123,31 @@ void _expectNoShortPrimaryFragments(PlanResult r) {
   checkRun(runType, runStart, runEnd);
 }
 
-List<ActionBlock> _coreSleeps(PlanResult r) =>
-    _ofType(r, ActionType.sleep).where((s) => s.endUtcMs - s.startUtcMs >= 3 * _hourMs).toList()
-      ..sort((a, b) => a.startUtcMs.compareTo(b.startUtcMs));
+List<ActionBlock> _coreSleeps(PlanResult r) {
+  final merged = <ActionBlock>[];
+  final sorted = _ofType(r, ActionType.sleep)..sort((a, b) => a.startUtcMs.compareTo(b.startUtcMs));
+  for (final block in sorted) {
+    if (merged.isNotEmpty && merged.last.endUtcMs == block.startUtcMs) {
+      final prev = merged.removeLast();
+      merged.add(
+        ActionBlock(
+          startUtcMs: prev.startUtcMs,
+          endUtcMs: block.endUtcMs,
+          type: ActionType.sleep,
+          contextEnv: prev.contextEnv,
+          guidanceCode: prev.guidanceCode,
+          priority: prev.priority,
+        ),
+      );
+    } else {
+      merged.add(block);
+    }
+  }
+  return [
+    for (final s in merged)
+      if (s.endUtcMs - s.startUtcMs >= 3 * _hourMs) s,
+  ];
+}
 
 bool _sameBlock(ActionBlock a, ActionBlock b) =>
     a.startUtcMs == b.startUtcMs &&
@@ -180,7 +202,7 @@ void main() {
       expect(horizonEnd, _ms(_arr.add(const Duration(days: 7))));
     });
 
-    test('every 30-min slot has exactly one priority-1 primary block (FR-09)', () {
+    test('every 15-min slot has exactly one priority-1 primary block (FR-09)', () {
       final prim = _primary(blrSfo);
       var cursor = horizonStart;
       for (final block in prim) {
@@ -240,10 +262,8 @@ void main() {
         expect(cp.predictedCbtminMs - cp.timestampUtcMs, lessThanOrEqualTo(25 * _hourMs));
       }
       final minR = cps.map((c) => c.state.r).reduce((a, b) => a < b ? a : b);
-      // I4: with the raised amplitude weight the flagship hourly-checkpoint
-      // minimum radius must stay at/above the spec guard floor 0.75 (the
-      // per-slot term is a soft quadratic penalty; see SolverWeights docs).
-      expect(minR, greaterThanOrEqualTo(0.75), reason: 'amplitude guard min r=$minR');
+      // I4: v1 amplitude barrier r_safe = 0.6 (soft) with hard abort floor 0.45.
+      expect(minR, greaterThanOrEqualTo(0.6), reason: 'amplitude guard min r=$minR');
     });
 
     test('SLEEP blocks carry the FR-10 dark-fallback guidance', () {
@@ -362,12 +382,12 @@ void main() {
         reason: 'one cutoff marker per core sleep (cores=${sleeps.length})',
       );
       final cutoffH = SleepCaffeine.fr13CutoffH(
-        doseMg: 80,
+        doseMg: SleepCaffeine.recommendedDoseMg(70),
         metabolism: CaffeineMetabolism.normal,
         bodyWeightKg: 70,
       );
       final peak = SleepCaffeine.singleDosePeakMgL(
-        doseMg: 80,
+        doseMg: SleepCaffeine.recommendedDoseMg(70),
         metabolism: CaffeineMetabolism.normal,
       );
       final prim = _primary(blrSfo);
@@ -384,7 +404,7 @@ void main() {
           final hoursToSleep = (core.startUtcMs - marker.startUtcMs) / _hourMs;
           expect(hoursToSleep, greaterThanOrEqualTo(6), reason: 'core $i');
           final residual = SleepCaffeine.concentrationAt(
-            doses: [const CaffeineDose(atH: 0, mg: 80)],
+            doses: [CaffeineDose(atH: 0, mg: SleepCaffeine.recommendedDoseMg(70))],
             atH: hoursToSleep,
             metabolism: CaffeineMetabolism.normal,
           );
@@ -435,6 +455,7 @@ void main() {
         ageYears: 35,
         sex: Sex.female,
         useMelatonin: true,
+        usePreTravel: false,
       );
       final plan = solver.solve(_input(profile: shortMorning));
       final oks = _ofType(plan, ActionType.caffeineOk);
@@ -481,13 +502,13 @@ void main() {
   });
 
   group('nap rules (FR-11)', () {
-    test('NAP blocks are 30 or 90 min and end >=4h before next core SLEEP', () {
+    test('NAP blocks use 15 or 75 min tiers and end >=4h before next core SLEEP', () {
       final naps = _ofType(blrSfo, ActionType.nap);
       final sleeps = _ofType(blrSfo, ActionType.sleep)
         ..sort((a, b) => a.startUtcMs.compareTo(b.startUtcMs));
       for (final n in naps) {
         final durMin = (n.endUtcMs - n.startUtcMs) ~/ 60000;
-        expect([30, 90], contains(durMin), reason: 'nap duration $durMin');
+        expect([15, 75], contains(durMin), reason: 'nap duration $durMin');
         final nextCore = _firstOrNull(sleeps.where((s) => s.startUtcMs >= n.endUtcMs));
         if (nextCore != null) {
           expect(nextCore.startUtcMs - n.endUtcMs, greaterThanOrEqualTo(4 * _hourMs));
@@ -640,10 +661,15 @@ void main() {
     });
 
     test('prior overlay interval spanning horizon and freeze edges is clipped', () {
-      final baseStart = _primary(blrSfo).first.startUtcMs;
+      final prim = _primary(blrSfo);
+      final baseStart = prim.first.startUtcMs;
+      // Pick an actual prior primary-block boundary strictly past newHorizonStart
+      // (which shifts +60 min due to depShiftMin: 60).
+      final boundaryBlock = prim.firstWhere((b) => b.endUtcMs > baseStart + 60 * 60000);
+      final now = boundaryBlock.endUtcMs;
       final interval = ActionBlock(
         startUtcMs: baseStart,
-        endUtcMs: baseStart + 12 * _slotMs,
+        endUtcMs: now + 6 * _slotMs,
         type: ActionType.caffeineOk,
         contextEnv: ContextEnv.groundDay,
         guidanceCode: caffeineOkGuidance,
@@ -654,10 +680,6 @@ void main() {
         checkpoints: blrSfo.checkpoints,
         strategy: blrSfo.strategy,
       );
-      // Boundary is slot 6 (a prior primary-block boundary) while the delayed
-      // horizon starts at slot 2, so the interval crosses both edges and must
-      // be clipped to [slot2, slot6).
-      final now = baseStart + 6 * _slotMs;
       final input = _input(
         legs: [_blrSfo(depShiftMin: 60)],
         nowUtcMs: now,
@@ -674,10 +696,16 @@ void main() {
     });
 
     test('prior overlay with stale context throws typed mismatch', () {
-      final baseStart = _primary(blrSfo).first.startUtcMs;
+      final prim = _primary(blrSfo);
+      final baseStart = prim.first.startUtcMs;
+      // With depShiftMin: 60, horizon shifts forward by 4 slots (+60 min).
+      // Pick slot 5 inside the preserved freeze window [newHorizonStart, now)
+      // whose shifted airport-transit/flight context no longer matches groundNight.
+      final markerTime = baseStart + 5 * _slotMs;
+      final now = baseStart + 10 * _slotMs;
       final staleMarker = ActionBlock(
-        startUtcMs: baseStart + 3 * _slotMs,
-        endUtcMs: baseStart + 3 * _slotMs,
+        startUtcMs: markerTime,
+        endUtcMs: markerTime,
         type: ActionType.melatonin,
         contextEnv: ContextEnv.groundNight,
         guidanceCode: melatoninGuidance,
@@ -692,7 +720,7 @@ void main() {
       );
       final input = _input(
         legs: [_blrSfo(depShiftMin: 60)],
-        nowUtcMs: baseStart + 6 * _slotMs,
+        nowUtcMs: now,
         replanFromNow: true,
         priorPlan: prior,
       );
@@ -854,43 +882,43 @@ void main() {
 
     test('insertNaps only into NEUTRAL slots with S>0.65 ending >=4h before core SLEEP', () {
       const t0 = 0;
-      final starts = [for (var i = 0; i < 40; i++) t0 + i * _slotMs];
+      // 15-min slots: neutral 0..63 (16h), core sleep 64..79 (4h >= 3h min).
+      final starts = [for (var i = 0; i < 80; i++) t0 + i * _slotMs];
       final actions = <ActionType>[
-        for (var i = 0; i < 40; i++)
-          if (i < 32) ActionType.neutral,
-        for (var i = 32; i < 40; i++) ActionType.sleep,
+        for (var i = 0; i < 64; i++) ActionType.neutral,
+        for (var i = 64; i < 80; i++) ActionType.sleep,
       ];
-      final contexts = List.filled(40, ContextEnv.groundNight);
-      final low = List.filled(40, 0.5);
+      final contexts = List.filled(80, ContextEnv.groundNight);
+      final low = List.filled(80, 0.5);
       expect(
         PostPass.insertNaps(
           actions: actions,
           contexts: contexts,
           slotStartsMs: starts,
           sleepPressureAtSlotStart: low,
-          sleepAllowed: _allAllowed(40),
-          inSleepOpportunity: _allAllowed(40),
+          sleepAllowed: _allAllowed(80),
+          inSleepOpportunity: _allAllowed(80),
           sleepBudget: _permissiveSleepBudget,
         ),
         actions,
       );
-      final high = List.filled(40, 0.8);
+      final high = List.filled(80, 0.8);
       final withNap = PostPass.insertNaps(
         actions: actions,
         contexts: contexts,
         slotStartsMs: starts,
         sleepPressureAtSlotStart: high,
-        sleepAllowed: _allAllowed(40),
-        inSleepOpportunity: _allAllowed(40),
+        sleepAllowed: _allAllowed(80),
+        inSleepOpportunity: _allAllowed(80),
         sleepBudget: _permissiveSleepBudget,
       );
       final napIdx = [
-        for (var i = 0; i < 40; i++)
+        for (var i = 0; i < 80; i++)
           if (withNap[i] == ActionType.nap) i,
       ];
       expect(napIdx, isNotEmpty);
       for (final i in napIdx) {
-        final coreStart = starts[32];
+        final coreStart = starts[64];
         expect(coreStart - (starts[i] + _slotMs), greaterThanOrEqualTo(4 * _hourMs));
       }
       // Same high S but slots inside the 4h guard get no nap.
@@ -899,14 +927,14 @@ void main() {
         contexts: contexts,
         slotStartsMs: starts,
         sleepPressureAtSlotStart: [
-          for (var i = 0; i < 30; i++) 0.1,
-          for (var i = 30; i < 40; i++) 0.9,
+          for (var i = 0; i < 60; i++) 0.1,
+          for (var i = 60; i < 80; i++) 0.9,
         ],
-        sleepAllowed: _allAllowed(40),
-        inSleepOpportunity: _allAllowed(40),
+        sleepAllowed: _allAllowed(80),
+        inSleepOpportunity: _allAllowed(80),
         sleepBudget: _permissiveSleepBudget,
       );
-      expect(late.sublist(24), actions.sublist(24));
+      expect(late.sublist(48), actions.sublist(48));
     });
 
     test('caffeineBlocks places CUTOFF >=6h before core SLEEP at <=15% residual', () {
@@ -975,54 +1003,61 @@ void main() {
       expect(result, actions, reason: 'a nap here would stub both neighbours');
     });
 
-    test('insertNaps requires >=2 neutral slots on each side (I2)', () {
+    test('insertNaps requires >=4 neutral slots on each side (I2)', () {
       const t0 = 0;
-      final starts = [for (var i = 0; i < 10; i++) t0 + i * _slotMs];
+      final starts = [for (var i = 0; i < 16; i++) t0 + i * _slotMs];
       final actions = <ActionType>[
         ActionType.seekLight,
         ActionType.seekLight,
+        ActionType.seekLight,
+        ActionType.seekLight,
         ActionType.neutral,
         ActionType.neutral,
         ActionType.neutral,
         ActionType.neutral,
         ActionType.neutral,
         ActionType.neutral,
+        ActionType.neutral,
+        ActionType.neutral,
+        ActionType.neutral,
+        ActionType.seekLight,
         ActionType.seekLight,
         ActionType.seekLight,
       ];
-      final s = <double>[for (var i = 0; i < 4; i++) 0.1, 0.9, for (var i = 5; i < 10; i++) 0.1];
+      final s = <double>[for (var i = 0; i < 8; i++) 0.1, 0.9, for (var i = 9; i < 16; i++) 0.1];
       final result = PostPass.insertNaps(
         actions: actions,
-        contexts: List.filled(10, ContextEnv.groundDay),
+        contexts: List.filled(16, ContextEnv.groundDay),
         slotStartsMs: starts,
         sleepPressureAtSlotStart: s,
-        sleepAllowed: _allAllowed(10),
-        inSleepOpportunity: _allAllowed(10),
+        sleepAllowed: _allAllowed(16),
+        inSleepOpportunity: _allAllowed(16),
         sleepBudget: _permissiveSleepBudget,
       );
-      expect(result[4], ActionType.nap);
-      expect(result.sublist(2, 4), everyElement(ActionType.neutral));
-      expect(result.sublist(5, 8), everyElement(ActionType.neutral));
+      expect(result[8], ActionType.nap);
+      expect(result.sublist(4, 8), everyElement(ActionType.neutral));
+      expect(result.sublist(9, 13), everyElement(ActionType.neutral));
     });
 
     test('caffeineBlocks emits cutoff inside previous sleep + clamped first core (I1)', () {
       const t0 = 0;
-      // Slots: neutral 0..5, sleep core1 6..29, neutral 30..53, sleep
-      // core2 54..77, neutral 78..95. Core2's raw cutoff (~15.6h before
-      // slot54) lands inside core1; core1's raw cutoff precedes horizon.
-      final starts = [for (var i = 0; i < 96; i++) t0 + i * _slotMs];
+      // 15-min slots: neutral 0..11, sleep core1 12..59 (12h = 3h..15h),
+      // neutral 60..107, sleep core2 108..155 (27h..39h), neutral 156..191.
+      // Core2's raw cutoff (~15.6h before slot 108 = ~11.4h) lands inside
+      // core1; core1's raw cutoff precedes horizon.
+      final starts = [for (var i = 0; i < 192; i++) t0 + i * _slotMs];
       final actions = <ActionType>[
-        for (var i = 0; i < 6; i++) ActionType.neutral,
-        for (var i = 6; i < 30; i++) ActionType.sleep,
-        for (var i = 30; i < 54; i++) ActionType.neutral,
-        for (var i = 54; i < 78; i++) ActionType.sleep,
-        for (var i = 78; i < 96; i++) ActionType.neutral,
+        for (var i = 0; i < 12; i++) ActionType.neutral,
+        for (var i = 12; i < 60; i++) ActionType.sleep,
+        for (var i = 60; i < 108; i++) ActionType.neutral,
+        for (var i = 108; i < 156; i++) ActionType.sleep,
+        for (var i = 156; i < 192; i++) ActionType.neutral,
       ];
       final blocks = PostPass.caffeineBlocks(
         actions: actions,
-        contexts: List.filled(96, ContextEnv.groundNight),
+        contexts: List.filled(192, ContextEnv.groundNight),
         slotStartsMs: starts,
-        sleepPressureAtSlotStart: List.filled(96, 0.9),
+        sleepPressureAtSlotStart: List.filled(192, 0.9),
         metabolism: CaffeineMetabolism.normal,
         bodyWeightKg: 70,
       );
@@ -1037,11 +1072,11 @@ void main() {
         metabolism: CaffeineMetabolism.normal,
         bodyWeightKg: 70,
       );
-      final expected2 = ((starts[54] - (cutoffH * _hourMs).round()) ~/ _slotMs) * _slotMs;
+      final expected2 = ((starts[108] - (cutoffH * _hourMs).round()) ~/ _slotMs) * _slotMs;
       expect(cutoffs[1].startUtcMs, expected2);
-      expect(cutoffs[1].startUtcMs, greaterThanOrEqualTo(starts[6]));
-      expect(cutoffs[1].startUtcMs, lessThan(starts[30]), reason: 'inside core1 sleep');
-      final hoursBefore = (starts[54] - cutoffs[1].startUtcMs) / _hourMs;
+      expect(cutoffs[1].startUtcMs, greaterThanOrEqualTo(starts[12]));
+      expect(cutoffs[1].startUtcMs, lessThan(starts[60]), reason: 'inside core1 sleep');
+      final hoursBefore = (starts[108] - cutoffs[1].startUtcMs) / _hourMs;
       expect(hoursBefore, greaterThanOrEqualTo(6));
       final peak = SleepCaffeine.singleDosePeakMgL(
         doseMg: 80,
@@ -1057,24 +1092,18 @@ void main() {
 
     test('caffeineBlocks clamp stays before its core when horizon opens in sleep (I1)', () {
       const t0 = 0;
-      // Horizon opens with a 6h core sleep (slots 0..11), then 12h neutral,
-      // core2 at slot 36. Core1's raw cutoff precedes the horizon and no
-      // wake slot exists before core1, so its marker must fall back to the
-      // horizon-start slot (point marker, any state) — NOT to the first
-      // wake slot after core1, which would sit ~3.5h AFTER core2's raw
-      // marker and break marker<->core monotonicity.
-      final starts = [for (var i = 0; i < 60; i++) t0 + i * _slotMs];
+      final starts = [for (var i = 0; i < 120; i++) t0 + i * _slotMs];
       final actions = <ActionType>[
-        for (var i = 0; i < 12; i++) ActionType.sleep,
-        for (var i = 12; i < 36; i++) ActionType.neutral,
-        for (var i = 36; i < 48; i++) ActionType.sleep,
-        for (var i = 48; i < 60; i++) ActionType.neutral,
+        for (var i = 0; i < 24; i++) ActionType.sleep,
+        for (var i = 24; i < 72; i++) ActionType.neutral,
+        for (var i = 72; i < 96; i++) ActionType.sleep,
+        for (var i = 96; i < 120; i++) ActionType.neutral,
       ];
       final blocks = PostPass.caffeineBlocks(
         actions: actions,
-        contexts: List.filled(60, ContextEnv.groundNight),
+        contexts: List.filled(120, ContextEnv.groundNight),
         slotStartsMs: starts,
-        sleepPressureAtSlotStart: List.filled(60, 0.9),
+        sleepPressureAtSlotStart: List.filled(120, 0.9),
         metabolism: CaffeineMetabolism.normal,
         bodyWeightKg: 70,
       );
@@ -1086,46 +1115,46 @@ void main() {
         metabolism: CaffeineMetabolism.normal,
         bodyWeightKg: 70,
       );
-      final raw2 = ((starts[36] - (cutoffH * _hourMs).round()) ~/ _slotMs) * _slotMs;
-      // Sorted pairing: marker0 -> core1 (horizon-start fallback), marker1 -> core2 (raw).
+      final raw2 = ((starts[72] - (cutoffH * _hourMs).round()) ~/ _slotMs) * _slotMs;
       expect(cutoffs[0].startUtcMs, starts[0], reason: 'fallback = horizon-start slot');
       expect(cutoffs[1].startUtcMs, raw2, reason: 'core2 raw cutoff instant');
       expect(cutoffs[0].startUtcMs, lessThanOrEqualTo(starts[0]));
-      expect(cutoffs[1].startUtcMs, lessThan(starts[36]));
+      expect(cutoffs[1].startUtcMs, lessThan(starts[72]));
       expect(cutoffs[1].startUtcMs, greaterThan(cutoffs[0].startUtcMs), reason: 'monotonic');
     });
 
     test('insertNaps treats locked prefix as run break (I2 probe)', () {
       const t0 = 0;
-      final starts = [for (var i = 0; i < 12; i++) t0 + i * _slotMs];
-      final actions = List.filled(12, ActionType.neutral);
-      // S high only at slot 7, locked prefix = 6: a nap at 7 would leave a
-      // 30-min emitted NEUTRAL fragment [6,7) after the boundary split.
-      final s7 = <double>[for (var i = 0; i < 7; i++) 0.1, 0.9, for (var i = 8; i < 12; i++) 0.1];
-      final result7 = PostPass.insertNaps(
+      final starts = [for (var i = 0; i < 16; i++) t0 + i * _slotMs];
+      final actions = List.filled(16, ActionType.neutral);
+      final s9 = <double>[for (var i = 0; i < 9; i++) 0.1, 0.9, for (var i = 10; i < 16; i++) 0.1];
+      final result9 = PostPass.insertNaps(
         actions: actions,
-        contexts: List.filled(12, ContextEnv.groundDay),
+        contexts: List.filled(16, ContextEnv.groundDay),
         slotStartsMs: starts,
-        sleepPressureAtSlotStart: s7,
-        sleepAllowed: _allAllowed(12),
-        inSleepOpportunity: _allAllowed(12),
+        sleepPressureAtSlotStart: s9,
+        sleepAllowed: _allAllowed(16),
+        inSleepOpportunity: _allAllowed(16),
         sleepBudget: _permissiveSleepBudget,
         lockedPrefixSlots: 6,
       );
-      expect(result7, actions, reason: 'slot 7 nap would stub [6,7)');
-      // Slot 8 has two unlocked neutral slots (6,7) to its left: nap allowed.
-      final s8 = <double>[for (var i = 0; i < 8; i++) 0.1, 0.9, for (var i = 9; i < 12; i++) 0.1];
-      final result8 = PostPass.insertNaps(
+      expect(result9, actions, reason: 'slot 9 nap would stub [6,9)');
+      final s10 = <double>[
+        for (var i = 0; i < 10; i++) 0.1,
+        0.9,
+        for (var i = 11; i < 16; i++) 0.1,
+      ];
+      final result10 = PostPass.insertNaps(
         actions: actions,
-        contexts: List.filled(12, ContextEnv.groundDay),
+        contexts: List.filled(16, ContextEnv.groundDay),
         slotStartsMs: starts,
-        sleepPressureAtSlotStart: s8,
-        sleepAllowed: _allAllowed(12),
-        inSleepOpportunity: _allAllowed(12),
+        sleepPressureAtSlotStart: s10,
+        sleepAllowed: _allAllowed(16),
+        inSleepOpportunity: _allAllowed(16),
         sleepBudget: _permissiveSleepBudget,
         lockedPrefixSlots: 6,
       );
-      expect(result8[8], ActionType.nap);
+      expect(result10[10], ActionType.nap);
     });
 
     test('melatoninBlocks drops transit doses, enforces 24h spacing, caps dose', () {

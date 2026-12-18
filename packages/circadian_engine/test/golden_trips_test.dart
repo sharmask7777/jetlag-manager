@@ -122,7 +122,7 @@ List<ActionType> _goldenSlotTypes(PlanResult plan, SleepBudget budget) {
         reason: 'SLEEP block ${durMs ~/ 60000}min exceeds continuous cap at ${block.startUtcMs}',
       );
     }
-    types.addAll(List.filled(durMs ~/ 1800000, block.type));
+    types.addAll(List.filled(durMs ~/ 900000, block.type));
   }
   return types;
 }
@@ -140,7 +140,7 @@ void _expectGoldenRollingCap(List<ActionType> types, SleepBudget budget) {
   var rolling = 0;
   for (var i = 0; i < types.length; i++) {
     rolling += asleep(types[i]) ? 1 : 0;
-    final exiting = i >= 48 && asleep(types[i - 48]);
+    final exiting = i >= 96 && asleep(types[i - 96]);
     rolling -= exiting ? 1 : 0;
     expect(
       rolling,

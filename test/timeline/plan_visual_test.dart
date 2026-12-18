@@ -199,6 +199,7 @@ void main() {
 
     test('pretty labels and icons cover every action type', () {
       expect(planActionLabel('SEEK_LIGHT'), 'Seek light');
+      expect(planActionLabel('SEEK_LIGHT', lightRestricted: true), 'Capped light only');
       expect(planActionLabel('AVOID_LIGHT'), 'Avoid light');
       expect(planActionLabel('SLEEP'), 'Sleep');
       expect(planActionLabel('NAP'), 'Nap');

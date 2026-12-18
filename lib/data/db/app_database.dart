@@ -51,7 +51,45 @@ class UserProfiles extends Table {
 
   TextColumn get caffeineMetabolism => text()
       .withDefault(const Constant('NORMAL'))
-      .check(caffeineMetabolism.isIn(const ['FAST', 'NORMAL', 'SLOW']))();
+      .check(
+        caffeineMetabolism.isIn(const ['FAST', 'NORMAL', 'SLOW', 'CYP1A2_INHIBITED', 'PREGNANCY']),
+      )();
+
+  IntColumn get workSleepStartMin => integer().nullable()();
+
+  IntColumn get workSleepEndMin => integer().nullable()();
+
+  IntColumn get freeSleepStartMin => integer().nullable()();
+
+  IntColumn get freeSleepEndMin => integer().nullable()();
+
+  IntColumn get meqScore => integer().nullable()();
+
+  RealColumn get bodyWeightKg => real().withDefault(const Constant(70))();
+
+  RealColumn get habitualCaffeineMg => real().withDefault(const Constant(0))();
+
+  IntColumn get bipolarHistory =>
+      integer().withDefault(const Constant(0)).check(bipolarHistory.isIn(const [0, 1]))();
+
+  IntColumn get retinalDisease =>
+      integer().withDefault(const Constant(0)).check(retinalDisease.isIn(const [0, 1]))();
+
+  IntColumn get photosensitizingMeds =>
+      integer().withDefault(const Constant(0)).check(photosensitizingMeds.isIn(const [0, 1]))();
+
+  TextColumn get melatoninContraindicationsJson => text().withDefault(const Constant('[]'))();
+
+  IntColumn get lightPerception =>
+      integer().withDefault(const Constant(1)).check(lightPerception.isIn(const [0, 1]))();
+
+  IntColumn get caffeineSensitive =>
+      integer().withDefault(const Constant(0)).check(caffeineSensitive.isIn(const [0, 1]))();
+
+  /// Explicit pregnancy/lactation safety flag (independent of caffeine
+  /// metabolism phenotype): suppresses melatonin and caps caffeine at 200 mg.
+  IntColumn get pregnantOrNursing =>
+      integer().withDefault(const Constant(0)).check(pregnantOrNursing.isIn(const [0, 1]))();
 
   IntColumn get defaultUseMelatonin =>
       integer().withDefault(const Constant(0)).check(defaultUseMelatonin.isIn(const [0, 1]))();
@@ -208,6 +246,7 @@ class ActionBlocks extends Table {
       'MELATONIN',
       'CAFFEINE_OK',
       'CAFFEINE_CUTOFF',
+      'PEAK_FATIGUE',
       'NEUTRAL',
     ]),
   )();
@@ -222,6 +261,19 @@ class ActionBlocks extends Table {
   RealColumn get doseMgMin => real().nullable()();
 
   RealColumn get doseMgMax => real().nullable()();
+
+  /// Clinical metadata emitted by the v1 solver (lens safety, melatonin dosing
+  /// mode, nap tier), persisted so the UI can render the exact prescription.
+  TextColumn get eyewearMode => text().nullable().check(
+    eyewearMode.isIn(const ['NONE', 'CAT3_DRIVING', 'AMBER_INDOOR_530NM', 'BLACKOUT_MASK']),
+  )();
+
+  TextColumn get melatoninMode => text().nullable().check(
+    melatoninMode.isIn(const ['CHRONOBIOTIC', 'COMBINED', 'SOPORIFIC']),
+  )();
+
+  TextColumn get napTier =>
+      text().nullable().check(napTier.isIn(const ['POWER_15_MIN', 'RECOVERY_75_MIN']))();
 
   TextColumn get contextEnv => text().check(
     contextEnv.isIn(const [
@@ -265,6 +317,16 @@ class CircadianStateCheckpoints extends Table {
   RealColumn get caffeinePlasmaC => real()();
 
   IntColumn get predictedCbtminMs => integer()();
+
+  RealColumn get sleepInertiaW => real().withDefault(const Constant(0))();
+
+  RealColumn get phaseSigmaH => real().withDefault(const Constant(1.5))();
+
+  RealColumn get melatoninH1 => real().withDefault(const Constant(0))();
+
+  RealColumn get melatoninH2 => real().withDefault(const Constant(0))();
+
+  RealColumn get melatoninH3 => real().withDefault(const Constant(0))();
 
   @override
   Set<Column> get primaryKey => {planId, timestampUtcMs};
@@ -484,7 +546,7 @@ class AppDatabase extends _$AppDatabase {
   }
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 4;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -493,10 +555,66 @@ class AppDatabase extends _$AppDatabase {
     },
     onUpgrade: (migrator, from, to) async {
       if (from < 2) {
-        // v2 adds 'WAKE' to scheduled_notifications.notif_kind; SQLite cannot
-        // alter a CHECK constraint in place, so rebuild the ledger table and
-        // copy every existing row (TableMigration preserves its index too).
         await migrator.alterTable(TableMigration(scheduledNotifications));
+      }
+      if (from < 3) {
+        await migrator.alterTable(
+          TableMigration(
+            userProfiles,
+            newColumns: [
+              userProfiles.workSleepStartMin,
+              userProfiles.workSleepEndMin,
+              userProfiles.freeSleepStartMin,
+              userProfiles.freeSleepEndMin,
+              userProfiles.meqScore,
+              userProfiles.bodyWeightKg,
+              userProfiles.habitualCaffeineMg,
+              userProfiles.bipolarHistory,
+              userProfiles.retinalDisease,
+              userProfiles.photosensitizingMeds,
+              userProfiles.melatoninContraindicationsJson,
+              userProfiles.lightPerception,
+              userProfiles.caffeineSensitive,
+              userProfiles.pregnantOrNursing,
+            ],
+          ),
+        );
+        await migrator.alterTable(
+          TableMigration(
+            circadianStateCheckpoints,
+            newColumns: [
+              circadianStateCheckpoints.sleepInertiaW,
+              circadianStateCheckpoints.phaseSigmaH,
+              circadianStateCheckpoints.melatoninH1,
+              circadianStateCheckpoints.melatoninH2,
+              circadianStateCheckpoints.melatoninH3,
+            ],
+          ),
+        );
+        await migrator.alterTable(
+          TableMigration(
+            actionBlocks,
+            newColumns: [
+              actionBlocks.eyewearMode,
+              actionBlocks.melatoninMode,
+              actionBlocks.napTier,
+            ],
+          ),
+        );
+      } else if (from < 4) {
+        await migrator.alterTable(
+          TableMigration(userProfiles, newColumns: [userProfiles.pregnantOrNursing]),
+        );
+        await migrator.alterTable(
+          TableMigration(
+            actionBlocks,
+            newColumns: [
+              actionBlocks.eyewearMode,
+              actionBlocks.melatoninMode,
+              actionBlocks.napTier,
+            ],
+          ),
+        );
       }
     },
     // No beforeOpen pragmas: foreign_keys/journal_mode pragmas are no-ops
