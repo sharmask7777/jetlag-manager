@@ -1,7 +1,7 @@
 name: jetlag_manager
 description: "Offline-first jet lag management app with a pure-Dart circadian engine."
 publish_to: "none"
-version: 1.2.1+6
+version: 1.2.2+7
 
 environment:
   sdk: ^3.14.3
