@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/ce-math", "crates/ce-types", "crates/ce-core"]
+members = ["crates/ce-math", "crates/ce-types", "crates/ce-core", "crates/ce-verify"]
 
 [workspace.package]
 version = "0.1.0"
@@ -11,6 +11,7 @@ publish = false
 ce-math = { path = "crates/ce-math" }
 ce-types = { path = "crates/ce-types" }
 ce-core = { path = "crates/ce-core" }
+ce-verify = { path = "crates/ce-verify" }
 libm = "=0.2.16"
 serde = { version = "1.0", features = ["derive"] }
 sha2 = "0.10"
