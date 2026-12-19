@@ -1,0 +1,81 @@
+# Shared onboarding journey: age + chronotype + sex + save, up to the trips
+# screen. Platform tactics differ (the parent flows' headers explain why):
+# - Android types the age first, dismisses the keyboard, then scrolls to the
+#   chips (hideKeyboard keeps swipes scrolling the Flutter list).
+# - iOS taps the chips before the keyboard is up: the numeric pad has no
+#   dismiss key, and once it is visible swipes stop scrolling the list.
+#   `pressKey: Enter` unfocuses the age field instead of hideKeyboard.
+#
+# appId is ignored under runFlow; kept so the file is valid standalone.
+appId: com.jetlagmanager.jetlag_manager
+---
+- extendedWaitUntil:
+    visible:
+      id: "onboarding_age"
+    timeout: 30000
+# iOS: chips first, while the keyboard is still down.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn:
+          id: "chronotype_intermediate"
+      - tapOn:
+          id: "sex_female"
+- tapOn:
+    id: "onboarding_age"
+- inputText: "34"
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
+      - waitForAnimationToEnd:
+          timeout: 10000
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - pressKey: Enter
+# Android: scroll to each remaining control (the keyboard is gone, so swipes
+# scroll the list again).
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - scrollUntilVisible:
+          element:
+            id: "chronotype_intermediate"
+          direction: DOWN
+          timeout: 30000
+      - tapOn:
+          id: "chronotype_intermediate"
+      - scrollUntilVisible:
+          element:
+            id: "sex_female"
+          direction: DOWN
+          timeout: 30000
+      - tapOn:
+          id: "sex_female"
+      - scrollUntilVisible:
+          element:
+            id: "onboarding_save"
+          direction: DOWN
+          timeout: 30000
+# iOS: swipes scroll once Enter dismissed the keyboard.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - swipe:
+          direction: UP
+      - swipe:
+          direction: UP
+      - swipe:
+          direction: UP
+- tapOn:
+    id: "onboarding_save"
+- extendedWaitUntil:
+    visible:
+      id: "trips_create"
+    timeout: 30000

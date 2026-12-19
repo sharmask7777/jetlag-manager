@@ -211,11 +211,11 @@ jobs:
           script: |
             export PATH="${HOME}/.maestro/bin:${PATH}"
             maestro --version
-            # Pre-grant notifications so the v1.0.1 permission explainer does
-            # not intercept generate_confirm on the fresh CI emulator
-            # (best-effort pre-install; scripts/e2e_android.sh re-grants
-            # after its install, which is the effective grant).
-            adb shell pm grant com.jetlagmanager.jetlag_manager android.permission.POST_NOTIFICATIONS || true
+            # scripts/e2e_android.sh grants POST_NOTIFICATIONS after its
+            # install, so the v1.0.1 permission explainer does not intercept
+            # generate_confirm on the fresh CI emulator (the flows also
+            # tolerate it via optional taps). A pre-install grant here was a
+            # no-op: the APK does not exist on the emulator yet.
             E2E_SKIP_BUILD=1 E2E_SUITE=smoke E2E_INTEGRATION=0 bash scripts/e2e_android.sh
 
       - uses: actions/upload-artifact@v4
