@@ -272,7 +272,10 @@ class _BlockDetailSheetState extends ConsumerState<BlockDetailSheet> {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(planActionLabel(_current.actionType), style: Theme.of(context).textTheme.titleLarge),
+        Text(
+          planActionLabel(_current.actionType, lightRestricted: widget.lightRestricted),
+          style: Theme.of(context).textTheme.titleLarge,
+        ),
         const SizedBox(height: 4),
         Semantics(
           identifier: 'block_detail_context',

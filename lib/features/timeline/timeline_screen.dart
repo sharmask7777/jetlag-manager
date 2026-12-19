@@ -800,7 +800,7 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
     final actionColor = planActionColor(block.actionType, brightness);
     return Semantics(
       identifier: 'timeline_block_$index',
-      label: '${planActionLabel(block.actionType)}, $emphasis',
+      label: '${planActionLabel(block.actionType, lightRestricted: _lightRestricted)}, $emphasis',
       child: Card(
         color: isCurrent ? Theme.of(context).colorScheme.secondaryContainer : null,
         child: Column(
@@ -816,7 +816,7 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
                   color: planActionOnColor(block.actionType, brightness),
                 ),
               ),
-              title: Text(planActionLabel(block.actionType)),
+              title: Text(planActionLabel(block.actionType, lightRestricted: _lightRestricted)),
               subtitle: Text('${_compactRange(block)} · ${planContextLabel(block.contextEnv)}'),
               onTap: () => unawaited(
                 showBlockDetail(

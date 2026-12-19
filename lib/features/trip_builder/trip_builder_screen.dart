@@ -312,8 +312,11 @@ class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
   void _onLegSaved(ResolvedLeg leg, String? carrierIata, String? flightNumber) {
     // UI-10: on iOS the device zone name is not IANA, so an untouched home
     // field defaults to UTC. The first saved leg's origin airport is a
-    // better default, but only while the user has not edited the field.
-    final fillHomeTz = _savedLegs.isEmpty && !_homeTzTouched;
+    // better default, but only for a new trip, while the user has not
+    // edited the field, and before any leg exists. In edit mode the loaded
+    // trip's home timezone is already meaningful: never auto-replace it,
+    // even after its legs are removed and re-added.
+    final fillHomeTz = widget.tripId == null && _savedLegs.isEmpty && !_homeTzTouched;
     setState(() {
       _savedLegs = [
         ..._savedLegs,
@@ -335,7 +338,10 @@ class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
     if (!mounted || airport == null || _homeTzTouched) {
       return;
     }
-    setState(() => _homeTzController.text = airport.ianaTimezone);
+    setState(() {
+      _homeTzController.text = airport.ianaTimezone;
+      _homeTzError = null;
+    });
   }
 
   void _removeLeg(int index) {

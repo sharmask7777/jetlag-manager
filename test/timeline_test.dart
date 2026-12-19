@@ -1635,6 +1635,8 @@ void main() {
         ),
       );
       await pumpUntilFound(tester, find.textContaining('Do not seek outdoor daylight'));
+      expect(find.text('Capped light only'), findsOneWidget);
+      expect(find.text('Seek light'), findsNothing);
       expect(find.textContaining('UV-protective eyewear'), findsWidgets);
       expect(find.textContaining('Leave sunglasses off'), findsNothing);
     });

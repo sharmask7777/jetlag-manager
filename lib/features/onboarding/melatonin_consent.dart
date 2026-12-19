@@ -40,6 +40,7 @@ class MelatoninConsentSheet extends StatelessWidget {
             const SizedBox(height: 16),
             OverflowBar(
               alignment: MainAxisAlignment.end,
+              overflowAlignment: OverflowBarAlignment.end,
               spacing: 8,
               overflowSpacing: 8,
               children: [

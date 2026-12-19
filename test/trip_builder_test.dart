@@ -442,6 +442,28 @@ void main() {
 
       expect(fieldText(tester, 'trip_home_tz'), 'Europe/Paris');
     });
+
+    testWidgets('editing a trip keeps its loaded home timezone when legs change', (tester) async {
+      final seeded = await TripRepository(db).createTrip(
+        TripUpsert(
+          profileId: profile.id,
+          title: 'Paris trip',
+          status: 'UPCOMING',
+          homeIanaTz: 'Europe/Paris',
+        ),
+      );
+      await pumpApp(tester, initialLocation: '/trips/${seeded.id}');
+      expect(fieldText(tester, 'trip_home_tz'), 'Europe/Paris');
+
+      // Zero-leg edit: the first added leg must not overwrite the loaded zone.
+      await enterDefaultLeg(tester);
+      expect(fieldText(tester, 'trip_home_tz'), 'Europe/Paris');
+
+      // Removing the last leg and adding a corrected one must not either.
+      await tapId(tester, 'leg_remove_0');
+      await enterDefaultLeg(tester);
+      expect(fieldText(tester, 'trip_home_tz'), 'Europe/Paris');
+    });
   });
 
   group('edit trip + generate plan navigation', () {

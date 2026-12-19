@@ -525,6 +525,17 @@ void main() {
       );
       expect(find.textContaining('· Auto'), findsOneWidget);
       expect(find.textContaining('· AUTO'), findsNothing);
+
+      // UI-11: the Home mode label is display-cased too ('Home', not 'HOME').
+      // The Ahem golden font cannot see this, so assert it here.
+      await pumpVisual(
+        tester,
+        blocks: [blk('s1', at(0, 8), at(0, 9), 'SEEK_LIGHT')],
+        nowMs: at(0, 7),
+        tapped: tapped,
+      );
+      expect(find.textContaining('· Home'), findsOneWidget);
+      expect(find.textContaining('· HOME'), findsNothing);
     });
 
     testWidgets('(d) AVOID segments carry the hatch painter (light and dark)', (tester) async {
@@ -824,6 +835,38 @@ void main() {
       await tester.pumpAndSettle();
       expect(byId('plan_visual_grid'), findsOneWidget);
       expect(byId('timeline_list'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('light-restricted profile caps list tile titles and semantics labels', (
+      tester,
+    ) async {
+      final current = await ProfileRepository(db).getSingle();
+      await ProfileRepository(db).upsert(
+        ProfileUpsert(
+          id: current!.id,
+          sleepStartMin: current.sleepStartMin,
+          sleepEndMin: current.sleepEndMin,
+          chronotype: current.chronotype,
+          ageYears: current.ageYears,
+          sex: current.sex,
+          displayTzMode: current.displayTzMode,
+          retinalDisease: true,
+        ),
+      );
+      await pumpScreen(tester);
+      await tester.tap(byId('plan_view_toggle_list'));
+      await tester.pumpAndSettle();
+
+      expect(byId('timeline_list'), findsOneWidget);
+      expect(
+        find.descendant(of: byId('timeline_block_0'), matching: find.text('Capped light only')),
+        findsOneWidget,
+      );
+      expect(find.text('Seek light'), findsNothing);
+      expect(labelOf(tester, byId('timeline_block_0')), contains('Capped light only'));
+
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(seconds: 1));
     });
