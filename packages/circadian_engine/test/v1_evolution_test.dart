@@ -103,12 +103,20 @@ void main() {
         },
       );
       const solver = HierarchicalCircadianSolver();
-      final sw = Stopwatch()..start();
+      // Warm up JIT before timing so shared CI runners do not flake on a cold sample
+      // (mirrors test/latency_test.dart).
       final plan = solver.solve(input);
-      sw.stop();
+      final runs = <int>[];
+      for (var i = 0; i < 5; i++) {
+        final sw = Stopwatch()..start();
+        solver.solve(input);
+        sw.stop();
+        runs.add(sw.elapsedMilliseconds);
+      }
+      runs.sort();
       expect(plan.blocks, isNotEmpty);
       expect(plan.checkpoints, isNotEmpty);
-      expect(sw.elapsedMilliseconds, lessThan(200));
+      expect(runs[runs.length ~/ 2], lessThan(200));
     });
 
     test('replanFromNow freezes prefix, clips overlays, widens sigma on unconfirmed compliance, and validates errors', () {

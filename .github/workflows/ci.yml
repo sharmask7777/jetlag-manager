@@ -122,6 +122,13 @@ jobs:
       - run: flutter pub get
       - run: flutter build apk --debug
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-debug-apk
+          path: build/app/outputs/flutter-apk/app-debug.apk
+          retention-days: 1
+          if-no-files-found: error
+
   ios-build:
     name: ios simulator build
     needs: quality
@@ -142,12 +149,12 @@ jobs:
       - run: flutter build ios --simulator --debug --no-codesign
 
   # PR-blocking device smoke (design §7.4/§8): the same Maestro smoke flow the
-  # pre-push hook runs when a device is attached. Kept out of the fast
-  # `quality` job so unit feedback stays quick; branch protection requires
-  # this check by name.
+  # pre-push hook runs when a device is attached. Reuses the debug APK built by
+  # `android-build` so this runner avoids a duplicate Gradle/NDK/CMake build;
+  # branch protection requires this check by name.
   maestro-smoke:
     name: maestro smoke (android)
-    needs: quality
+    needs: [quality, android-build]
     runs-on: ubuntu-latest
     env:
       # Cold CI emulators can exceed the default 15s driver-startup wait.
@@ -160,13 +167,11 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - uses: subosito/flutter-action@v2
+      - name: Download prebuilt debug APK
+        uses: actions/download-artifact@v4
         with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          channel: stable
-          cache: true
-
-      - run: flutter pub get
+          name: android-debug-apk
+          path: build/app/outputs/flutter-apk
 
       - name: Install Maestro (pinned)
         run: |
@@ -211,7 +216,7 @@ jobs:
             # (best-effort pre-install; scripts/e2e_android.sh re-grants
             # after its install, which is the effective grant).
             adb shell pm grant com.jetlagmanager.jetlag_manager android.permission.POST_NOTIFICATIONS || true
-            E2E_SUITE=smoke E2E_INTEGRATION=0 bash scripts/e2e_android.sh
+            E2E_SKIP_BUILD=1 E2E_SUITE=smoke E2E_INTEGRATION=0 bash scripts/e2e_android.sh
 
       - uses: actions/upload-artifact@v4
         if: always()

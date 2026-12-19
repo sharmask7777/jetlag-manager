@@ -7,6 +7,8 @@
 #                                         build/install/integration only)
 #   E2E_INTEGRATION 1 | 0                (default: 1; set 0 for the fast PR
 #                                         Maestro-smoke gate)
+#   E2E_SKIP_BUILD  1 | 0                (default: 0; set 1 to install a
+#                                         prebuilt app-debug.apk, e.g. CI)
 #   NOTIF_DELIVERY_ANDROID 1             after the wholesale leg, also run
 #                                         notification_delivery_test.dart
 #                                         as a dedicated single-file step
@@ -29,10 +31,13 @@ export PATH="${HOME}/flutter/bin:${HOME}/Library/Android/sdk/platform-tools:${HO
 
 SUITE="${E2E_SUITE:-smoke}"
 RUN_INTEGRATION="${E2E_INTEGRATION:-1}"
+SKIP_BUILD="${E2E_SKIP_BUILD:-0}"
 APK="build/app/outputs/flutter-apk/app-debug.apk"
 mkdir -p build/e2e
 
-command -v flutter >/dev/null 2>&1 || { echo "flutter is not on PATH" >&2; exit 1; }
+if [[ "${SKIP_BUILD}" != "1" || "${RUN_INTEGRATION}" == "1" ]]; then
+  command -v flutter >/dev/null 2>&1 || { echo "flutter is not on PATH" >&2; exit 1; }
+fi
 command -v adb >/dev/null 2>&1 || { echo "adb is not on PATH" >&2; exit 1; }
 command -v maestro >/dev/null 2>&1 || { echo "maestro is not on PATH" >&2; exit 1; }
 
@@ -46,13 +51,21 @@ if [[ -z "${DEVICE_ID}" ]]; then
 fi
 echo "e2e_android: device=${DEVICE_ID} suite=${SUITE} integration=${RUN_INTEGRATION}"
 
-echo "==> build + install debug APK"
-# Gradle plugin/artifact downloads flake occasionally on CI networks
-# ("Repository Gradle Central Plugin Repository is disabled due to earlier
-# error"); one retry absorbs the transient without masking real failures.
-if ! flutter build apk --debug; then
-  echo "e2e_android: build attempt 1 failed; retrying once"
-  flutter build apk --debug
+echo "==> install debug APK"
+if [[ "${SKIP_BUILD}" == "1" ]]; then
+  if [[ ! -f "${APK}" ]]; then
+    echo "E2E_SKIP_BUILD=1 but prebuilt APK not found: ${APK}" >&2
+    exit 1
+  fi
+  echo "e2e_android: reusing prebuilt ${APK}"
+else
+  # Gradle plugin/artifact downloads flake occasionally on CI networks
+  # ("Repository Gradle Central Plugin Repository is disabled due to earlier
+  # error"); one retry absorbs the transient without masking real failures.
+  if ! flutter build apk --debug; then
+    echo "e2e_android: build attempt 1 failed; retrying once"
+    flutter build apk --debug
+  fi
 fi
 adb -s "${DEVICE_ID}" install -r "${APK}"
 # Pre-grant notifications (Task 4): a fresh install's first generate now
