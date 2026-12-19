@@ -3,7 +3,7 @@
 # flutter integration journey, then run Maestro flows (.maestro/ios/).
 #
 # Env:
-#   E2E_SUITE       smoke | full | all   (default: smoke)
+#   E2E_SUITE       smoke | full | visual | all   (default: smoke)
 #   E2E_INTEGRATION 1 | 0                (default: 1)
 #   NOTIF_DELIVERY_IOS 1                 also run the dedicated
 #                                         notification-delivery leg (requires
@@ -91,14 +91,20 @@ case "${SUITE}" in
     run_flow .maestro/ios/full_timeline_tz.yaml \
       build/e2e/maestro-full-ios.xml build/e2e/maestro-full-ios
     ;;
+  visual)
+    run_flow .maestro/ios/visual_plan.yaml \
+      build/e2e/maestro-visual-ios.xml build/e2e/maestro-visual-ios
+    ;;
   all)
     run_flow .maestro/ios/smoke_onboarding_to_plan.yaml \
       build/e2e/maestro-smoke-ios.xml build/e2e/maestro-smoke-ios
     run_flow .maestro/ios/full_timeline_tz.yaml \
       build/e2e/maestro-full-ios.xml build/e2e/maestro-full-ios
+    run_flow .maestro/ios/visual_plan.yaml \
+      build/e2e/maestro-visual-ios.xml build/e2e/maestro-visual-ios
     ;;
   *)
-    echo "unknown E2E_SUITE=${SUITE} (smoke|full|all)" >&2
+    echo "unknown E2E_SUITE=${SUITE} (smoke|full|visual|all)" >&2
     exit 1
     ;;
 esac

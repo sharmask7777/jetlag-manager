@@ -46,9 +46,7 @@ name: Visual plan grid and block detail
 - assertVisible:
     id: "block_detail_sheet"
 - takeScreenshot: "visual_block_detail"
-- pressKey: BACK
-- waitForAnimationToEnd:
-    timeout: 10000
+- runFlow: subflows/close_sheet.yaml
 - assertVisible:
     id: "plan_visual_grid"
 # HOME -> DESTINATION label toggle: after tapping, the destination-mode
