@@ -660,8 +660,12 @@ void main() {
       );
     });
 
-    Future<void> pumpScreen(WidgetTester tester, {List<Override> extraOverrides = const []}) async {
-      tester.view.physicalSize = const Size(1080, 2400);
+    Future<void> pumpScreen(
+      WidgetTester tester, {
+      List<Override> extraOverrides = const [],
+      double width = 1080,
+    }) async {
+      tester.view.physicalSize = Size(width, 2400);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
@@ -716,6 +720,31 @@ void main() {
       await tester.pumpAndSettle();
       expect(byId('plan_visual_grid'), findsOneWidget);
       expect(byId('timeline_list'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('tz toggle labels stay single-line at 320dp', (tester) async {
+      await pumpScreen(tester, width: 320);
+      expect(tester.takeException(), isNull);
+      for (final label in ['Home time', 'Destination time', 'Auto']) {
+        final text = tester.widget<Text>(
+          find.descendant(of: byId('tz_toggle'), matching: find.text(label)).first,
+        );
+        expect(text.maxLines, 1, reason: label);
+        expect(text.overflow, TextOverflow.ellipsis, reason: label);
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('plan date range caption follows the display mode', (tester) async {
+      await pumpScreen(tester);
+      expect(byId('plan_date_range'), findsOneWidget);
+      expect(find.textContaining('· Auto'), findsWidgets);
+      await tester.tap(find.text('Destination time').first);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('· Destination'), findsWidgets);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(seconds: 1));
     });
