@@ -245,8 +245,26 @@ void main() {
       await pumpApp(tester, initialLocation: '/trips');
 
       expect(find.text('No trips yet'), findsOneWidget);
+      expect(find.text('Create a trip to generate your first plan.'), findsOneWidget);
       await tapId(tester, 'trips_create');
       expect(find.byKey(const ValueKey('trip_title')), findsOneWidget);
+    });
+
+    testWidgets('trips list humanizes status', (tester) async {
+      await TripRepository(db).createTrip(
+        TripUpsert(
+          profileId: profile.id,
+          title: 'Humanized trip',
+          status: 'UPCOMING',
+          homeIanaTz: 'Asia/Kolkata',
+        ),
+      );
+
+      await pumpApp(tester, initialLocation: '/trips');
+
+      expect(find.textContaining('UPCOMING'), findsNothing);
+      expect(find.textContaining('Upcoming'), findsWidgets);
+      expect(find.text('Upcoming · Home Asia/Kolkata'), findsOneWidget);
     });
 
     testWidgets('lists active trips only and opens a trip for editing', (tester) async {
@@ -406,6 +424,23 @@ void main() {
       );
       expect(addButton.onPressed, isNull);
       expect(find.byKey(const ValueKey('leg_origin')), findsNothing);
+    });
+  });
+
+  group('home timezone (UI-10)', () {
+    testWidgets('first saved leg fills an untouched home timezone', (tester) async {
+      await pumpApp(tester);
+      await enterDefaultLeg(tester);
+
+      expect(fieldText(tester, 'trip_home_tz'), 'Asia/Kolkata');
+    });
+
+    testWidgets('a user-edited home timezone is not overwritten', (tester) async {
+      await pumpApp(tester);
+      await enterByKey(tester, 'trip_home_tz', 'Europe/Paris');
+      await enterDefaultLeg(tester);
+
+      expect(fieldText(tester, 'trip_home_tz'), 'Europe/Paris');
     });
   });
 

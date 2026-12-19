@@ -53,6 +53,19 @@ List<String> segmentLabelsForLegs(List<ResolvedLeg> legs) {
   ];
 }
 
+/// Human status label for the trips list: the CHECK values are shown in
+/// title case so the list never renders a raw enum. Unknown values fall
+/// back to the raw string.
+String _tripStatusLabel(String status) {
+  return switch (status) {
+    'DRAFT' => 'Draft',
+    'UPCOMING' => 'Upcoming',
+    'ACTIVE' => 'Active',
+    'COMPLETED' => 'Completed',
+    _ => status,
+  };
+}
+
 /// Reactive trips list for the `/trips` route: soft-deleted trips are
 /// already excluded by [TripRepository.watchActiveTrips].
 final tripsListProvider = StreamProvider<List<Trip>>(
@@ -75,14 +88,25 @@ class TripsListScreen extends ConsumerWidget {
           children: [
             Expanded(
               child: trips.isEmpty
-                  ? const Center(child: Text('No trips yet'))
+                  ? const Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text('No trips yet'),
+                          SizedBox(height: 8),
+                          Text('Create a trip to generate your first plan.'),
+                        ],
+                      ),
+                    )
                   : ListView.builder(
                       itemCount: trips.length,
                       itemBuilder: (context, index) {
                         final trip = trips[index];
                         return ListTile(
                           title: Text(trip.title),
-                          subtitle: Text('${trip.status} · Home ${trip.homeIanaTz}'),
+                          subtitle: Text(
+                            '${_tripStatusLabel(trip.status)} · Home ${trip.homeIanaTz}',
+                          ),
                           onTap: () => context.push('/trips/${trip.id}'),
                         );
                       },
@@ -166,6 +190,7 @@ class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
   bool _loadError = false;
   bool _saving = false;
   bool _showLegForm = false;
+  bool _homeTzTouched = false;
   List<_SavedLeg> _savedLegs = const [];
   String? _titleError;
   String? _homeTzError;
@@ -285,6 +310,10 @@ class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
   }
 
   void _onLegSaved(ResolvedLeg leg, String? carrierIata, String? flightNumber) {
+    // UI-10: on iOS the device zone name is not IANA, so an untouched home
+    // field defaults to UTC. The first saved leg's origin airport is a
+    // better default, but only while the user has not edited the field.
+    final fillHomeTz = _savedLegs.isEmpty && !_homeTzTouched;
     setState(() {
       _savedLegs = [
         ..._savedLegs,
@@ -293,6 +322,20 @@ class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
       _showLegForm = false;
       _saveError = null;
     });
+    if (fillHomeTz) {
+      unawaited(_fillHomeTzFromOrigin(leg.originIata));
+    }
+  }
+
+  /// Sets the home timezone from [originIata]'s airport when it is known
+  /// and the field is still untouched (it may have been edited while the
+  /// lookup was in flight).
+  Future<void> _fillHomeTzFromOrigin(String originIata) async {
+    final airport = await ref.read(airportRepositoryProvider).byIata(originIata);
+    if (!mounted || airport == null || _homeTzTouched) {
+      return;
+    }
+    setState(() => _homeTzController.text = airport.ianaTimezone);
   }
 
   void _removeLeg(int index) {
@@ -518,7 +561,10 @@ class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
                   labelText: 'Home timezone (IANA)',
                   errorText: _homeTzError,
                 ),
-                onChanged: (_) => setState(() => _homeTzError = null),
+                onChanged: (_) => setState(() {
+                  _homeTzError = null;
+                  _homeTzTouched = true;
+                }),
               ),
             ),
             const SizedBox(height: 16),
