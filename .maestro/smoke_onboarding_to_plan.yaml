@@ -28,8 +28,18 @@ tags:
 - hideKeyboard
 - waitForAnimationToEnd:
     timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: "chronotype_intermediate"
+    direction: DOWN
+    timeout: 30000
 - tapOn:
     id: "chronotype_intermediate"
+- scrollUntilVisible:
+    element:
+      id: "sex_female"
+    direction: DOWN
+    timeout: 30000
 - tapOn:
     id: "sex_female"
 - scrollUntilVisible:
