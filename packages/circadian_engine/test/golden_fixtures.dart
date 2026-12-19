@@ -387,6 +387,7 @@ Map<String, Object?> encodeGoldenPlan(String name, String description, PlanResul
   'fixture': name,
   'description': description,
   'strategy': plan.strategy.dbValue,
+  'clinicalWarnings': plan.clinicalWarnings,
   'blocks': [for (final b in plan.blocks) _encodeBlock(b)],
   'checkpoints': [for (final c in plan.checkpoints) _encodeCheckpoint(c)],
 };
@@ -402,6 +403,9 @@ Map<String, Object?> _encodeBlock(ActionBlock b) => {
   'targetLuxMax': b.targetLuxMax,
   'doseMgMin': b.doseMgMin,
   'doseMgMax': b.doseMgMax,
+  'eyewearMode': b.eyewearMode?.dbValue,
+  'melatoninMode': b.melatoninMode?.dbValue,
+  'napTier': b.napTier?.dbValue,
 };
 
 Map<String, Object?> _encodeCheckpoint(StateCheckpoint c) => {
