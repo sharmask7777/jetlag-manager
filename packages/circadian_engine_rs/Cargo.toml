@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/ce-math", "crates/ce-types", "crates/ce-core", "crates/ce-verify", "crates/ce-solver", "crates/ce-cli"]
+members = ["crates/ce-math", "crates/ce-types", "crates/ce-core", "crates/ce-verify", "crates/ce-solver", "crates/ce-cli", "crates/ce-ffi"]
 
 [workspace.package]
 version = "0.1.0"
