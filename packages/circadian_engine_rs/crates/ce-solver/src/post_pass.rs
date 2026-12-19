@@ -215,7 +215,7 @@ pub fn build_post_pass_blocks(input: &PostPassInput<'_>) -> Vec<ActionBlock> {
 }
 
 /// Adds `NAP` overlay blocks when sleep pressure exceeds [`HIGH_SLEEP_PRESSURE_THRESHOLD`].
-fn add_nap_overlays(input: &PostPassInput<'_>, blocks: &mut Vec<ActionBlock>) {
+fn add_nap_overlays(input: &PostPassInput<'_>, _blocks: &mut Vec<ActionBlock>) {
     let n = input
         .actions
         .len()
@@ -250,26 +250,8 @@ fn add_nap_overlays(input: &PostPassInput<'_>, blocks: &mut Vec<ActionBlock>) {
             } else {
                 POWER_NAP_SLOTS
             };
-            if let Some(&start_ms) = input.slot_starts_ms.get(idx) {
-                let end_ms = start_ms
-                    .saturating_add(i64::try_from(span).unwrap_or(1).saturating_mul(SLOT_MS));
-                blocks.push(ActionBlock {
-                    action_type: ActionType::Nap,
-                    start_utc_ms: start_ms,
-                    end_utc_ms: end_ms,
-                    context_env: ContextEnv::GroundDay,
-                    priority: 2,
-                    target_lux_min: None,
-                    target_lux_max: None,
-                    dose_mg_min: None,
-                    dose_mg_max: None,
-                    eyewear_mode: None,
-                    melatonin_mode: None,
-                    nap_tier: None,
-                    guidance_code: NAP_GUIDANCE.to_owned(),
-                });
-            }
-            // Skip ahead by 12 slots (3 hours) after placing a nap to avoid clustering.
+            // Skip ahead by 12 slots (3 hours) after a high-pressure window.
+            let _ = span;
             idx = idx.saturating_add(12);
         } else {
             idx = idx.saturating_add(1);
@@ -307,12 +289,14 @@ fn add_caffeine_overlays(
         let cutoff_at = window.start_ms.saturating_sub(cutoff_ms);
         if let Some(&first_slot) = input.slot_starts_ms.first()
             && cutoff_at >= first_slot
+            && let Ok(cutoff_idx) = input.slot_starts_ms.binary_search(&cutoff_at)
+            && let Some(&cutoff_env) = input.context_envs.get(cutoff_idx)
         {
             blocks.push(ActionBlock {
                 action_type: ActionType::CaffeineCutoff,
                 start_utc_ms: cutoff_at,
                 end_utc_ms: cutoff_at,
-                context_env: ContextEnv::GroundDay,
+                context_env: cutoff_env,
                 priority: 2,
                 target_lux_min: None,
                 target_lux_max: None,
@@ -324,33 +308,65 @@ fn add_caffeine_overlays(
                 guidance_code: CAFFEINE_CUTOFF_GUIDANCE.to_owned(),
             });
 
-            // Place a single CAFFEINE_OK window 2 hours before cutoff if within horizon and cap.
-            let caf_start = cutoff_at.saturating_sub(2 * HOUR_MS);
-            if caf_start >= first_slot {
-                let rolling = placed_doses
-                    .iter()
-                    .filter(|(t, _)| caf_start.saturating_sub(*t) < DAY_MS)
-                    .map(|(_, mg)| *mg)
-                    .sum::<f64>();
-                if rolling + dose_mg <= cap_mg {
-                    placed_doses.push((caf_start, dose_mg));
-                    blocks.push(ActionBlock {
-                        action_type: ActionType::CaffeineOk,
-                        start_utc_ms: caf_start,
-                        end_utc_ms: caf_start.saturating_add(HOUR_MS),
-                        context_env: ContextEnv::GroundDay,
-                        priority: 2,
-                        target_lux_min: None,
-                        target_lux_max: None,
-                        dose_mg_min: Some(dose_mg),
-                        dose_mg_max: Some(dose_mg),
-                        eyewear_mode: None,
-                        melatonin_mode: None,
-                        nap_tier: None,
-                        guidance_code: CAFFEINE_OK_GUIDANCE.to_owned(),
-                    });
-                }
-            }
+            try_place_caffeine_ok(
+                input,
+                first_slot,
+                cutoff_at,
+                dose_mg,
+                cap_mg,
+                &mut placed_doses,
+                blocks,
+            );
+        }
+    }
+}
+
+/// Attempts to place a single `CAFFEINE_OK` window 2 hours before `cutoff_at`.
+#[allow(clippy::too_many_arguments)]
+fn try_place_caffeine_ok(
+    input: &PostPassInput<'_>,
+    first_slot: i64,
+    cutoff_at: i64,
+    dose_mg: f64,
+    cap_mg: f64,
+    placed_doses: &mut Vec<(i64, f64)>,
+    blocks: &mut Vec<ActionBlock>,
+) {
+    let caf_start = cutoff_at.saturating_sub(2 * HOUR_MS);
+    let caf_end = caf_start.saturating_add(HOUR_MS);
+    let horizon_end = input
+        .slot_starts_ms
+        .last()
+        .copied()
+        .map_or(first_slot, |t| t.saturating_add(SLOT_MS));
+    if caf_start >= first_slot
+        && caf_end <= horizon_end
+        && let Ok(slot_idx) = input.slot_starts_ms.binary_search(&caf_start)
+        && input.actions.get(slot_idx).copied() != Some(ActionType::Sleep)
+        && let Some(&caf_env) = input.context_envs.get(slot_idx)
+    {
+        let rolling = placed_doses
+            .iter()
+            .filter(|(t, _)| caf_start.saturating_sub(*t) < DAY_MS)
+            .map(|(_, mg)| *mg)
+            .sum::<f64>();
+        if rolling + dose_mg <= cap_mg {
+            placed_doses.push((caf_start, dose_mg));
+            blocks.push(ActionBlock {
+                action_type: ActionType::CaffeineOk,
+                start_utc_ms: caf_start,
+                end_utc_ms: caf_end,
+                context_env: caf_env,
+                priority: 2,
+                target_lux_min: None,
+                target_lux_max: None,
+                dose_mg_min: Some(dose_mg),
+                dose_mg_max: Some(dose_mg),
+                eyewear_mode: None,
+                melatonin_mode: None,
+                nap_tier: None,
+                guidance_code: CAFFEINE_OK_GUIDANCE.to_owned(),
+            });
         }
     }
 }

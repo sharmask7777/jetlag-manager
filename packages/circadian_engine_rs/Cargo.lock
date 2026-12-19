@@ -29,6 +29,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ce-solver"
+version = "0.1.0"
+dependencies = [
+ "ce-core",
+ "ce-math",
+ "ce-types",
+ "ce-verify",
+ "serde",
+]
+
+[[package]]
 name = "ce-types"
 version = "0.1.0"
 dependencies = [
@@ -36,6 +47,14 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "ce-verify"
+version = "0.1.0"
+dependencies = [
+ "ce-core",
+ "ce-types",
 ]
 
 [[package]]

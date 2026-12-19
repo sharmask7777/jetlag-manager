@@ -2,7 +2,7 @@
 //! target phase trajectory, and business-hours exclusion masks.
 
 use ce_core::context_mask::ContextMask;
-use ce_core::sleep_policy::{SleepBudget, sleep_budget_for_window};
+use ce_core::sleep_policy::{SleepBudget, is_in_sleep_opportunity, sleep_budget_for_window};
 use ce_core::solar_ephemeris::solar_elevation_deg;
 use ce_core::trip_segments::{
     TurnaroundShape, cumulative_allowed_shift_h, describe_turnaround, shortest_shift_delta_phi,
@@ -38,6 +38,8 @@ pub struct Stage0Context {
     pub solar_elevations_deg: Vec<f64>,
     /// Target circadian phase `phi_target` (radians) at each slot's start.
     pub target_phis: Vec<f64>,
+    /// Whether each slot's midpoint falls in the sleep opportunity window.
+    pub sleep_opportunities: Vec<bool>,
     /// Whether each slot falls in destination business hours (09:00–18:00 local)
     /// under `SolverTargetMode::HomeAnchor`.
     pub business_hours_exclusion: Vec<bool>,
@@ -154,6 +156,7 @@ pub fn build_stage0_context(
     let mut masks = Vec::new();
     let mut solar_elevations_deg = Vec::new();
     let mut target_phis = Vec::new();
+    let mut sleep_opportunities = Vec::new();
     let mut business_hours_exclusion = Vec::new();
 
     let mut cur_ms = bounds.horizon_start_ms;
@@ -164,12 +167,21 @@ pub fn build_stage0_context(
         let elev = solar_elevation_deg(lat, lon, mid_ms)?;
         let phi_target =
             target_phase_for_slot(cur_ms, bounds, delta_phi, mode, turnaround.as_ref());
+        let delta_h_verify = verify_delta_h_at(cur_ms, bounds, delta_phi, mode);
+        let in_sleep_opp = is_in_sleep_opportunity(
+            mid_ms,
+            home_offset_min,
+            input.profile.sleep_start_min,
+            sleep_budget.target_sleep_min,
+            delta_h_verify,
+        );
         let biz_excl = is_business_hours_excluded(mid_ms, mode, turnaround.as_ref(), input);
 
         slot_starts_ms.push(cur_ms);
         masks.push(mask);
         solar_elevations_deg.push(elev);
         target_phis.push(phi_target);
+        sleep_opportunities.push(in_sleep_opp);
         business_hours_exclusion.push(biz_excl);
 
         cur_ms = cur_ms.saturating_add(SLOT_MS);
@@ -180,6 +192,7 @@ pub fn build_stage0_context(
         masks,
         solar_elevations_deg,
         target_phis,
+        sleep_opportunities,
         business_hours_exclusion,
         sleep_budget,
         horizon_start_ms: bounds.horizon_start_ms,
@@ -235,6 +248,38 @@ fn target_phase_for_slot(
     };
     let frac = (allowed_h / total_span_h).clamp(0.0, 1.0);
     delta_phi * frac
+}
+
+/// Computes the target phase shift in hours at `slot_ms` matching `ce-verify`.
+fn verify_delta_h_at(
+    slot_ms: i64,
+    bounds: HorizonBounds,
+    delta_phi: f64,
+    mode: SolverTargetMode,
+) -> f64 {
+    if mode == SolverTargetMode::HomeAnchor {
+        return 0.0;
+    }
+    let delta_h = delta_phi * 12.0 / core::f64::consts::PI;
+    if delta_h.abs() < 1e-9 {
+        return 0.0;
+    }
+    if slot_ms >= bounds.ramp_end_ms {
+        return delta_h;
+    }
+    let allowed_pre =
+        cumulative_allowed_shift_h(slot_ms, bounds.horizon_start_ms, bounds.departure_ms);
+    let post_days = if slot_ms <= bounds.departure_ms {
+        0.0
+    } else {
+        i64_to_f64(slot_ms.saturating_sub(bounds.departure_ms)) / 86_400_000.0
+    };
+    let total_allowed = allowed_pre + post_days * 1.5;
+    if delta_h > 0.0 {
+        delta_h.min(total_allowed)
+    } else {
+        delta_h.max(-total_allowed)
+    }
 }
 
 /// Computes `(lat, lon)` at `mid_ms`.

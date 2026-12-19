@@ -7,7 +7,6 @@ use ce_core::context_mask::ContextMask;
 use ce_core::jfk_oscillator::JfkOscillator;
 use ce_core::melatonin_pk::MelatoninPk;
 use ce_core::sleep_caffeine::SleepCaffeine;
-use ce_core::sleep_policy::is_in_sleep_opportunity;
 use ce_types::{ActionType, ContextEnv, EngineError, EngineState, SolverInput, StateCheckpoint};
 
 use crate::post_pass::MelatoninDosePlacement;
@@ -159,7 +158,7 @@ fn step_beam_slot(
     beam: &[BeamNode],
     slot_idx: usize,
     ctx: &Stage0Context,
-    home_offset_min: i32,
+    _home_offset_min: i32,
     osc: JfkOscillator,
     mel: MelatoninPk,
     clinical_gates: &ClinicalGateResult,
@@ -182,17 +181,15 @@ fn step_beam_slot(
         .get(slot_idx)
         .copied()
         .unwrap_or(false);
-    let in_sleep_opp = is_in_sleep_opportunity(
-        slot_ms,
-        home_offset_min,
-        input.profile.sleep_start_min,
-        input.profile.sleep_end_min,
-        0.0,
-    );
+    let in_sleep_opp = ctx
+        .sleep_opportunities
+        .get(slot_idx)
+        .copied()
+        .unwrap_or(false);
 
     let mut next_beam = Vec::new();
     for node in beam {
-        let candidates = allowed_actions_for_slot(env, solar_elev, biz_excl);
+        let candidates = allowed_actions_for_slot(env, solar_elev, biz_excl, in_sleep_opp);
         for &action in &candidates {
             if let Some(child) = expand_node(
                 node,
@@ -220,12 +217,20 @@ fn step_beam_slot(
 }
 
 /// Returns the allowed primary [`ActionType`]s for a slot.
-fn allowed_actions_for_slot(env: ContextEnv, solar_elev: f64, biz_excl: bool) -> Vec<ActionType> {
+fn allowed_actions_for_slot(
+    env: ContextEnv,
+    solar_elev: f64,
+    biz_excl: bool,
+    in_sleep_opp: bool,
+) -> Vec<ActionType> {
     let Ok(bounds) = ContextMask::lux_bounds(env, solar_elev) else {
         return vec![ActionType::Neutral];
     };
     let mut actions = vec![ActionType::Neutral];
-    if !biz_excl {
+    if !biz_excl
+        && !ContextMask::sleep_forbidden(env)
+        && (in_sleep_opp || env == ContextEnv::InFlight)
+    {
         actions.push(ActionType::Sleep);
     }
     if bounds.max_lux > 100.0 {

@@ -6,7 +6,7 @@ use ce_types::{EngineError, EngineState, PlanResult, SolverInput, SolverTargetMo
 use ce_verify::{CertifiedPlan, validate_plan_result};
 
 use crate::beam::{BeamSearchOutput, run_beam_search};
-use crate::frozen::{extract_frozen_prefix, merge_with_frozen};
+use crate::frozen::extract_frozen_prefix;
 use crate::post_pass::{PostPassInput, build_post_pass_blocks};
 use crate::stage0::{Stage0Context, build_stage0_context};
 
@@ -91,7 +91,7 @@ impl HierarchicalCircadianSolver {
                         profile: &input.profile,
                         clinical_gates: &clinical_gates,
                     });
-                    let blocks = merge_with_frozen(&frozen, solved_blocks);
+                    let blocks = solved_blocks;
                     let strategy = strategy_for_mode(mode, stage0.delta_phi);
                     let plan = PlanResult {
                         strategy,

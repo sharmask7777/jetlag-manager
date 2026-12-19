@@ -13,6 +13,10 @@ analyzer:
     # import package:test, which only resolves in the package's own context.
     - packages/circadian_engine/test/**
     - packages/jetlag_platform_plugin/test/**
+    # Standalone differential-harness package (Rust migration oracle). Its
+    # imports of package:circadian_engine_dart_ref only resolve in its own
+    # context; analyze it with `cd tools/diff_harness/dart_ref && dart analyze`.
+    - tools/diff_harness/**
     - android/**
     - ios/**
     - macos/**
