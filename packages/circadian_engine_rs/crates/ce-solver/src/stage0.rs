@@ -132,6 +132,31 @@ pub fn compute_horizon(input: &SolverInput) -> Result<HorizonBounds, EngineError
 ///
 /// Returns [`EngineError::InvalidArgument`] if `input` has no legs, invalid sleep window,
 /// or missing airport coordinates.
+/// Computes the Stage 0 target phase shift `delta_phi` in radians.
+fn compute_stage0_delta_phi(
+    mode: SolverTargetMode,
+    home_offset_min: i32,
+    last_arr_offset_min: i32,
+    turnaround: Option<&TurnaroundShape>,
+) -> f64 {
+    match mode {
+        SolverTargetMode::HomeAnchor => 0.0,
+        SolverTargetMode::FinalDestination => {
+            shortest_shift_delta_phi(home_offset_min, last_arr_offset_min)
+        }
+        SolverTargetMode::ShiftExcursion => turnaround.map_or_else(
+            || shortest_shift_delta_phi(home_offset_min, last_arr_offset_min),
+            |s| s.destination_delta_phi,
+        ),
+    }
+}
+
+/// Builds the Stage 0 discretized horizon context for `input` and `mode`.
+///
+/// # Errors
+///
+/// Returns [`EngineError::InvalidArgument`] if `input` has no legs, invalid sleep window,
+/// or out-of-range coordinates.
 pub fn build_stage0_context(
     input: &SolverInput,
     mode: SolverTargetMode,
@@ -145,12 +170,12 @@ pub fn build_stage0_context(
 
     let home_offset_min = first_leg.dep_tz_offset_min;
     let turnaround = describe_turnaround(&input.legs);
-    let delta_phi = match mode {
-        SolverTargetMode::HomeAnchor => 0.0,
-        SolverTargetMode::FinalDestination | SolverTargetMode::ShiftExcursion => {
-            shortest_shift_delta_phi(home_offset_min, last_leg.arr_tz_offset_min)
-        }
-    };
+    let delta_phi = compute_stage0_delta_phi(
+        mode,
+        home_offset_min,
+        last_leg.arr_tz_offset_min,
+        turnaround.as_ref(),
+    );
 
     let mut slot_starts_ms = Vec::new();
     let mut masks = Vec::new();

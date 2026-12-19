@@ -3,7 +3,11 @@ import 'dart:io';
 
 import 'package:circadian_engine_dart_ref/circadian_engine.dart';
 
-void main() {
+Future<void> main(List<String> args) async {
+  if (args.isNotEmpty && (args[0] == 'solve-json' || args[0] == 'trace-json')) {
+    await _runNdjsonWorker(withTrace: args[0] == 'trace-json');
+    return;
+  }
   final outDir = Directory('vectors');
   if (!outDir.existsSync()) {
     outDir.createSync(recursive: true);
@@ -31,6 +35,27 @@ void main() {
   final continuousFile = File('vectors/continuous.json');
   continuousFile.writeAsStringSync(const JsonEncoder.withIndent('  ').convert(continuousData));
   stdout.writeln('Wrote ${continuousFile.path}');
+}
+
+Future<void> _runNdjsonWorker({required bool withTrace}) async {
+  await for (final line in stdin.transform(utf8.decoder).transform(const LineSplitter())) {
+    final trimmed = line.trim();
+    if (trimmed.isEmpty) continue;
+    try {
+      final map = jsonDecode(trimmed) as Map<String, dynamic>;
+      final input = SolverInput.fromJson(map);
+      if (withTrace) {
+        final trace = solveTripWithTrace(input);
+        stdout.writeln(jsonEncode(trace.toJson()));
+      } else {
+        final result = solveTrip(input);
+        stdout.writeln(jsonEncode(result.toJson()));
+      }
+    } catch (e) {
+      stdout.writeln(jsonEncode({'error': e.toString()}));
+    }
+    await stdout.flush();
+  }
 }
 
 List<Map<String, dynamic>> _exportClinicalGates() {

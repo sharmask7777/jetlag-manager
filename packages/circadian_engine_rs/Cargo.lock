@@ -12,6 +12,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "ce-cli"
+version = "0.1.0"
+dependencies = [
+ "ce-core",
+ "ce-math",
+ "ce-solver",
+ "ce-types",
+ "ce-verify",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "ce-core"
 version = "0.1.0"
 dependencies = [

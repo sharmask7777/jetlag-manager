@@ -1,0 +1,30 @@
+{
+  "libm_version": "0.2.16",
+  "fixtures": {
+    "blr_sfo_advance": {
+      "canonical_sha256": "384b985064318970b07a68537d130b6cea1e0d1d0821e0a8be8a0bca3de4d72e",
+      "strategy": "SHIFT_ADVANCE",
+      "blocks": 57
+    },
+    "lhr_jfk_delay": {
+      "canonical_sha256": "04f5be5ae85169c90bbb1cb5dd197db6fe1a0dd696fb81c80707a8997d2f2aca",
+      "strategy": "SHIFT_DELAY",
+      "blocks": 55
+    },
+    "lhr_jfk_dst_spring_forward": {
+      "canonical_sha256": "dec46fdf2c1ad21c0907e50f6f3d91ffb686980db413de405b23c409f0d58127",
+      "strategy": "SHIFT_DELAY",
+      "blocks": 55
+    },
+    "blr_lhr_jfk_multi_leg": {
+      "canonical_sha256": "1fe4527ff896bec4477777c51fcd7cc80ae51f9e8e4f12c8112ddcec14be72d2",
+      "strategy": "SHIFT_DELAY",
+      "blocks": 57
+    },
+    "lhr_sfo_quick_turnaround_anchor": {
+      "canonical_sha256": "d9afd5d11271746a22c7d35f01f11fce07dc787d2e3510eb5bc58d330583389e",
+      "strategy": "SHIFT_DELAY",
+      "blocks": 67
+    }
+  }
+}

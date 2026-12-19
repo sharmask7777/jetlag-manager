@@ -34,7 +34,7 @@ pub struct SegmentedPlanResult {
 }
 
 /// Layer 2 diagnostic trace emitted by [`solve_trip_with_trace`].
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct SolveTrace {
     /// Initial spin-up state.
     pub spin_up_state: EngineState,
@@ -49,6 +49,7 @@ pub struct SolveTrace {
     /// Total number of blocks after post-pass.
     pub post_pass_block_count: usize,
     /// Quick-turnaround evaluation if run.
+    #[serde(skip_serializing)]
     pub quick_turnaround_evaluation: Option<QuickTurnaroundEvaluation>,
 }
 
