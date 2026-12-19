@@ -35,8 +35,18 @@ name: Visual plan grid and block detail
 - hideKeyboard
 - waitForAnimationToEnd:
     timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: "chronotype_intermediate"
+    direction: DOWN
+    timeout: 30000
 - tapOn:
     id: "chronotype_intermediate"
+- scrollUntilVisible:
+    element:
+      id: "sex_female"
+    direction: DOWN
+    timeout: 30000
 - tapOn:
     id: "sex_female"
 - scrollUntilVisible:
@@ -196,7 +206,13 @@ name: Visual plan grid and block detail
     id: "plan_visual_grid"
 - takeScreenshot: "visual_plan_grid"
 # Tap the first visual segment (ids are plan_segment_<blockId>; Maestro
-# matches id as a regex and taps the first match).
+# matches id as a regex and taps the first match). Header controls sit above
+# PlanVisual in a NestedScrollView, so scroll until a segment enters view.
+- scrollUntilVisible:
+    element:
+      id: "plan_segment_.*"
+    direction: DOWN
+    timeout: 30000
 - tapOn:
     id: "plan_segment_.*"
 - extendedWaitUntil:
