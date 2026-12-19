@@ -61,18 +61,15 @@ Future<void> tapId(WidgetTester tester, String id) async {
   await settle(tester);
 }
 
-/// Taps a block row's title (the row now also carries adherence controls,
-/// so tapping the row Semantics' center can land on those instead).
-Future<void> tapBlockTitle(WidgetTester tester, int index, String actionType) async {
+/// Taps a block row's friendly title (the row now also carries adherence
+/// controls, so tapping the row Semantics' center can land on those instead).
+Future<void> tapBlockTitle(WidgetTester tester, int index, String title) async {
   // Visual is the default body since Task 3; list-only tests switch first.
   if (byId('plan_view_toggle_list').evaluate().isNotEmpty) {
     await tester.tap(byId('plan_view_toggle_list'));
     await settle(tester);
   }
-  final finder = find.descendant(
-    of: byId('timeline_block_$index'),
-    matching: find.text(actionType),
-  );
+  final finder = find.descendant(of: byId('timeline_block_$index'), matching: find.text(title));
   await ensureVisibleSlow(tester, finder);
   await tester.tap(finder);
   await settle(tester);
@@ -1131,6 +1128,45 @@ void main() {
       expect(byId('tz_toggle'), findsOneWidget);
     });
 
+    testWidgets('list tile uses friendly copy and a single instant for point blocks', (
+      tester,
+    ) async {
+      clockMs = depMs - hourMs;
+      final trip = await makeTrip();
+      await seedPlan(
+        trip.id,
+        blocks: [blk(depMs, depMs, 'CAFFEINE_CUTOFF', 'GROUND_NIGHT', 'caffeine_cutoff')],
+      );
+      await pumpPlan(tester, trip);
+      await tapId(tester, 'plan_view_toggle_list');
+
+      expect(find.text('Caffeine cutoff'), findsWidgets);
+      expect(find.textContaining('GROUND_NIGHT'), findsNothing);
+      expect(find.textContaining('→'), findsNothing);
+      expect(
+        find.descendant(of: byId('timeline_block_0'), matching: find.textContaining('·')),
+        findsWidgets,
+      );
+    });
+
+    testWidgets('list tile keeps the range for interval blocks and humanizes context', (
+      tester,
+    ) async {
+      clockMs = depMs - hourMs;
+      final trip = await makeTrip();
+      await seedPlan(
+        trip.id,
+        blocks: [blk(depMs, depMs + 2 * hourMs, 'SLEEP', 'GROUND_NIGHT', 'sleep_dark_fallback')],
+      );
+      await pumpPlan(tester, trip);
+      await tapId(tester, 'plan_view_toggle_list');
+
+      expect(find.text('Sleep'), findsWidgets);
+      expect(find.textContaining('→'), findsWidgets);
+      expect(find.textContaining('On the ground · night'), findsWidgets);
+      expect(find.textContaining('GROUND_NIGHT'), findsNothing);
+    });
+
     testWidgets('finished plan shows completion state', (tester) async {
       clockMs = depMs + 3 * hourMs;
       final trip = await makeTrip();
@@ -1181,7 +1217,7 @@ void main() {
       );
 
       await pumpPlan(tester, trip);
-      await tapBlockTitle(tester, 0, 'SLEEP');
+      await tapBlockTitle(tester, 0, 'Sleep');
       await pumpUntilFound(tester, find.textContaining('Sleep now in a dark, cool room'));
 
       expect(byId('block_detail_sheet'), findsOneWidget);
@@ -1200,7 +1236,7 @@ void main() {
       );
 
       await pumpPlan(tester, trip);
-      await tapBlockTitle(tester, 0, 'SLEEP');
+      await tapBlockTitle(tester, 0, 'Sleep');
       await pumpUntilFound(tester, find.textContaining('Guidance unavailable'));
 
       expect(byId('block_detail_sheet'), findsOneWidget);
@@ -1227,7 +1263,7 @@ void main() {
       );
 
       await pumpPlan(tester, trip);
-      await tapBlockTitle(tester, 0, 'SLEEP');
+      await tapBlockTitle(tester, 0, 'Sleep');
       await pumpUntilFound(tester, find.textContaining('Sleep now in a dark, cool room'));
 
       expect(byId('sleep_duration_line'), findsOneWidget);
@@ -1340,7 +1376,7 @@ void main() {
       expect(byId('melatonin_safety_override_banner'), findsOneWidget);
       expect(find.textContaining('Melatonin withdrawn from this plan'), findsOneWidget);
       await tapId(tester, 'plan_view_toggle_list');
-      expect(find.text('MELATONIN'), findsNothing);
+      expect(find.text('Melatonin'), findsNothing);
     });
 
     testWidgets('existing plan downgrades seek-light and warns after bipolar profile edit', (
@@ -1367,7 +1403,7 @@ void main() {
       expect(byId('light_safety_override_banner'), findsOneWidget);
       expect(find.textContaining('Bipolar spectrum history'), findsOneWidget);
       await tapId(tester, 'plan_view_toggle_list');
-      expect(find.text('SEEK_LIGHT'), findsNothing);
+      expect(find.text('Seek light'), findsNothing);
     });
 
     testWidgets(
@@ -1394,7 +1430,7 @@ void main() {
         expect(byId('light_safety_override_banner'), findsOneWidget);
         expect(find.textContaining('sleep specialist'), findsOneWidget);
         await tapId(tester, 'plan_view_toggle_list');
-        expect(find.text('SEEK_LIGHT'), findsNothing);
+        expect(find.text('Seek light'), findsNothing);
       },
     );
 
@@ -1611,7 +1647,7 @@ void main() {
       );
 
       await pumpPlan(tester, trip);
-      await tapBlockTitle(tester, 0, 'SEEK_LIGHT');
+      await tapBlockTitle(tester, 0, 'Seek light');
       await pumpUntilFound(tester, find.textContaining('Get outside into daylight'));
 
       expect(byId('sleep_duration_line'), findsNothing);

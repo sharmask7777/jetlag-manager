@@ -214,12 +214,33 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
 
   /// `START → END` label for [block] in the active display zone. The end
   /// instant gets its own AUTO offset (in-flight interpolation is per
-  /// instant); the stored UTC instants are untouched.
+  /// instant); the stored UTC instants are untouched. Point blocks
+  /// (zero-length markers) render as their single instant, never a bogus
+  /// `start → start` range.
   String _labelFor(ActionBlock block) {
     final startOffset = displayOffsetMin(mode: _tzMode, utcMs: block.startUtcMs, legs: _spans);
+    if (isPointBlock(block)) {
+      return formatDisplayTime(block.startUtcMs, startOffset);
+    }
     final endOffset = displayOffsetMin(mode: _tzMode, utcMs: block.endUtcMs, legs: _spans);
     return '${formatDisplayTime(block.startUtcMs, startOffset)} → '
         '${formatDisplayTime(block.endUtcMs, endOffset)}';
+  }
+
+  /// Compact display-zone range for list tiles: `22:15 → 05:45` on one
+  /// projected day, dates included only when the day changes, and one
+  /// instant for point blocks (same offset helpers as [_labelFor]).
+  String _compactRange(ActionBlock block) {
+    final start = displayDateTime(block.startUtcMs, _tzMode, _spans);
+    if (isPointBlock(block)) {
+      return formatDisplayTimeOfDay(start);
+    }
+    final end = displayDateTime(block.endUtcMs, _tzMode, _spans);
+    final sameDay = formatDisplayDateKey(start) == formatDisplayDateKey(end);
+    String part(DateTime d) => sameDay
+        ? formatDisplayTimeOfDay(d)
+        : '${d.day} ${_monthLabels[d.month - 1]} ${formatDisplayTimeOfDay(d)}';
+    return '${part(start)} → ${part(end)}';
   }
 
   List<ActionBlock> _applySafetyOverrides(
@@ -774,24 +795,28 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
         : isCompleted
         ? 'Completed'
         : 'Upcoming';
+    final brightness = Theme.of(context).brightness;
+    final actionColor = planActionColor(block.actionType, brightness);
     return Semantics(
       identifier: 'timeline_block_$index',
-      label: '${block.actionType}, $emphasis',
+      label: '${planActionLabel(block.actionType)}, $emphasis',
       child: Card(
         color: isCurrent ? Theme.of(context).colorScheme.secondaryContainer : null,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             ListTile(
-              title: Text(block.actionType),
-              subtitle: Text(
-                '${isCurrent
-                    ? 'Current · '
-                    : isCompleted
-                    ? 'Completed · '
-                    : ''}'
-                '${_labelFor(block)} · ${block.contextEnv}',
+              leading: CircleAvatar(
+                backgroundColor: actionColor == Colors.transparent
+                    ? Theme.of(context).colorScheme.surfaceContainerHighest
+                    : actionColor,
+                child: Icon(
+                  planActionIcon(block.actionType),
+                  color: planActionOnColor(block.actionType, brightness),
+                ),
               ),
+              title: Text(planActionLabel(block.actionType)),
+              subtitle: Text('${_compactRange(block)} · ${planContextLabel(block.contextEnv)}'),
               onTap: () => unawaited(
                 showBlockDetail(
                   context,
