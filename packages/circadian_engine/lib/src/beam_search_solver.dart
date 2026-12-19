@@ -705,26 +705,47 @@ class CircadianBeamSolver {
             sleepBlockedSlots: sleepBlockedSlots,
           )
         : smoothed;
-    return _guardBipolarSeekLight(specs, path, actions);
+    final guarded = _guardBipolarSeekLight(specs, path, actions);
+    if (guarded.changed) {
+      return PostPass.smoothPrimary(
+        actions: guarded.actions,
+        contexts: contexts,
+        sleepAllowed: sleepAllowed,
+        inSleepOpportunity: inSleepOpportunity,
+        sleepBudget: specs.budget,
+        lockedPrefixSlots: specs.frozen.count,
+        sleepBlockedSlots: sleepBlockedSlots,
+        protectedSlots: guarded.protectedSlots,
+      );
+    }
+    return guarded.actions;
   }
 
-  List<ActionType> _guardBipolarSeekLight(
+  ({List<ActionType> actions, bool changed, Set<int> protectedSlots}) _guardBipolarSeekLight(
     _Prepared specs,
     _BeamPath path,
     List<ActionType> actions,
   ) {
     if (specs.slots.every((slot) => slot.allowPhaseAdvanceLight)) {
-      return actions;
+      return (actions: actions, changed: false, protectedSlots: const {});
     }
     final result = List<ActionType>.of(actions);
+    final protectedSlots = <int>{};
+    var changed = false;
     for (var i = specs.frozen.count; i < result.length; i++) {
+      if (result[i] == ActionType.nap) {
+        protectedSlots.add(i);
+        continue;
+      }
       if (result[i] != ActionType.seekLight) continue;
       final startState = i == 0 ? specs.initialState : path.statesAfter[i - 1];
       if (_stateInAdvanceZone(startState) || _stateInAdvanceZone(path.statesAfter[i])) {
         result[i] = ActionType.avoidLight;
+        protectedSlots.add(i);
+        changed = true;
       }
     }
-    return result;
+    return (actions: result, changed: changed, protectedSlots: protectedSlots);
   }
 
   List<ActionBlock> _overlays(
@@ -978,6 +999,7 @@ class CircadianBeamSolver {
       metabolism: input.profile.caffeineMetabolism,
       bodyWeightKg: input.profile.bodyWeightKg,
       dailyCaffeineCapMg: gates.dailyCaffeineCapMg,
+      pregnantOrNursing: input.profile.clinicalScreen.pregnantOrNursing,
     );
   }
 
