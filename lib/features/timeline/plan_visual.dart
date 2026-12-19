@@ -47,6 +47,22 @@ String planActionLabel(String actionType, {bool lightRestricted = false}) {
   };
 }
 
+/// Human-readable label for a persisted `context_env` value; unknown values
+/// fall back to the raw value (same honesty rule as [planActionLabel]).
+String planContextLabel(String contextEnv) => switch (contextEnv) {
+  'GROUND_DAY' => 'On the ground',
+  'GROUND_NIGHT' => 'On the ground · night',
+  'IN_FLIGHT' => 'In flight',
+  'TAKEOFF_LANDING' => 'Takeoff/landing',
+  'AIRPORT_TRANSIT' => 'At the airport',
+  _ => contextEnv,
+};
+
+/// True only for strictly zero-length blocks (point markers), so they never
+/// render a bogus `start → start` range. Deliberately narrower than
+/// `_isMarkerBlock`, which also covers interval blocks whose spans matter.
+bool isPointBlock(ActionBlock block) => block.startUtcMs == block.endUtcMs;
+
 /// Large glyph per action type (Now view + plan bars).
 IconData planActionIcon(String actionType) {
   return switch (actionType) {
@@ -293,7 +309,7 @@ const List<String> _monthLabels = [
 String _dayLabel(DateTime date, DisplayTzMode mode) {
   final weekday = _weekdayLabels[date.weekday - 1];
   final month = _monthLabels[date.month - 1];
-  return '$weekday ${date.day} $month · ${mode.dbValue}';
+  return '$weekday ${date.day} $month · ${mode.shortLabel}';
 }
 
 int _comparePortions(_Portion a, _Portion b) {
@@ -530,7 +546,12 @@ class _DaySection extends StatelessWidget {
               height: _dayHeaderHeight,
               child: Align(
                 alignment: Alignment.centerLeft,
-                child: Text(zoneLabel, style: theme.textTheme.titleSmall),
+                child: Text(
+                  zoneLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleSmall,
+                ),
               ),
             ),
             LayoutBuilder(
@@ -657,9 +678,11 @@ class _VerticalDayTrack extends StatelessWidget {
     required List<_Portion> portions,
     required double left,
     required double width,
-    required Widget Function(_Portion portion, double height) builder,
+    required Widget Function(_Portion portion, double barHeight, double hitHeight) builder,
+    double minTouch = 24,
   }) {
-    final widgets = <Widget>[];
+    // Painted extents first: each hit box is computed against its neighbors.
+    final extents = <({double top, double height})>[];
     var previousEndY = 0.0;
     for (final portion in portions) {
       final extent = clampVerticalSegmentExtent(
@@ -668,16 +691,38 @@ class _VerticalDayTrack extends StatelessWidget {
         previousEndY: previousEndY,
         trackHeight: _dayTrackHeight,
       );
+      extents.add(extent);
+      previousEndY = math.max(previousEndY, extent.top + extent.height);
+    }
+    final widgets = <Widget>[];
+    for (var i = 0; i < portions.length; i++) {
+      final extent = extents[i];
+      final paintedBottom = extent.top + extent.height;
+      // Thin portions keep their painted height but get a >=minTouch
+      // interactive extent centered on the paint where space allows. The
+      // extent is clamped to the track and to the shared midpoint of the
+      // gap to each painted neighbor (UI-11), so an enlarged hit box never
+      // covers a neighboring portion and steals its taps.
+      final prevBottom = i == 0 ? 0.0 : extents[i - 1].top + extents[i - 1].height;
+      final nextTop = i == extents.length - 1 ? _dayTrackHeight : extents[i + 1].top;
+      final allowedTop = i == 0 ? 0.0 : math.min(extent.top, (prevBottom + extent.top) / 2);
+      final allowedBottom = i == extents.length - 1
+          ? _dayTrackHeight
+          : math.max(paintedBottom, (paintedBottom + nextTop) / 2);
+      final hitHeight = math.min(math.max(extent.height, minTouch), allowedBottom - allowedTop);
+      final hitTop = (extent.top + extent.height / 2 - hitHeight / 2).clamp(
+        allowedTop,
+        allowedBottom - hitHeight,
+      );
       widgets.add(
         Positioned(
           left: left,
-          top: extent.top,
+          top: hitTop,
           width: width,
-          height: extent.height,
-          child: builder(portion, extent.height),
+          height: hitHeight,
+          child: builder(portions[i], extent.height, hitHeight),
         ),
       );
-      previousEndY = math.max(previousEndY, extent.top + extent.height);
     }
     return widgets;
   }
@@ -761,14 +806,17 @@ class _VerticalDayTrack extends StatelessWidget {
                   ),
                   alignment: Alignment.centerLeft,
                   padding: const EdgeInsets.symmetric(horizontal: 6),
-                  child: const Text(
-                    'Peak fatigue — avoid driving',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
+                  child: const FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      'Peak fatigue — avoid driving',
+                      maxLines: 1,
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
                 ),
@@ -855,11 +903,12 @@ class _VerticalDayTrack extends StatelessWidget {
               portions: day.primaryPortions,
               left: cols.primaryLeft,
               width: cols.primaryWidth,
-              builder: (p, h) => _Segment(
+              builder: (p, barHeight, hitHeight) => _Segment(
                 block: p.block,
                 mode: mode,
                 legs: legs,
-                barHeight: h,
+                barHeight: barHeight,
+                hitHeight: hitHeight,
                 lightRestricted: lightRestricted,
                 onTap: () => onTapBlock(p.block),
               ),
@@ -868,11 +917,12 @@ class _VerticalDayTrack extends StatelessWidget {
               portions: day.avoidPortions,
               left: cols.avoidLeft,
               width: cols.avoidWidth,
-              builder: (p, h) => _Segment(
+              builder: (p, barHeight, hitHeight) => _Segment(
                 block: p.block,
                 mode: mode,
                 legs: legs,
-                barHeight: h,
+                barHeight: barHeight,
+                hitHeight: hitHeight,
                 lightRestricted: lightRestricted,
                 onTap: () => onTapBlock(p.block),
               ),
@@ -881,11 +931,12 @@ class _VerticalDayTrack extends StatelessWidget {
               portions: day.caffeinePortions,
               left: cols.caffeineLeft,
               width: cols.caffeineWidth,
-              builder: (p, h) => _CaffeineZone(
+              builder: (p, barHeight, hitHeight) => _CaffeineZone(
                 block: p.block,
                 mode: mode,
                 legs: legs,
-                barHeight: h,
+                barHeight: barHeight,
+                hitHeight: hitHeight,
                 onTap: () => onTapBlock(p.block),
               ),
             ),
@@ -905,6 +956,7 @@ class _Segment extends StatelessWidget {
     required this.mode,
     required this.legs,
     required this.barHeight,
+    required this.hitHeight,
     required this.onTap,
     this.lightRestricted = false,
   });
@@ -912,7 +964,12 @@ class _Segment extends StatelessWidget {
   final ActionBlock block;
   final DisplayTzMode mode;
   final List<LegSpan> legs;
+
+  /// Height of the painted bar (its true extent).
   final double barHeight;
+
+  /// Height of the interactive area: at least 24dp for thin portions.
+  final double hitHeight;
   final VoidCallback onTap;
   final bool lightRestricted;
 
@@ -1001,7 +1058,16 @@ class _Segment extends StatelessWidget {
       child: GestureDetector(
         onTap: onTap,
         behavior: HitTestBehavior.opaque,
-        child: ClipRRect(borderRadius: BorderRadius.circular(6), child: _fill(context)),
+        child: SizedBox(
+          height: hitHeight,
+          child: Align(
+            child: SizedBox(
+              height: barHeight,
+              width: double.infinity,
+              child: ClipRRect(borderRadius: BorderRadius.circular(6), child: _fill(context)),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -1013,13 +1079,19 @@ class _CaffeineZone extends StatelessWidget {
     required this.mode,
     required this.legs,
     required this.barHeight,
+    required this.hitHeight,
     required this.onTap,
   });
 
   final ActionBlock block;
   final DisplayTzMode mode;
   final List<LegSpan> legs;
+
+  /// Height of the painted zone (its true extent).
   final double barHeight;
+
+  /// Height of the interactive area: at least 24dp for thin zones.
+  final double hitHeight;
   final VoidCallback onTap;
 
   String get _label {
@@ -1037,36 +1109,48 @@ class _CaffeineZone extends StatelessWidget {
       child: GestureDetector(
         onTap: onTap,
         behavior: HitTestBehavior.opaque,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
-          decoration: BoxDecoration(
-            color: planCaffeineColor.withValues(alpha: 0.16),
-            border: Border.all(color: planCaffeineColor, width: 1.5),
-            borderRadius: BorderRadius.circular(6),
-          ),
-          child: barHeight < 24
-              ? const SizedBox.shrink()
-              : Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Icon(Icons.coffee, size: 14, color: planCaffeineColor),
-                    if (barHeight >= 34) ...[
-                      const SizedBox(width: 2),
-                      Expanded(
-                        child: Text(
-                          'Caf OK',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                            color: planCaffeineColor,
-                            fontSize: 10,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
+        child: SizedBox(
+          height: hitHeight,
+          child: Align(
+            child: SizedBox(
+              height: barHeight,
+              width: double.infinity,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+                decoration: BoxDecoration(
+                  color: planCaffeineColor.withValues(alpha: 0.16),
+                  border: Border.all(color: planCaffeineColor, width: 1.5),
+                  borderRadius: BorderRadius.circular(6),
                 ),
+                child: barHeight < 24
+                    ? const SizedBox.shrink()
+                    : Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Icon(Icons.coffee, size: 14, color: planCaffeineColor),
+                          if (barHeight >= 34) ...[
+                            const SizedBox(width: 2),
+                            Expanded(
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerLeft,
+                                child: Text(
+                                  'Caf OK',
+                                  maxLines: 1,
+                                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                                    color: planCaffeineColor,
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+              ),
+            ),
+          ),
         ),
       ),
     );
@@ -1159,14 +1243,17 @@ class _MelatoninZone extends StatelessWidget {
               Icon(Icons.medication, size: 14, color: scheme.primary),
               const SizedBox(width: 2),
               Expanded(
-                child: Text(
-                  text,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: scheme.onPrimaryContainer,
-                    fontSize: 10,
-                    fontWeight: FontWeight.w600,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    text,
+                    maxLines: 1,
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: scheme.onPrimaryContainer,
+                      fontSize: 10,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
               ),

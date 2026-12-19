@@ -93,13 +93,13 @@ jobs:
           dart pub get
           dart test test/golden_trips_test.dart
 
-      # The root UI golden (test/timeline/goldens/plan_visual_day.png) was
-      # rasterized on macOS; run it here where the raster class matches
-      # generation. The ubuntu quality job skips it via JETLAG_SKIP_GOLDENS=1.
+      # The root UI goldens (test/timeline/goldens/*.png) were rasterized on
+      # macOS; run them here where the raster class matches generation. The
+      # ubuntu quality job skips them via JETLAG_SKIP_GOLDENS=1.
       - name: UI golden tests
         run: |
-          flutter pub get
-          flutter test test/timeline/plan_visual_test.dart --name golden
+          export PATH="$HOME/flutter/bin:$PATH"
+          flutter test test/timeline --name golden
 
   android-build:
     name: android debug build
@@ -211,11 +211,11 @@ jobs:
           script: |
             export PATH="${HOME}/.maestro/bin:${PATH}"
             maestro --version
-            # Pre-grant notifications so the v1.0.1 permission explainer does
-            # not intercept generate_confirm on the fresh CI emulator
-            # (best-effort pre-install; scripts/e2e_android.sh re-grants
-            # after its install, which is the effective grant).
-            adb shell pm grant com.jetlagmanager.jetlag_manager android.permission.POST_NOTIFICATIONS || true
+            # scripts/e2e_android.sh grants POST_NOTIFICATIONS after its
+            # install, so the v1.0.1 permission explainer does not intercept
+            # generate_confirm on the fresh CI emulator (the flows also
+            # tolerate it via optional taps). A pre-install grant here was a
+            # no-op: the APK does not exist on the emulator yet.
             E2E_SKIP_BUILD=1 E2E_SUITE=smoke E2E_INTEGRATION=0 bash scripts/e2e_android.sh
 
       - uses: actions/upload-artifact@v4
