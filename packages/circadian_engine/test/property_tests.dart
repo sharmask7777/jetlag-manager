@@ -138,9 +138,7 @@ void _assertAllUniversalProperties(
   required String label,
   bool checkLockedFragments = true,
 }) {
-  // 1. Engine's own hard invariant validator must pass.
   validatePlanResult(plan, input);
-
   final gates = evaluateClinicalGates(input.profile);
   final budget = sleepBudgetForWindow(
     sleepStartMin: input.profile.sleepStartMin,
@@ -149,7 +147,20 @@ void _assertAllUniversalProperties(
   final primaries = _primaries(plan);
   final overlays = _overlays(plan);
 
-  // 2. Primary blocks must be non-empty, slot-aligned, gapless, and tile the horizon.
+  _assertPrimaryTilingAndBounds(primaries, input, label);
+  if (checkLockedFragments) {
+    _assertNoShortNonNapRuns(primaries, input, label);
+  }
+  _assertSleepCaps(primaries, budget, label);
+  _assertNapSpacing(primaries, label);
+  _assertOverlayInvariants(overlays, primaries, label);
+  _assertRollingCaffeineCap(overlays, input, gates, label);
+  _assertMelatoninRules(overlays, label);
+  _assertClinicalGateOutputs(plan, primaries, overlays, input, gates, label);
+  _assertCheckpoints(plan.checkpoints, label);
+}
+
+void _assertPrimaryTilingAndBounds(List<ActionBlock> primaries, SolverInput input, String label) {
   expect(primaries, isNotEmpty, reason: '$label: empty primaries');
   expect(primaries.first.startUtcMs, effectiveHorizonStartMs(input), reason: '$label: start');
   expect(primaries.last.endUtcMs, effectiveHorizonEndMs(input), reason: '$label: end');
@@ -159,123 +170,99 @@ void _assertAllUniversalProperties(
     expect(b.endUtcMs % _slotMs, 0, reason: '$label: primary[$i] end not slot-aligned');
     expect(b.endUtcMs, greaterThan(b.startUtcMs), reason: '$label: primary[$i] zero duration');
     if (i > 0) {
-      expect(
-        b.startUtcMs,
-        primaries[i - 1].endUtcMs,
-        reason: '$label: gap/overlap before primary[$i]',
-      );
+      expect(b.startUtcMs, primaries[i - 1].endUtcMs, reason: '$label: gap/overlap at $i');
     }
-    if (b.type == ActionType.sleep) {
-      expect(
-        b.guidanceCode,
-        sleepDarkFallbackGuidance,
-        reason: '$label: SLEEP block missing FR-10 dark fallback guidance',
-      );
-      expect(
-        b.contextEnv,
-        isNot(ContextEnv.takeoffLanding),
-        reason: '$label: SLEEP emitted during takeoff/landing',
-      );
-    }
-    if (b.type == ActionType.nap) {
-      final durMin = (b.endUtcMs - b.startUtcMs) ~/ 60000;
-      expect(
-        durMin == 15 || durMin == 75,
-        isTrue,
-        reason: '$label: NAP duration $durMin min must be 15 or 75 min',
-      );
-      if (b.napTier != null) {
-        final expectedTier = durMin == 15 ? NapTier.power15Min : NapTier.recovery75Min;
-        expect(b.napTier, expectedTier, reason: '$label: NAP tier mismatch');
-      }
-      expect(
-        b.contextEnv,
-        isNot(ContextEnv.takeoffLanding),
-        reason: '$label: NAP emitted during takeoff/landing',
-      );
-    }
-    if (b.targetLuxMin != null && b.targetLuxMax != null) {
-      expect(
-        b.targetLuxMin,
-        lessThanOrEqualTo(b.targetLuxMax!),
-        reason: '$label: targetLuxMin > targetLuxMax',
-      );
-    }
-    if (b.doseMgMin != null && b.doseMgMax != null) {
-      expect(b.doseMgMin, lessThanOrEqualTo(b.doseMgMax!), reason: '$label: doseMgMin > doseMgMax');
+    _assertPrimaryBlockRules(b, label);
+  }
+}
+
+void _assertPrimaryBlockRules(ActionBlock b, String label) {
+  if (b.type == ActionType.sleep) {
+    expect(b.guidanceCode, sleepDarkFallbackGuidance, reason: '$label: SLEEP missing FR-10');
+    expect(b.contextEnv, isNot(ContextEnv.takeoffLanding), reason: '$label: SLEEP at T/O');
+  }
+  if (b.type == ActionType.nap) {
+    _assertNapBlockRules(b, label);
+  }
+  if (b.targetLuxMin != null && b.targetLuxMax != null) {
+    expect(b.targetLuxMin, lessThanOrEqualTo(b.targetLuxMax!), reason: '$label: lux inverted');
+  }
+  if (b.doseMgMin != null && b.doseMgMax != null) {
+    expect(b.doseMgMin, lessThanOrEqualTo(b.doseMgMax!), reason: '$label: dose inverted');
+  }
+}
+
+void _assertNapBlockRules(ActionBlock b, String label) {
+  final durMin = (b.endUtcMs - b.startUtcMs) ~/ 60000;
+  expect(durMin == 15 || durMin == 75, isTrue, reason: '$label: NAP duration $durMin min');
+  if (b.napTier != null) {
+    final expectedTier = durMin == 15 ? NapTier.power15Min : NapTier.recovery75Min;
+    expect(b.napTier, expectedTier, reason: '$label: NAP tier mismatch');
+  }
+  expect(b.contextEnv, isNot(ContextEnv.takeoffLanding), reason: '$label: NAP at T/O');
+}
+
+typedef _ActionRun = ({ActionType type, int startMs, int endMs});
+
+List<_ActionRun> _coalescePrimaryRuns(List<ActionBlock> primaries) {
+  final runs = <_ActionRun>[];
+  for (final b in primaries) {
+    if (runs.isNotEmpty && runs.last.type == b.type) {
+      final prev = runs.removeLast();
+      runs.add((type: prev.type, startMs: prev.startMs, endMs: b.endUtcMs));
+    } else {
+      runs.add((type: b.type, startMs: b.startUtcMs, endMs: b.endUtcMs));
     }
   }
+  return runs;
+}
 
-  // 3. No <60 min non-NAP coalesced action-type runs (blocks may be split at ContextEnv boundaries).
-  if (checkLockedFragments) {
-    final runs = <({ActionType type, int startMs, int endMs})>[];
-    for (final b in primaries) {
-      if (runs.isNotEmpty && runs.last.type == b.type) {
-        final prev = runs.removeLast();
-        runs.add((type: prev.type, startMs: prev.startMs, endMs: b.endUtcMs));
-      } else {
-        runs.add((type: b.type, startMs: b.startUtcMs, endMs: b.endUtcMs));
-      }
-    }
-    for (var ri = 0; ri < runs.length; ri++) {
-      final r = runs[ri];
-      if (r.type != ActionType.nap) {
-        final isStartStubAdjacentToShortSleep =
-            ri == 0 &&
-            runs.length >= 2 &&
-            runs[1].type == ActionType.sleep &&
-            (runs[1].endMs - runs[1].startMs) - (_hourMs - (r.endMs - r.startMs)) < 3 * _hourMs;
-        final isEndStubAdjacentToShortSleep =
-            ri == runs.length - 1 &&
-            runs.length >= 2 &&
-            runs[ri - 1].type == ActionType.sleep &&
-            (runs[ri - 1].endMs - runs[ri - 1].startMs) - (_hourMs - (r.endMs - r.startMs)) <
-                3 * _hourMs;
-        if (isStartStubAdjacentToShortSleep || isEndStubAdjacentToShortSleep) {
-          continue;
-        }
-        final prev = ri > 0
-            ? '${runs[ri - 1].type.dbValue}(${(runs[ri - 1].endMs - runs[ri - 1].startMs) ~/ 60000}m)'
-            : 'START';
-        final next = ri + 1 < runs.length
-            ? '${runs[ri + 1].type.dbValue}(${(runs[ri + 1].endMs - runs[ri + 1].startMs) ~/ 60000}m)'
-            : 'END';
-        expect(
-          r.endMs - r.startMs,
-          greaterThanOrEqualTo(_hourMs),
-          reason:
-              '$label: short fragment ${r.type.dbValue} ${(r.endMs - r.startMs) ~/ 60000}m '
-              '[prev=$prev, next=$next, bipolar=${input.profile.clinicalScreen.bipolarHistory}, '
-              'blind=${!input.profile.clinicalScreen.lightPerception}]',
-        );
-      }
-    }
+bool _isExemptBoundaryStub(List<_ActionRun> runs, int ri) {
+  if (runs.length < 2) return false;
+  final r = runs[ri];
+  final deficit = _hourMs - (r.endMs - r.startMs);
+  final neighbor = ri == 0 ? runs[1] : (ri == runs.length - 1 ? runs[ri - 1] : null);
+  if (neighbor == null || neighbor.type != ActionType.sleep) return false;
+  return (neighbor.endMs - neighbor.startMs) - deficit < 3 * _hourMs;
+}
+
+String _runDesc(_ActionRun r) => '${r.type.dbValue}(${(r.endMs - r.startMs) ~/ 60000}m)';
+
+void _assertNoShortNonNapRuns(List<ActionBlock> primaries, SolverInput input, String label) {
+  final runs = _coalescePrimaryRuns(primaries);
+  for (var ri = 0; ri < runs.length; ri++) {
+    final r = runs[ri];
+    if (r.type == ActionType.nap || _isExemptBoundaryStub(runs, ri)) continue;
+    final prev = ri > 0 ? _runDesc(runs[ri - 1]) : 'START';
+    final next = ri + 1 < runs.length ? _runDesc(runs[ri + 1]) : 'END';
+    expect(
+      r.endMs - r.startMs,
+      greaterThanOrEqualTo(_hourMs),
+      reason:
+          '$label: short fragment ${_runDesc(r)} '
+          '[prev=$prev, next=$next, bipolar=${input.profile.clinicalScreen.bipolarHistory}, '
+          'blind=${!input.profile.clinicalScreen.lightPerception}]',
+    );
   }
+}
 
-  // 4. Hard continuous and rolling 24 h sleep caps.
+void _assertSleepCaps(List<ActionBlock> primaries, SleepBudget budget, String label) {
   final slots = _slotActions(primaries);
   var run = 0;
   var rolling = 0;
   bool isAsleep(ActionType t) => t == ActionType.sleep || t == ActionType.nap;
   for (var i = 0; i < slots.length; i++) {
     run = slots[i] == ActionType.sleep ? run + 1 : 0;
-    expect(
-      run,
-      lessThanOrEqualTo(budget.maxContinuousSleepSlots),
-      reason: '$label: continuous sleep cap exceeded at slot $i',
-    );
+    expect(run, lessThanOrEqualTo(budget.maxContinuousSleepSlots), reason: '$label: cont cap');
     rolling += isAsleep(slots[i]) ? 1 : 0;
     if (i >= rollingSleepWindowSlots) {
       rolling -= isAsleep(slots[i - rollingSleepWindowSlots]) ? 1 : 0;
     }
-    expect(
-      rolling,
-      lessThanOrEqualTo(budget.maxRolling24hSleepSlots),
-      reason: '$label: rolling 24h sleep cap exceeded at slot $i',
-    );
+    expect(rolling, lessThanOrEqualTo(budget.maxRolling24hSleepSlots), reason: '$label: roll cap');
   }
+}
 
-  // 5. Nap spacing >= 4 h and >= 4 h clearance before core SLEEP (>= 3 h).
+void _assertNapSpacing(List<ActionBlock> primaries, String label) {
   final naps = primaries.where((b) => b.type == ActionType.nap).toList();
   final coreSleeps = primaries
       .where((b) => b.type == ActionType.sleep && (b.endUtcMs - b.startUtcMs) >= 3 * _hourMs)
@@ -288,19 +275,28 @@ void _assertAllUniversalProperties(
     );
   }
   for (final nap in naps) {
-    for (final core in coreSleeps) {
-      if (core.startUtcMs > nap.startUtcMs) {
-        expect(
-          core.startUtcMs - nap.endUtcMs,
-          greaterThanOrEqualTo(4 * _hourMs),
-          reason: '$label: nap ends <4 h before next core sleep',
-        );
-        break;
-      }
+    _assertNapClearsCoreSleep(nap, coreSleeps, label);
+  }
+}
+
+void _assertNapClearsCoreSleep(ActionBlock nap, List<ActionBlock> coreSleeps, String label) {
+  for (final core in coreSleeps) {
+    if (core.startUtcMs > nap.startUtcMs) {
+      expect(
+        core.startUtcMs - nap.endUtcMs,
+        greaterThanOrEqualTo(4 * _hourMs),
+        reason: '$label: nap ends <4 h before next core sleep',
+      );
+      return;
     }
   }
+}
 
-  // 6. Overlay invariants: point-in-time markers have end == start, bounds valid, no sleep overlap.
+void _assertOverlayInvariants(
+  List<ActionBlock> overlays,
+  List<ActionBlock> primaries,
+  String label,
+) {
   for (final o in overlays) {
     if (o.type.isPointInTime) {
       expect(o.endUtcMs, o.startUtcMs, reason: '$label: point-in-time ${o.type.dbValue} has span');
@@ -310,43 +306,61 @@ void _assertAllUniversalProperties(
       expect(o.doseMgMin, greaterThanOrEqualTo(0), reason: '$label: negative dose');
     }
     if (o.type == ActionType.caffeineOk) {
-      for (final p in primaries) {
-        if (p.type == ActionType.sleep || p.type == ActionType.nap) {
-          final overlaps = o.startUtcMs < p.endUtcMs && o.endUtcMs > p.startUtcMs;
-          expect(overlaps, isFalse, reason: '$label: CAFFEINE_OK overlaps ${p.type.dbValue}');
-        }
-      }
+      _assertNoCaffeineDuringSleep(o, primaries, label);
     }
   }
+}
 
-  // 6b. Rolling 24 h cumulative q2h caffeine cap check matching clinical_gates.dart.
-  final cafDoses = <({int ms, double mg})>[];
-  final fallbackDoseMg = SleepCaffeine.recommendedDoseMg(input.profile.bodyWeightKg);
-  for (final o in overlays.where((b) => b.type == ActionType.caffeineOk)) {
-    final mg = o.doseMgMax ?? o.doseMgMin ?? fallbackDoseMg;
-    if (o.endUtcMs <= o.startUtcMs) {
-      cafDoses.add((ms: o.startUtcMs, mg: mg));
-    } else {
-      for (var t = o.startUtcMs; t < o.endUtcMs; t += 2 * _hourMs) {
-        cafDoses.add((ms: t, mg: mg));
-      }
+void _assertNoCaffeineDuringSleep(ActionBlock o, List<ActionBlock> primaries, String label) {
+  for (final p in primaries) {
+    if (p.type == ActionType.sleep || p.type == ActionType.nap) {
+      final overlaps = o.startUtcMs < p.endUtcMs && o.endUtcMs > p.startUtcMs;
+      expect(overlaps, isFalse, reason: '$label: CAFFEINE_OK overlaps ${p.type.dbValue}');
     }
   }
-  cafDoses.sort((a, b) => a.ms.compareTo(b.ms));
-  final activeCaf = <({int ms, double mg})>[];
-  for (final d in cafDoses) {
-    activeCaf
+}
+
+List<({int ms, double mg})> _expandCaffeineDoses(List<ActionBlock> overlays, double fallbackMg) {
+  final doses = <({int ms, double mg})>[];
+  for (final o in overlays.where((b) => b.type == ActionType.caffeineOk)) {
+    final mg = o.doseMgMax ?? o.doseMgMin ?? fallbackMg;
+    if (o.endUtcMs <= o.startUtcMs) {
+      doses.add((ms: o.startUtcMs, mg: mg));
+      continue;
+    }
+    for (var t = o.startUtcMs; t < o.endUtcMs; t += 2 * _hourMs) {
+      doses.add((ms: t, mg: mg));
+    }
+  }
+  doses.sort((a, b) => a.ms.compareTo(b.ms));
+  return doses;
+}
+
+void _assertRollingCaffeineCap(
+  List<ActionBlock> overlays,
+  SolverInput input,
+  ClinicalGateResult gates,
+  String label,
+) {
+  final doses = _expandCaffeineDoses(
+    overlays,
+    SleepCaffeine.recommendedDoseMg(input.profile.bodyWeightKg),
+  );
+  final active = <({int ms, double mg})>[];
+  for (final d in doses) {
+    active
       ..removeWhere((p) => d.ms - p.ms >= 24 * _hourMs)
       ..add(d);
-    final total = activeCaf.fold<double>(0, (sum, e) => sum + e.mg);
+    final total = active.fold<double>(0, (sum, e) => sum + e.mg);
     expect(
       total,
       lessThanOrEqualTo(gates.dailyCaffeineCapMg + 1e-6),
       reason: '$label: rolling 24h caffeine $total mg exceeds cap ${gates.dailyCaffeineCapMg} mg',
     );
   }
+}
 
-  // 6c. Melatonin spacing >= 24 h and dose bounds.
+void _assertMelatoninRules(List<ActionBlock> overlays, String label) {
   final melMarkers = overlays.where((b) => b.type == ActionType.melatonin).toList();
   for (var i = 1; i < melMarkers.length; i++) {
     expect(
@@ -364,94 +378,182 @@ void _assertAllUniversalProperties(
       );
     }
   }
+}
 
-  // 7. Clinical gates reflected strictly in emitted blocks and warnings.
+void _assertClinicalGateOutputs(
+  PlanResult plan,
+  List<ActionBlock> primaries,
+  List<ActionBlock> overlays,
+  SolverInput input,
+  ClinicalGateResult gates,
+  String label,
+) {
   if (!gates.photicEntrainmentEnabled) {
-    expect(
-      primaries.any((b) => b.type == ActionType.seekLight),
-      isFalse,
-      reason: '$label: SEEK_LIGHT emitted when lightPerception=false',
-    );
+    expect(primaries.any((b) => b.type == ActionType.seekLight), isFalse, reason: label);
     expect(plan.clinicalWarnings, contains('NON_24_SPECIALIST_REFERRAL'), reason: label);
   }
   if (!gates.effectiveUseMelatonin) {
-    expect(
-      overlays.any((b) => b.type == ActionType.melatonin),
-      isFalse,
-      reason: '$label: MELATONIN emitted when contraindicated/disabled',
-    );
+    expect(overlays.any((b) => b.type == ActionType.melatonin), isFalse, reason: label);
   }
-  if (input.profile.useMelatonin &&
-      (input.profile.clinicalScreen.melatoninContraindications ||
-          input.profile.clinicalScreen.pregnantOrNursing ||
-          input.profile.caffeineMetabolism == CaffeineMetabolism.pregnancy)) {
-    expect(plan.clinicalWarnings, contains('MELATONIN_CONTRAINDICATED'), reason: label);
-  }
-  if (input.profile.clinicalScreen.retinalDisease ||
-      input.profile.clinicalScreen.photosensitizingMeds) {
-    for (final b in primaries.where((b) => b.type == ActionType.seekLight)) {
-      if (b.targetLuxMax != null) {
-        expect(
-          b.targetLuxMax,
-          lessThanOrEqualTo(500),
-          reason: '$label: photosensitive SEEK_LIGHT exceeds 500 lux',
-        );
-      }
-    }
-    expect(plan.clinicalWarnings, contains('OCULAR_PHOTOSENSITIVITY_LUX_CAP'), reason: label);
-  }
-  if (input.profile.clinicalScreen.bipolarHistory) {
-    expect(plan.clinicalWarnings, contains('BIPOLAR_PHASE_ADVANCE_CAUTION'), reason: label);
-  }
-  if (input.profile.ageYears >= 60) {
-    expect(plan.clinicalWarnings, contains('AGE_60_PLUS_CAUTION'), reason: label);
-  }
+  _assertClinicalWarnings(plan, input.profile, primaries, label);
   if (!input.profile.useNaps) {
-    expect(
-      primaries.any((b) => b.type == ActionType.nap),
-      isFalse,
-      reason: '$label: NAP emitted when useNaps=false',
-    );
+    expect(primaries.any((b) => b.type == ActionType.nap), isFalse, reason: label);
   }
   if (!input.profile.useCaffeine) {
-    expect(
-      overlays.any((b) => b.type == ActionType.caffeineOk || b.type == ActionType.caffeineCutoff),
-      isFalse,
-      reason: '$label: caffeine block emitted when useCaffeine=false',
+    final hasCaf = overlays.any(
+      (b) => b.type == ActionType.caffeineOk || b.type == ActionType.caffeineCutoff,
     );
+    expect(hasCaf, isFalse, reason: label);
   }
+}
 
-  // 8. Checkpoints: finite, strictly increasing timestamps, physiological bounds.
-  expect(plan.checkpoints, isNotEmpty, reason: '$label: empty checkpoints');
-  for (var i = 0; i < plan.checkpoints.length; i++) {
-    final cp = plan.checkpoints[i];
-    final st = cp.state;
-    expect(st.x.isFinite, isTrue, reason: '$label: cp[$i].x not finite');
-    expect(st.xc.isFinite, isTrue, reason: '$label: cp[$i].xc not finite');
-    expect(st.n.isFinite, isTrue, reason: '$label: cp[$i].n not finite');
-    expect(st.s.isFinite, isTrue, reason: '$label: cp[$i].s not finite');
-    expect(st.caffeineMgL.isFinite, isTrue, reason: '$label: cp[$i].caffeineMgL not finite');
-    expect(st.melatoninH1.isFinite, isTrue, reason: '$label: cp[$i].melatoninH1 not finite');
-    expect(st.melatoninH2.isFinite, isTrue, reason: '$label: cp[$i].melatoninH2 not finite');
-    expect(st.melatoninH3.isFinite, isTrue, reason: '$label: cp[$i].melatoninH3 not finite');
-    expect(st.phaseSigmaH.isFinite, isTrue, reason: '$label: cp[$i].phaseSigmaH not finite');
-    expect(st.r, greaterThanOrEqualTo(0.45), reason: '$label: cp[$i].r below 0.45 floor');
-    expect(st.n, inInclusiveRange(0.0, 1.0001), reason: '$label: cp[$i].n out of [0,1]');
-    expect(st.s, inInclusiveRange(0.0, 1.0001), reason: '$label: cp[$i].s out of [0,1]');
-    expect(st.caffeineMgL, greaterThanOrEqualTo(-1e-9), reason: '$label: cp[$i].caffeineMgL < 0');
-    expect(st.melatoninH1, greaterThanOrEqualTo(-1e-9), reason: '$label: cp[$i].melatoninH1 < 0');
-    expect(st.melatoninH2, greaterThanOrEqualTo(-1e-9), reason: '$label: cp[$i].melatoninH2 < 0');
-    expect(st.melatoninH3, greaterThanOrEqualTo(-1e-9), reason: '$label: cp[$i].melatoninH3 < 0');
-    expect(st.phaseSigmaH, greaterThan(0), reason: '$label: cp[$i].phaseSigmaH <= 0');
+void _assertClinicalWarnings(
+  PlanResult plan,
+  ProfileSnapshot profile,
+  List<ActionBlock> primaries,
+  String label,
+) {
+  final s = profile.clinicalScreen;
+  final melBlocked =
+      s.melatoninContraindications ||
+      s.pregnantOrNursing ||
+      profile.caffeineMetabolism == CaffeineMetabolism.pregnancy;
+  if (profile.useMelatonin && melBlocked) {
+    expect(plan.clinicalWarnings, contains('MELATONIN_CONTRAINDICATED'), reason: label);
+  }
+  if (s.retinalDisease || s.photosensitizingMeds) {
+    _assertPhotosensitiveLuxCap(primaries, label);
+    expect(plan.clinicalWarnings, contains('OCULAR_PHOTOSENSITIVITY_LUX_CAP'), reason: label);
+  }
+  if (s.bipolarHistory) {
+    expect(plan.clinicalWarnings, contains('BIPOLAR_PHASE_ADVANCE_CAUTION'), reason: label);
+  }
+  if (profile.ageYears >= 60) {
+    expect(plan.clinicalWarnings, contains('AGE_60_PLUS_CAUTION'), reason: label);
+  }
+}
+
+void _assertPhotosensitiveLuxCap(List<ActionBlock> primaries, String label) {
+  for (final b in primaries.where((b) => b.type == ActionType.seekLight)) {
+    if (b.targetLuxMax != null) {
+      expect(b.targetLuxMax, lessThanOrEqualTo(500), reason: '$label: lux exceeds 500');
+    }
+  }
+}
+
+void _assertCheckpoints(List<StateCheckpoint> checkpoints, String label) {
+  expect(checkpoints, isNotEmpty, reason: '$label: empty checkpoints');
+  for (var i = 0; i < checkpoints.length; i++) {
+    final cp = checkpoints[i];
+    _assertCheckpointState(cp.state, '$label cp[$i]');
     if (i > 0) {
       expect(
         cp.timestampUtcMs,
-        greaterThan(plan.checkpoints[i - 1].timestampUtcMs),
+        greaterThan(checkpoints[i - 1].timestampUtcMs),
         reason: '$label: checkpoints not strictly monotonic at $i',
       );
     }
   }
 }
+
+void _assertCheckpointState(EngineState st, String where) {
+  expect(st.x.isFinite && st.xc.isFinite && st.n.isFinite && st.s.isFinite, isTrue, reason: where);
+  expect(st.caffeineMgL.isFinite && st.phaseSigmaH.isFinite, isTrue, reason: where);
+  expect(
+    st.melatoninH1.isFinite && st.melatoninH2.isFinite && st.melatoninH3.isFinite,
+    isTrue,
+    reason: where,
+  );
+  expect(st.r, greaterThanOrEqualTo(0.45), reason: '$where: r below 0.45');
+  expect(st.n, inInclusiveRange(0.0, 1.0001), reason: '$where: n out of [0,1]');
+  expect(st.s, inInclusiveRange(0.0, 1.0001), reason: '$where: s out of [0,1]');
+  expect(st.caffeineMgL, greaterThanOrEqualTo(-1e-9), reason: '$where: caffeine < 0');
+  expect(st.melatoninH1, greaterThanOrEqualTo(-1e-9), reason: '$where: melH1 < 0');
+  expect(st.melatoninH2, greaterThanOrEqualTo(-1e-9), reason: '$where: melH2 < 0');
+  expect(st.melatoninH3, greaterThanOrEqualTo(-1e-9), reason: '$where: melH3 < 0');
+  expect(st.phaseSigmaH, greaterThan(0), reason: '$where: phaseSigmaH <= 0');
+}
+
+const List<int> _randomOffsets = [-600, -480, -300, -210, 0, 60, 120, 330, 345, 540, 570, 660, 780];
+
+void _runRandomTrial(math.Random rng, int trial, List<String> failures) {
+  final codes = _airports.keys.toList();
+  final origin = codes[rng.nextInt(codes.length)];
+  final rawDest = codes[rng.nextInt(codes.length)];
+  final dest = rawDest == origin ? codes[(codes.indexOf(origin) + 1) % codes.length] : rawDest;
+  final legs = _randomLegs(rng, codes, origin, dest);
+  final dep = DateTime.fromMillisecondsSinceEpoch(legs.first.depUtcMs, isUtc: true);
+  final leadHours = rng.nextBool() ? (72 + rng.nextInt(48)) : (2 + rng.nextInt(70));
+  final now = dep.subtract(Duration(hours: leadHours));
+  final input = _makeInput(legs: legs, profile: _randomProfile(rng), nowUtc: now);
+  final label = 'random trial #$trial ($origin->$dest, legs=${legs.length})';
+  try {
+    _assertAllUniversalProperties(solveTrip(input).stitchedPlan, input, label: label);
+  } on TestFailure catch (e) {
+    failures.add('$label: ${e.message}');
+  } on Object catch (e) {
+    failures.add('$label: ERROR $e');
+  }
+}
+
+List<FlightLegUtc> _randomLegs(math.Random rng, List<String> codes, String origin, String dest) {
+  final depOff = _randomOffsets[rng.nextInt(_randomOffsets.length)];
+  final arrOff = _randomOffsets[rng.nextInt(_randomOffsets.length)];
+  final dep = DateTime.utc(2026, 1 + rng.nextInt(12), 1 + rng.nextInt(28), rng.nextInt(24));
+  final arr = dep.add(Duration(hours: 2 + rng.nextInt(18)));
+  final legs = <FlightLegUtc>[_leg(origin, dest, dep, arr, depOff, arrOff)];
+  if (rng.nextInt(10) < 3) {
+    legs.add(_randomSecondLeg(rng, codes, origin, dest, depOff, arrOff, arr));
+  }
+  return legs;
+}
+
+FlightLegUtc _randomSecondLeg(
+  math.Random rng,
+  List<String> codes,
+  String origin,
+  String dest,
+  int depOff,
+  int arrOff,
+  DateTime firstArr,
+) {
+  final isRoundTrip = rng.nextBool();
+  final layoverH = isRoundTrip ? (20 + rng.nextInt(80)) : (2 + rng.nextInt(54));
+  final leg2Dep = firstArr.add(Duration(hours: layoverH));
+  final leg2Arr = leg2Dep.add(Duration(hours: 2 + rng.nextInt(14)));
+  final leg2Dest = isRoundTrip ? origin : codes[rng.nextInt(codes.length)];
+  final leg2ArrOff = isRoundTrip ? depOff : _randomOffsets[rng.nextInt(_randomOffsets.length)];
+  return _leg(dest, leg2Dest, leg2Dep, leg2Arr, arrOff, leg2ArrOff);
+}
+
+ProfileSnapshot _randomProfile(math.Random rng) {
+  final sleepStartMin = rng.nextInt(1440);
+  final sleepEndMin = (sleepStartMin + 240 + rng.nextInt(481)) % 1440;
+  return _profile(
+    sleepStartMin: sleepStartMin,
+    sleepEndMin: sleepEndMin,
+    chronotype: Chronotype.values[rng.nextInt(Chronotype.values.length)],
+    ageYears: 18 + rng.nextInt(68),
+    sex: Sex.values[rng.nextInt(Sex.values.length)],
+    caffeineMetabolism: CaffeineMetabolism.values[rng.nextInt(CaffeineMetabolism.values.length)],
+    useMelatonin: rng.nextBool(),
+    useCaffeine: rng.nextBool(),
+    usePreTravel: rng.nextBool(),
+    useNaps: rng.nextBool(),
+    bodyWeightKg: 42 + rng.nextDouble() * 88,
+    clinicalScreen: _randomClinicalScreen(rng),
+  );
+}
+
+ClinicalScreen _randomClinicalScreen(math.Random rng) => ClinicalScreen(
+  bipolarHistory: rng.nextInt(8) == 0,
+  retinalDisease: rng.nextInt(10) == 0,
+  photosensitizingMeds: rng.nextInt(12) == 0,
+  melatoninContraindications: rng.nextInt(10) == 0,
+  lightPerception: rng.nextInt(12) != 0,
+  caffeineSensitive: rng.nextInt(8) == 0,
+  pregnantOrNursing: rng.nextInt(10) == 0,
+);
 
 void main() {
   group('Property A: extreme geographies, dateline, polar, DST, fractional offsets', () {
@@ -1028,76 +1130,9 @@ void main() {
   group('Property G: deterministic randomized stress harness (60 diverse trips)', () {
     test('60 seeded random trips satisfy every universal invariant', () {
       final rng = math.Random(20261219);
-      final codes = _airports.keys.toList();
-      final offsets = <int>[-600, -480, -300, -210, 0, 60, 120, 330, 345, 540, 570, 660, 780];
       final failures = <String>[];
-
       for (var trial = 0; trial < 60; trial++) {
-        final origin = codes[rng.nextInt(codes.length)];
-        var dest = codes[rng.nextInt(codes.length)];
-        if (dest == origin) dest = codes[(codes.indexOf(origin) + 1) % codes.length];
-
-        final depOff = offsets[rng.nextInt(offsets.length)];
-        final arrOff = offsets[rng.nextInt(offsets.length)];
-        final month = 1 + rng.nextInt(12);
-        final day = 1 + rng.nextInt(28);
-        final hour = rng.nextInt(24);
-        final flightH = 2 + rng.nextInt(18);
-        final dep = DateTime.utc(2026, month, day, hour);
-        final arr = dep.add(Duration(hours: flightH));
-
-        final legs = <FlightLegUtc>[_leg(origin, dest, dep, arr, depOff, arrOff)];
-        // ~30% multi-leg or round trip.
-        if (rng.nextInt(10) < 3) {
-          final isRoundTrip = rng.nextBool();
-          final layoverH = isRoundTrip ? (20 + rng.nextInt(80)) : (2 + rng.nextInt(54));
-          final leg2Dep = arr.add(Duration(hours: layoverH));
-          final leg2Arr = leg2Dep.add(Duration(hours: 2 + rng.nextInt(14)));
-          final leg2Dest = isRoundTrip ? origin : codes[rng.nextInt(codes.length)];
-          final leg2ArrOff = isRoundTrip ? depOff : offsets[rng.nextInt(offsets.length)];
-          legs.add(_leg(dest, leg2Dest, leg2Dep, leg2Arr, arrOff, leg2ArrOff));
-        }
-
-        final sleepStartMin = rng.nextInt(1440);
-        final sleepDurMin = 240 + rng.nextInt(481); // valid 4..12 h
-        final sleepEndMin = (sleepStartMin + sleepDurMin) % 1440;
-        final leadHours = rng.nextBool() ? (72 + rng.nextInt(48)) : (2 + rng.nextInt(70));
-        final now = dep.subtract(Duration(hours: leadHours));
-
-        final profile = _profile(
-          sleepStartMin: sleepStartMin,
-          sleepEndMin: sleepEndMin,
-          chronotype: Chronotype.values[rng.nextInt(Chronotype.values.length)],
-          ageYears: 18 + rng.nextInt(68),
-          sex: Sex.values[rng.nextInt(Sex.values.length)],
-          caffeineMetabolism:
-              CaffeineMetabolism.values[rng.nextInt(CaffeineMetabolism.values.length)],
-          useMelatonin: rng.nextBool(),
-          useCaffeine: rng.nextBool(),
-          usePreTravel: rng.nextBool(),
-          useNaps: rng.nextBool(),
-          bodyWeightKg: 42 + rng.nextDouble() * 88,
-          clinicalScreen: ClinicalScreen(
-            bipolarHistory: rng.nextInt(8) == 0,
-            retinalDisease: rng.nextInt(10) == 0,
-            photosensitizingMeds: rng.nextInt(12) == 0,
-            melatoninContraindications: rng.nextInt(10) == 0,
-            lightPerception: rng.nextInt(12) != 0,
-            caffeineSensitive: rng.nextInt(8) == 0,
-            pregnantOrNursing: rng.nextInt(10) == 0,
-          ),
-        );
-
-        final input = _makeInput(legs: legs, profile: profile, nowUtc: now);
-        final res = solveTrip(input);
-        final label = 'random trial #$trial ($origin->$dest, legs=${legs.length})';
-        try {
-          _assertAllUniversalProperties(res.stitchedPlan, input, label: label);
-        } on TestFailure catch (e) {
-          failures.add('$label: ${e.message}');
-        } on Object catch (e) {
-          failures.add('$label: ERROR $e');
-        }
+        _runRandomTrial(rng, trial, failures);
       }
       expect(
         failures,

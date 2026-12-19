@@ -157,43 +157,62 @@ abstract final class PostPass {
     if (runs.length < 2) {
       return;
     }
-    final first = runs.first;
-    if (first.length < 4 && _isWake(first.action) && first.action != ActionType.seekLight) {
-      final next = runs[1];
-      final need = 4 - first.length;
-      if (next.action == ActionType.sleep && next.length - need >= 12) {
-        final canTrim = List.generate(
-          need,
-          (k) => next.start + k,
-        ).every((idx) => !protectedSlots.contains(idx));
-        if (canTrim) {
-          for (var k = 0; k < need; k++) {
-            actions[next.start + k] = first.action;
-          }
-        }
-      }
-    }
+    _tryAbsorbStubIntoSleep(
+      actions,
+      stub: runs.first,
+      neighbor: runs[1],
+      trimFromStart: true,
+      lockedPrefixSlots: lockedPrefixSlots,
+      protectedSlots: protectedSlots,
+    );
     final updated = _runs(actions, startOffset: lockedPrefixSlots);
     if (updated.length < 2) {
       return;
     }
-    final last = updated.last;
-    if (last.length < 4 && _isWake(last.action) && last.action != ActionType.seekLight) {
-      final prev = updated[updated.length - 2];
-      final need = 4 - last.length;
-      if (prev.action == ActionType.sleep && prev.length - need >= 12) {
-        final trimStart = prev.start + prev.length - need;
-        final canTrim = List.generate(
-          need,
-          (k) => trimStart + k,
-        ).every((idx) => idx >= lockedPrefixSlots && !protectedSlots.contains(idx));
-        if (canTrim) {
-          for (var k = 0; k < need; k++) {
-            actions[trimStart + k] = last.action;
-          }
-        }
+    _tryAbsorbStubIntoSleep(
+      actions,
+      stub: updated.last,
+      neighbor: updated[updated.length - 2],
+      trimFromStart: false,
+      lockedPrefixSlots: lockedPrefixSlots,
+      protectedSlots: protectedSlots,
+    );
+  }
+
+  static bool _isAbsorbableWakeStub(_Run stub) =>
+      stub.length < 4 && _isWake(stub.action) && stub.action != ActionType.seekLight;
+
+  static void _tryAbsorbStubIntoSleep(
+    List<ActionType> actions, {
+    required _Run stub,
+    required _Run neighbor,
+    required bool trimFromStart,
+    required int lockedPrefixSlots,
+    required Set<int> protectedSlots,
+  }) {
+    final need = 4 - stub.length;
+    if (!_isAbsorbableWakeStub(stub) ||
+        neighbor.action != ActionType.sleep ||
+        neighbor.length - need < 12) {
+      return;
+    }
+    final trimStart = trimFromStart ? neighbor.start : neighbor.start + neighbor.length - need;
+    if (!_canTrimSlots(trimStart, need, lockedPrefixSlots, protectedSlots)) {
+      return;
+    }
+    for (var k = 0; k < need; k++) {
+      actions[trimStart + k] = stub.action;
+    }
+  }
+
+  static bool _canTrimSlots(int start, int count, int lockedPrefixSlots, Set<int> protectedSlots) {
+    for (var k = 0; k < count; k++) {
+      final idx = start + k;
+      if (idx < lockedPrefixSlots || protectedSlots.contains(idx)) {
+        return false;
       }
     }
+    return true;
   }
 
   /// Inserts 15-minute power or 75-minute recovery NAP primaries into NEUTRAL slots only.
