@@ -12,6 +12,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ce-core"
+version = "0.1.0"
+dependencies = [
+ "ce-math",
+ "ce-types",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "ce-math"
 version = "0.1.0"
 dependencies = [
