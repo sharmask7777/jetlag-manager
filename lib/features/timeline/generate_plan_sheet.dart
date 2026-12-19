@@ -244,86 +244,94 @@ class _GeneratePlanSheetState extends ConsumerState<GeneratePlanSheet> {
   @override
   Widget build(BuildContext context) {
     final errorStyle = TextStyle(color: Theme.of(context).colorScheme.error);
-    return Padding(
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text('Generate plan', style: Theme.of(context).textTheme.titleLarge),
-          const SizedBox(height: 8),
-          const Text('These settings apply to this plan only.'),
-          _toggle(
-            id: 'settings_melatonin_toggle',
-            label: 'Melatonin',
-            value: _useMelatonin,
-            onChanged: (value) => unawaited(_onMelatoninToggle(value)),
-          ),
-          _toggle(
-            id: 'settings_caffeine_toggle',
-            label: 'Caffeine guidance',
-            value: _useCaffeine,
-            onChanged: _setCaffeine,
-          ),
-          _toggle(
-            id: 'settings_pre_travel_toggle',
-            label: 'Pre-travel adjustment',
-            value: _usePreTravel,
-            onChanged: _setPreTravel,
-          ),
-          _toggle(id: 'settings_naps_toggle', label: 'Naps', value: _useNaps, onChanged: _setNaps),
-          _quickTurnaroundOverrideSelector(),
-          if (_consentBlocked)
-            Semantics(
-              identifier: 'generate_consent_blocked',
-              child: Padding(
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('Generate plan', style: Theme.of(context).textTheme.titleLarge),
+            const SizedBox(height: 8),
+            const Text('These settings apply to this plan only.'),
+            _toggle(
+              id: 'settings_melatonin_toggle',
+              label: 'Melatonin',
+              value: _useMelatonin,
+              onChanged: (value) => unawaited(_onMelatoninToggle(value)),
+            ),
+            _toggle(
+              id: 'settings_caffeine_toggle',
+              label: 'Caffeine guidance',
+              value: _useCaffeine,
+              onChanged: _setCaffeine,
+            ),
+            _toggle(
+              id: 'settings_pre_travel_toggle',
+              label: 'Pre-travel adjustment',
+              value: _usePreTravel,
+              onChanged: _setPreTravel,
+            ),
+            _toggle(
+              id: 'settings_naps_toggle',
+              label: 'Naps',
+              value: _useNaps,
+              onChanged: _setNaps,
+            ),
+            _quickTurnaroundOverrideSelector(),
+            if (_consentBlocked)
+              Semantics(
+                identifier: 'generate_consent_blocked',
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Melatonin needs the safety acknowledgement first. '
+                        'Turn it on to review the contraindications, or edit your profile.',
+                        style: errorStyle,
+                      ),
+                      TextButton(
+                        onPressed: () => context.go('/onboarding'),
+                        child: const Text('Edit profile'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            if (_error != null)
+              Padding(
                 padding: const EdgeInsets.only(top: 8),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Melatonin needs the safety acknowledgement first. '
-                      'Turn it on to review the contraindications, or edit your profile.',
-                      style: errorStyle,
-                    ),
-                    TextButton(
-                      onPressed: () => context.go('/onboarding'),
-                      child: const Text('Edit profile'),
-                    ),
-                  ],
+                child: Semantics(
+                  identifier: 'generate_error',
+                  child: Text(_error!, style: errorStyle),
                 ),
               ),
+            const SizedBox(height: 16),
+            OverflowBar(
+              alignment: MainAxisAlignment.end,
+              spacing: 8,
+              overflowSpacing: 8,
+              children: [
+                Semantics(
+                  identifier: 'generate_cancel',
+                  child: TextButton(
+                    onPressed: _busy ? null : () => Navigator.of(context).pop(false),
+                    child: const Text('Cancel'),
+                  ),
+                ),
+                Semantics(
+                  identifier: 'generate_confirm',
+                  child: FilledButton(
+                    onPressed: _busy ? null : _confirm,
+                    child: const Text('Generate plan'),
+                  ),
+                ),
+              ],
             ),
-          if (_error != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Semantics(
-                identifier: 'generate_error',
-                child: Text(_error!, style: errorStyle),
-              ),
-            ),
-          const SizedBox(height: 16),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              Semantics(
-                identifier: 'generate_cancel',
-                child: TextButton(
-                  onPressed: _busy ? null : () => Navigator.of(context).pop(false),
-                  child: const Text('Cancel'),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Semantics(
-                identifier: 'generate_confirm',
-                child: FilledButton(
-                  onPressed: _busy ? null : _confirm,
-                  child: const Text('Generate plan'),
-                ),
-              ),
-            ],
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
