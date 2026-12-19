@@ -533,7 +533,7 @@ Expected: PASS.
 
 - [ ] **Step 5: Add the detail-sheet golden**
 
-`test/timeline/block_detail_golden_test.dart` overrides the guidance provider (no asset IO) and uses `expectGolden`:
+`test/timeline/block_detail_golden_test.dart` overrides the guidance provider (no asset IO) and uses `expectGolden` (`neutralBlock` = `blk('neutral', at(0, 18, 30), at(0, 22, 45), 'NEUTRAL')`):
 
 ```dart
 await tester.pumpWidget(ProviderScope(
@@ -691,7 +691,7 @@ git commit -m "fix(ui): humanize trip status and default home timezone from the 
 
 **Files:**
 - Modify: `lib/features/timeline/plan_visual.dart`
-- Modify: `test/timeline/plan_visual_test.dart`
+- Modify: `test/timeline/plan_visual_test.dart` (add an optional `double textScale = 1` to `pumpVisual`, wrapped in a `MediaQuery` with `TextScaler.linear(textScale)`)
 - Regenerate: `test/timeline/goldens/plan_visual_day.png`
 
 **Interfaces:**
@@ -715,9 +715,13 @@ testWidgets('inverted 2dp AUTO segment keeps a >=24dp touch target', (tester) as
 });
 
 testWidgets('renders without overflow at 2x text scale', (tester) async {
-  tester.view.physicalSize = const Size(800, 1200);
-  tester.view.devicePixelRatio = 1;
-  // pump PlanVisual inside MediaQuery textScaler 2.0
+  await pumpVisual(
+    tester,
+    blocks: [blk('s1', at(0, 8), at(0, 16), 'SEEK_LIGHT'), blk('m1', at(0, 18), at(0, 18), 'MELATONIN', priority: 2)],
+    nowMs: at(0, 7),
+    tapped: [],
+    textScale: 2,
+  );
   expect(tester.takeException(), isNull);
 });
 ```
