@@ -23,6 +23,9 @@ Map<String, AirportLocation> goldenLocations() => {
   'SFO': const AirportLocation(lat: 37.6213, lon: -122.379, elevationM: 4),
   'LHR': const AirportLocation(lat: 51.4706, lon: -0.4619, elevationM: 25),
   'JFK': const AirportLocation(lat: 40.6413, lon: -73.7781, elevationM: 4),
+  'LAX': const AirportLocation(lat: 33.9416, lon: -118.4085, elevationM: 38),
+  'SYD': const AirportLocation(lat: -33.9399, lon: 151.1753, elevationM: 6),
+  'NRT': const AirportLocation(lat: 35.772, lon: 140.3929, elevationM: 43),
 };
 
 FlightLegUtc goldenLeg(
@@ -42,13 +45,14 @@ FlightLegUtc goldenLeg(
   tzdataVersion: '2026a',
 );
 
-SolverInput _input(List<FlightLegUtc> legs, DateTime nowUtc) => SolverInput(
-  profile: goldenProfile(),
-  legs: legs,
-  nowUtcMs: _ms(nowUtc),
-  replanFromNow: false,
-  airportLocations: goldenLocations(),
-);
+SolverInput _input(List<FlightLegUtc> legs, DateTime nowUtc, {ProfileSnapshot? profile}) =>
+    SolverInput(
+      profile: profile ?? goldenProfile(),
+      legs: legs,
+      nowUtcMs: _ms(nowUtc),
+      replanFromNow: false,
+      airportLocations: goldenLocations(),
+    );
 
 /// One named golden trip: [buildInput] is the exact solver input whose
 /// current calibrated output is frozen in `test/fixtures/<name>.json`.
@@ -148,6 +152,228 @@ final goldenFixtures = <GoldenFixture>[
       ),
     ], DateTime.utc(2026, 12, 17, 8)),
   ),
+  GoldenFixture(
+    name: 'syd_lhr_antipodal_long_haul',
+    description: 'SYD->LHR ultra-long-haul southern-to-northern hemisphere westward delay (+11 h).',
+    buildInput: () => _input([
+      goldenLeg('SYD', 'LHR', DateTime.utc(2026, 12, 20, 6), DateTime.utc(2026, 12, 21, 4), 660, 0),
+    ], DateTime.utc(2026, 12, 17, 6)),
+  ),
+  GoldenFixture(
+    name: 'nrt_sfo_dateline_eastbound',
+    description: 'NRT->SFO eastbound across International Date Line (+9 -> -8, shortest +7 h).',
+    buildInput: () => _input([
+      goldenLeg(
+        'NRT',
+        'SFO',
+        DateTime.utc(2026, 12, 20, 8),
+        DateTime.utc(2026, 12, 20, 17, 30),
+        540,
+        -480,
+      ),
+    ], DateTime.utc(2026, 12, 17, 8)),
+  ),
+  GoldenFixture(
+    name: 'jfk_lhr_redeye_overnight',
+    description:
+        'JFK->LHR classic overnight transatlantic eastbound red-eye (-5 -> 0, +5 h advance).',
+    buildInput: () => _input([
+      goldenLeg(
+        'JFK',
+        'LHR',
+        DateTime.utc(2026, 12, 20, 23),
+        DateTime.utc(2026, 12, 21, 6),
+        -300,
+        0,
+      ),
+    ], DateTime.utc(2026, 12, 17, 23)),
+  ),
+  GoldenFixture(
+    name: 'lhr_jfk_pregnancy_clinical',
+    description:
+        'LHR->JFK with pregnantOrNursing + pregnancy caffeine metabolism (12 h half-life, '
+        '200 mg cap, melatonin blocked despite useMelatonin=true).',
+    buildInput: () => _input(
+      [
+        goldenLeg(
+          'LHR',
+          'JFK',
+          DateTime.utc(2026, 12, 20, 8),
+          DateTime.utc(2026, 12, 20, 16),
+          0,
+          -300,
+        ),
+      ],
+      DateTime.utc(2026, 12, 17, 8),
+      profile: const ProfileSnapshot(
+        sleepStartMin: 1380,
+        sleepEndMin: 420,
+        chronotype: Chronotype.intermediate,
+        ageYears: 31,
+        sex: Sex.female,
+        useMelatonin: true,
+        caffeineMetabolism: CaffeineMetabolism.pregnancy,
+        clinicalScreen: ClinicalScreen(pregnantOrNursing: true),
+      ),
+    ),
+  ),
+  GoldenFixture(
+    name: 'blr_sfo_bipolar_photosensitive',
+    description:
+        'BLR->SFO with bipolarHistory + retinalDisease + age 68: no advance-zone SEEK_LIGHT, '
+        '500 lux cap, 1.35x photic duration caution.',
+    buildInput: () => _input(
+      [
+        goldenLeg(
+          'BLR',
+          'SFO',
+          DateTime.utc(2026, 12, 20, 9, 30),
+          DateTime.utc(2026, 12, 21, 1, 30),
+          330,
+          -480,
+        ),
+      ],
+      DateTime.utc(2026, 12, 17, 9, 30),
+      profile: const ProfileSnapshot(
+        sleepStartMin: 1380,
+        sleepEndMin: 420,
+        chronotype: Chronotype.moderateMorning,
+        ageYears: 68,
+        sex: Sex.male,
+        useMelatonin: true,
+        clinicalScreen: ClinicalScreen(bipolarHistory: true, retinalDisease: true),
+      ),
+    ),
+  ),
+  GoldenFixture(
+    name: 'lhr_jfk_blind_non24',
+    description:
+        'LHR->JFK with lightPerception=false: zero SEEK_LIGHT blocks, NON_24_SPECIALIST_REFERRAL '
+        'warning, melatonin remains active.',
+    buildInput: () => _input(
+      [
+        goldenLeg(
+          'LHR',
+          'JFK',
+          DateTime.utc(2026, 12, 20, 8),
+          DateTime.utc(2026, 12, 20, 16),
+          0,
+          -300,
+        ),
+      ],
+      DateTime.utc(2026, 12, 17, 8),
+      profile: const ProfileSnapshot(
+        sleepStartMin: 1380,
+        sleepEndMin: 420,
+        chronotype: Chronotype.intermediate,
+        ageYears: 42,
+        sex: Sex.otherUnspecified,
+        useMelatonin: true,
+        clinicalScreen: ClinicalScreen(lightPerception: false),
+      ),
+    ),
+  ),
+  GoldenFixture(
+    name: 'lhr_sfo_long_stay_round_trip',
+    description:
+        'LHR->SFO 5-day stay round trip (>72 h): ineligible for quick-turnaround anchor, '
+        'uses SolverTargetMode.shiftExcursion (emits strategy SHIFT_DELAY).',
+    buildInput: () => _input([
+      goldenLeg(
+        'LHR',
+        'SFO',
+        DateTime.utc(2026, 12, 20, 8),
+        DateTime.utc(2026, 12, 20, 19),
+        0,
+        -480,
+      ),
+      goldenLeg(
+        'SFO',
+        'LHR',
+        DateTime.utc(2026, 12, 25, 21),
+        DateTime.utc(2026, 12, 26, 8),
+        -480,
+        0,
+      ),
+    ], DateTime.utc(2026, 12, 17, 8)),
+  ),
+  GoldenFixture(
+    name: 'blr_lhr_stopover_jfk_two_segment',
+    description:
+        'BLR->LHR->JFK with 48 h stopover (>36 h): splits into two chained segments with '
+        'continuous trajectory.',
+    buildInput: () => _input([
+      goldenLeg(
+        'BLR',
+        'LHR',
+        DateTime.utc(2026, 12, 20, 4),
+        DateTime.utc(2026, 12, 20, 9, 30),
+        330,
+        0,
+      ),
+      goldenLeg(
+        'LHR',
+        'JFK',
+        DateTime.utc(2026, 12, 22, 9, 30),
+        DateTime.utc(2026, 12, 22, 17, 30),
+        0,
+        -300,
+      ),
+    ], DateTime.utc(2026, 12, 17, 4)),
+  ),
+  GoldenFixture(
+    name: 'jfk_lax_short_domestic_delay',
+    description: 'JFK->LAX 3 h westward domestic flight, no melatonin.',
+    buildInput: () => _input(
+      [
+        goldenLeg(
+          'JFK',
+          'LAX',
+          DateTime.utc(2026, 12, 20, 14),
+          DateTime.utc(2026, 12, 20, 20),
+          -300,
+          -480,
+        ),
+      ],
+      DateTime.utc(2026, 12, 17, 14),
+      profile: const ProfileSnapshot(
+        sleepStartMin: 1380,
+        sleepEndMin: 420,
+        chronotype: Chronotype.intermediate,
+        ageYears: 29,
+        sex: Sex.male,
+      ),
+    ),
+  ),
+  GoldenFixture(
+    name: 'lhr_sfo_cyp1a2_slow_elderly',
+    description:
+        'LHR->SFO with CYP1A2_INHIBITED metabolism (8 h half-life), age 65, extremeEvening '
+        'chronotype, 52 kg body weight.',
+    buildInput: () => _input(
+      [
+        goldenLeg(
+          'LHR',
+          'SFO',
+          DateTime.utc(2026, 12, 20, 8),
+          DateTime.utc(2026, 12, 20, 19),
+          0,
+          -480,
+        ),
+      ],
+      DateTime.utc(2026, 12, 17, 8),
+      profile: const ProfileSnapshot(
+        sleepStartMin: 60,
+        sleepEndMin: 510,
+        chronotype: Chronotype.extremeEvening,
+        ageYears: 65,
+        sex: Sex.female,
+        caffeineMetabolism: CaffeineMetabolism.cyp1a2Inhibited,
+        bodyWeightKg: 52,
+        useMelatonin: true,
+      ),
+    ),
+  ),
 ];
 
 /// Deterministic JSON-able encoding of a solved plan for golden files.
@@ -161,6 +387,7 @@ Map<String, Object?> encodeGoldenPlan(String name, String description, PlanResul
   'fixture': name,
   'description': description,
   'strategy': plan.strategy.dbValue,
+  'clinicalWarnings': plan.clinicalWarnings,
   'blocks': [for (final b in plan.blocks) _encodeBlock(b)],
   'checkpoints': [for (final c in plan.checkpoints) _encodeCheckpoint(c)],
 };
@@ -176,6 +403,9 @@ Map<String, Object?> _encodeBlock(ActionBlock b) => {
   'targetLuxMax': b.targetLuxMax,
   'doseMgMin': b.doseMgMin,
   'doseMgMax': b.doseMgMax,
+  'eyewearMode': b.eyewearMode?.dbValue,
+  'melatoninMode': b.melatoninMode?.dbValue,
+  'napTier': b.napTier?.dbValue,
 };
 
 Map<String, Object?> _encodeCheckpoint(StateCheckpoint c) => {
