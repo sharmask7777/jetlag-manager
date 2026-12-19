@@ -1,0 +1,70 @@
+# cargo-deny policy for the circadian engine workspace.
+#
+# Checks: `cargo deny check` (advisories, bans, licenses, sources).
+# Reference: https://embarkstudios.github.io/cargo-deny/checks/index.html
+#
+# Note for maintainers: the installed cargo-deny (0.22.x) rejects a top-level
+# `version` key. The `version = 2` schema is declared on the advisories section,
+# which is the only section that carries one.
+
+[graph]
+all-features = false
+no-default-features = false
+
+[output]
+feature-depth = 1
+
+# Security advisories from the RustSec advisory database.
+#
+# Schema `version = 2`: vulnerability and notice advisories are always errors.
+# Unmaintained and unsound advisories are errors only for crates the workspace
+# depends on directly, where an upgrade is actionable.
+[advisories]
+version = 2
+yanked = "deny"
+unmaintained = "workspace"
+unsound = "workspace"
+ignore = []
+
+# Every dependency must carry a license from this list.
+[licenses]
+confidence-threshold = 0.8
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Unicode-3.0",
+]
+
+# The workspace crates are private (`publish = false`) and carry no license
+# expression of their own.
+[licenses.private]
+ignore = true
+
+[bans]
+# Duplicate crate versions are reported but do not fail the check: several
+# well-maintained dependencies (proptest, cbindgen) still pull transitively
+# duplicated helpers.
+multiple-versions = "warn"
+# Path dependencies inside the workspace carry no version requirement, which
+# cargo-deny would otherwise report as wildcards.
+wildcards = "allow"
+highlight = "all"
+workspace-default-features = "allow"
+external-default-features = "allow"
+allow = []
+deny = []
+
+# `serde_json/preserve_order` swaps serde_json's map for an insertion-ordered
+# one, so JSON object key order would follow struct field order instead of the
+# canonical sorted order. `ce_types::canonical_json_sha256` is immune by
+# construction (it builds a BTreeMap directly), and this ban keeps the feature
+# out of the workspace so no other code path can start depending on it.
+[[bans.features]]
+crate = "serde_json"
+deny = ["preserve_order"]
+
+# Dependencies come from crates.io only.
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
