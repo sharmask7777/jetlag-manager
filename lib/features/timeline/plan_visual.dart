@@ -47,6 +47,22 @@ String planActionLabel(String actionType, {bool lightRestricted = false}) {
   };
 }
 
+/// Human-readable label for a persisted `context_env` value; unknown values
+/// fall back to the raw value (same honesty rule as [planActionLabel]).
+String planContextLabel(String contextEnv) => switch (contextEnv) {
+  'GROUND_DAY' => 'On the ground',
+  'GROUND_NIGHT' => 'On the ground · night',
+  'IN_FLIGHT' => 'In flight',
+  'TAKEOFF_LANDING' => 'Takeoff/landing',
+  'AIRPORT_TRANSIT' => 'At the airport',
+  _ => contextEnv,
+};
+
+/// True only for strictly zero-length blocks (point markers), so they never
+/// render a bogus `start → start` range. Deliberately narrower than
+/// `_isMarkerBlock`, which also covers interval blocks whose spans matter.
+bool isPointBlock(ActionBlock block) => block.startUtcMs == block.endUtcMs;
+
 /// Large glyph per action type (Now view + plan bars).
 IconData planActionIcon(String actionType) {
   return switch (actionType) {

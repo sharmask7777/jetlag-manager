@@ -1117,12 +1117,12 @@ void main() {
       expect(
         find.descendant(
           of: byId('now_current_action'),
-          matching: find.textContaining('SEEK_LIGHT'),
+          matching: find.textContaining('Seek light'),
         ),
         findsWidgets,
       );
       expect(
-        find.descendant(of: byId('now_next_action'), matching: find.textContaining('SLEEP')),
+        find.descendant(of: byId('now_next_action'), matching: find.textContaining('Sleep')),
         findsWidgets,
       );
       expect(byId('plan_visual_grid'), findsOneWidget);
