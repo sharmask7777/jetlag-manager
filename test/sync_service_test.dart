@@ -329,7 +329,7 @@ void main() {
         final request = adapter.requests.single;
         expect(request.path, '/api/v1/sync');
         expect(_header(request.headers, 'Authorization'), 'Bearer test-token');
-        expect(_header(request.headers, 'X-Client-Engine-Version'), 'circadian_engine-0.3.0');
+        expect(_header(request.headers, 'X-Client-Engine-Version'), 'circadian_engine-0.4.0');
         expect(_header(request.headers, 'X-Tzdata-Version'), bundledTzdataVersion);
         expect(_header(request.headers, 'Idempotency-Key'), outboxId);
         final body = request.body!;

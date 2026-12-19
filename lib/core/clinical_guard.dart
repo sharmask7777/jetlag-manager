@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:circadian_engine/circadian_engine.dart' as eng;
 import 'package:jetlag_manager/data/db/app_database.dart';
 
 /// Whether [jsonStr] encodes at least one melatonin contraindication.
@@ -82,43 +83,61 @@ bool isCaffeineCap200Profile(UserProfile? profile) =>
 /// across `[start, end)` (matching the engine validator); legacy zero-duration
 /// markers count once.
 bool exceedsDailyCaffeineCap(List<ActionBlock> blocks, double capMg) {
-  const cadenceMs = 2 * Duration.millisecondsPerHour;
-  final doses = <({int ms, double mg})>[];
+  final engBlocks = <eng.ActionBlock>[];
   for (final block in blocks) {
     if (block.actionType != 'CAFFEINE_OK' || block.priority != 2) {
       continue;
     }
-    final mg = block.doseMgMax ?? block.doseMgMin ?? 0;
-    if (block.endUtcMs <= block.startUtcMs) {
-      doses.add((ms: block.startUtcMs, mg: mg));
-      continue;
-    }
-    for (var t = block.startUtcMs; t < block.endUtcMs; t += cadenceMs) {
-      doses.add((ms: t, mg: mg));
-    }
+    final endMs = block.endUtcMs < block.startUtcMs ? block.startUtcMs : block.endUtcMs;
+    engBlocks.add(
+      eng.ActionBlock(
+        startUtcMs: block.startUtcMs,
+        endUtcMs: endMs,
+        type: eng.ActionType.caffeineOk,
+        contextEnv: eng.ContextEnv.groundDay,
+        guidanceCode: block.guidanceCode,
+        priority: block.priority,
+        doseMgMin: block.doseMgMin,
+        doseMgMax: block.doseMgMax,
+      ),
+    );
   }
-  doses.sort((a, b) => a.ms.compareTo(b.ms));
-  final active = <({int ms, double mg})>[];
-  for (final dose in doses) {
-    active
-      ..removeWhere((prior) => dose.ms - prior.ms >= 24 * Duration.millisecondsPerHour)
-      ..add(dose);
-    final total = active.fold<double>(0, (sum, d) => sum + d.mg);
-    if (total > capMg + 1e-6) {
-      return true;
-    }
-  }
-  return false;
+  if (engBlocks.isEmpty) return false;
+  return eng.caffeineRollingCapExceededFfi(
+    blocks: engBlocks,
+    boundaryMs: 0,
+    capMg: capMg,
+    policy: const eng.CaffeineCapPolicy(
+      fallbackDoseMg: 0.0,
+      countZeroDurationMarkers: true,
+    ),
+  );
 }
+
+eng.ProfileSnapshot _toEngineProfile(UserProfile profile) => eng.ProfileSnapshot(
+  sleepStartMin: profile.sleepStartMin.clamp(0, 1439),
+  sleepEndMin: profile.sleepEndMin.clamp(0, 1439),
+  chronotype: eng.Chronotype.intermediate,
+  ageYears: profile.ageYears.clamp(18, 100),
+  sex: eng.Sex.otherUnspecified,
+  caffeineMetabolism: profile.caffeineMetabolism == 'PREGNANCY'
+      ? eng.CaffeineMetabolism.pregnancy
+      : eng.CaffeineMetabolism.normal,
+  clinicalScreen: eng.ClinicalScreen(
+    pregnantOrNursing: profile.pregnantOrNursing == 1,
+    bipolarHistory: profile.bipolarHistory == 1,
+    retinalDisease: profile.retinalDisease == 1,
+    photosensitizingMeds: profile.photosensitizingMeds == 1,
+    lightPerception: profile.lightPerception != 0,
+    caffeineSensitive: profile.caffeineSensitive == 1,
+    melatoninContraindications: hasMelatoninContraindications(profile.melatoninContraindicationsJson),
+  ),
+);
 
 /// Warning codes that must be surfaced from the CURRENT profile even when a
 /// persisted plan snapshot predates a clinical profile edit.
-List<String> currentProfileClinicalWarningCodes(UserProfile profile) {
-  final codes = <String>[];
-  if (profile.lightPerception == 0) codes.add('NON_24_SPECIALIST_REFERRAL');
-  if (profile.bipolarHistory == 1) codes.add('BIPOLAR_PHASE_ADVANCE_CAUTION');
-  if (isLightRestrictedProfile(profile)) codes.add('OCULAR_PHOTOSENSITIVITY_LUX_CAP');
-  if (isMelatoninContraindicatedProfile(profile)) codes.add('MELATONIN_CONTRAINDICATED');
-  if (profile.ageYears >= 60) codes.add('AGE_60_PLUS_CAUTION');
-  return codes;
-}
+List<String> currentProfileClinicalWarningCodes(UserProfile profile) =>
+    eng.currentProfileClinicalWarningCodesFfi(
+      _toEngineProfile(profile),
+      includeUnconditionalMelatonin: true,
+    );

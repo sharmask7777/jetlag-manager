@@ -305,11 +305,11 @@ void main() {
       expect(plan.segmentType, 'OUTBOUND');
       // UPCOMING trip: snapshot is stored immutable, settings not locked.
       expect(plan.settingsLocked, 0);
-      expect(planEngineVersion, 'circadian_engine-0.3.0');
-      expect(plan.engineVersion, 'circadian_engine-0.3.0');
+      expect(planEngineVersion, 'circadian_engine-0.4.0');
+      expect(plan.engineVersion, 'circadian_engine-0.4.0');
 
       final snapshot = jsonDecode(plan.profileSnapshotJson) as Map<String, dynamic>;
-      expect(snapshot['engine_version'], 'circadian_engine-0.3.0');
+      expect(snapshot['engine_version'], 'circadian_engine-0.4.0');
       expect(snapshot['tzdata_version'], bundledTzdataVersion);
       expect(snapshot['generated_at_utc_ms'], preTripMs);
       final toggles = snapshot['toggles'] as Map<String, dynamic>;
@@ -649,10 +649,10 @@ void main() {
         expect(inputs, hasLength(1));
         expect(inputs.single.priorPlan, isNull);
         expect(inputs.single.replanFromNow, isFalse);
-        expect(outcome.plans.single.engineVersion, 'circadian_engine-0.3.0');
+        expect(outcome.plans.single.engineVersion, 'circadian_engine-0.4.0');
         final snapshot =
             jsonDecode(outcome.plans.single.profileSnapshotJson) as Map<String, dynamic>;
-        expect(snapshot['engine_version'], 'circadian_engine-0.3.0');
+        expect(snapshot['engine_version'], 'circadian_engine-0.4.0');
         currents = await PlanRepository(db).getCurrentPlans(trip.id);
         expect(currents.single.id, outcome.plans.single.id);
         expect((await PlanRepository(db).getPlan(legacy.id))!.isCurrent, 0);
@@ -675,13 +675,13 @@ void main() {
       );
 
       final first = await controller.generate(trip.id);
-      expect(first.plans.single.engineVersion, 'circadian_engine-0.3.0');
+      expect(first.plans.single.engineVersion, 'circadian_engine-0.4.0');
       expect(inputs, hasLength(1));
       expect(inputs[0].priorPlan, isNull);
       expect(inputs[0].replanFromNow, isFalse);
 
       final second = await controller.generate(trip.id);
-      expect(second.plans.single.engineVersion, 'circadian_engine-0.3.0');
+      expect(second.plans.single.engineVersion, 'circadian_engine-0.4.0');
       expect(inputs, hasLength(2));
       expect(inputs[1].priorPlan, isNotNull);
       expect(inputs[1].priorPlan!.blocks, isNotEmpty);
@@ -766,6 +766,48 @@ void main() {
       expect(seen[1].priorPlan, isNotNull);
       expect(seen[2].priorPlan, isNull);
       expect(seen[2].replanFromNow, isFalse);
+      expect(outcome.plans, hasLength(1));
+      currents = await PlanRepository(db).getCurrentPlans(trip.id);
+      expect(currents.single.id, outcome.plans.single.id);
+    });
+
+    test('legacy circadian_engine-0.3.0 persisted plan triggers fresh regeneration on 0.4.0', () async {
+      final trip = await makeTrip(legs: [mustLeg()]);
+      final clockMs = depMs + 2 * hourMs;
+      final seeded = await seedPlan(
+        trip.id,
+        engineVersion: 'circadian_engine-0.3.0',
+        blocks: [blk(depMs, depMs + hourMs, 'SEEK_LIGHT', 'GROUND_DAY', 'seek_light')],
+      );
+      final seen = <eng.SolverInput>[];
+      final controller = PlanController(
+        tripRepository: TripRepository(db),
+        profileRepository: ProfileRepository(db),
+        planRepository: PlanRepository(db),
+        airportRepository: AirportRepository(airportDb),
+        nowUtcMs: () => clockMs,
+        solve: (input) async {
+          seen.add(input);
+          return fakeSolver(input);
+        },
+      );
+
+      await expectLater(
+        controller.generate(trip.id, confirmRegenerate: true),
+        throwsA(isA<eng.PriorPlanMismatchError>()),
+      );
+      expect(seen, isEmpty);
+      var currents = await PlanRepository(db).getCurrentPlans(trip.id);
+      expect(currents.single.id, seeded.id);
+
+      final outcome = await controller.generate(
+        trip.id,
+        confirmRegenerate: true,
+        freshSolveOnMismatch: true,
+      );
+      expect(seen, hasLength(1));
+      expect(seen.single.priorPlan, isNull);
+      expect(seen.single.replanFromNow, isFalse);
       expect(outcome.plans, hasLength(1));
       currents = await PlanRepository(db).getCurrentPlans(trip.id);
       expect(currents.single.id, outcome.plans.single.id);
@@ -1904,7 +1946,7 @@ void main() {
       await tapId(tester, 'disruption_regenerate_fresh');
       currents = await PlanRepository(db).getCurrentPlans(trip.id);
       expect(currents.single.id, isNot(seeded.id));
-      expect(currents.single.engineVersion, 'circadian_engine-0.3.0');
+      expect(currents.single.engineVersion, 'circadian_engine-0.4.0');
     });
 
     testWidgets('ACTIVE status alone triggers the regenerate dialog (I1)', (tester) async {

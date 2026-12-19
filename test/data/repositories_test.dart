@@ -174,7 +174,7 @@ void main() {
           tripId: 'trip-meta',
           segmentType: 'OUTBOUND',
           strategy: 'SHIFT_ADVANCE',
-          engineVersion: 'circadian_engine-0.3.0',
+          engineVersion: 'circadian_engine-0.4.0',
           profileSnapshotJson: '{}',
           horizonStartUtcMs: nowMs,
           horizonEndUtcMs: nowMs + 3600000,

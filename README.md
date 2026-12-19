@@ -161,7 +161,7 @@ Sleep is modeled as a bounded, profile-personalized behavior rather than a zero-
 - **UI, legacy plans and version**: `SLEEP` detail sheets show
   `Scheduled sleep · <duration> h · <when>`, bounded-window framing and early-wake tips; the exact
   FR-10 fallback string is unchanged. Engine package and `planEngineVersion` are `0.3.0`
-  (`circadian_engine-0.3.0`). Plans stamped by any older engine remain viewable with the
+  (`circadian_engine-0.4.0`). Plans stamped by any older engine remain viewable with the
   `legacy_plan_notice` + `legacy_plan_regenerate` action; their prefix is never frozen/replayed
   on replan — the fresh-regeneration confirmation solves fresh from `now`.
 - **WAKE alerts and schema v2**: `RollingScheduler` coalesces adjacent primary `SLEEP` blocks into
@@ -532,10 +532,10 @@ regeneration gate locks on trip status ACTIVE **or** any locked current row (a p
 while UPCOMING locks once its trip goes ACTIVE), requiring the "Regenerate from now?"
 confirmation. Checkpoints are assigned from the stitched trajectory to the segment covering
 their timestamp (none dropped). Regeneration rebuilds the prior trajectory as an engine prior
-plan when it was stamped by the current engine (`circadian_engine-0.3.0`) and covers the new
+plan when it was stamped by the current engine (`circadian_engine-0.4.0`) and covers the new
 horizon; a legacy older-engine plan is never frozen/replayed — without `freshSolveOnMismatch`
 generation throws `PriorPlanMismatchError` so the existing fresh-regeneration confirmation
-runs, and with it solves fresh from `now` and stamps the current version (`circadian_engine-0.3.0`). Minimal trip-status
+runs, and with it solves fresh from `now` and stamps the current version (`circadian_engine-0.4.0`). Minimal trip-status
 rule: generation leaves status unchanged except DRAFT → UPCOMING on the first generated plan
 (full lifecycle lands in Tasks 11/13). The bundled airport DB has no elevation column and the
 engine uses elevation only as a validation gate, so locations pass elevation 0 explicitly until
@@ -688,7 +688,7 @@ android/ ios/        platform shells
   cited figure is the host median (~127–129 ms across the Task 9 CLI sweeps,
   budget <250 ms), not an on-device guarantee.
 - **Legacy plans are not auto-regenerated**: plans stamped by an engine older
-  than `circadian_engine-0.3.0` stay viewable with an older-engine notice and
+  than `circadian_engine-0.4.0` stay viewable with an older-engine notice and
   regenerate action (they may contain unrealistic sleep lengths); replanning
   never freezes their prefix and requires the fresh-regeneration confirmation.
 - **Sync cursor is in-memory**: `InMemorySyncCursorStore` loses the sync
