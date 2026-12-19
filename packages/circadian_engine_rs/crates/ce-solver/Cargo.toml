@@ -1,0 +1,15 @@
+[package]
+name = "ce-solver"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+ce-core.workspace = true
+ce-math.workspace = true
+ce-types.workspace = true
+ce-verify.workspace = true
+serde.workspace = true
+
+[lints]
+workspace = true

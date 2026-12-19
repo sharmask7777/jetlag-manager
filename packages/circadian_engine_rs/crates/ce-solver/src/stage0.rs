@@ -1,0 +1,304 @@
+//! Stage 0 context preparation: horizon bounds, solar ephemeris, context masks,
+//! target phase trajectory, and business-hours exclusion masks.
+
+use ce_core::context_mask::ContextMask;
+use ce_core::sleep_policy::{SleepBudget, sleep_budget_for_window};
+use ce_core::solar_ephemeris::solar_elevation_deg;
+use ce_core::trip_segments::{
+    TurnaroundShape, cumulative_allowed_shift_h, describe_turnaround, shortest_shift_delta_phi,
+};
+use ce_types::{ContextEnv, EngineError, SolverInput, SolverTargetMode};
+
+/// Milliseconds in one 15-minute solver slot.
+pub const SLOT_MS: i64 = 15 * 60 * 1000;
+
+/// Milliseconds in one hour.
+pub const HOUR_MS: i64 = 60 * 60 * 1000;
+
+/// Milliseconds in one 24-hour day.
+pub const DAY_MS: i64 = 24 * HOUR_MS;
+
+/// Number of days after final arrival until the phase ramp completes.
+pub const RAMP_COMPLETION_DAYS_AFTER_ARRIVAL: i64 = 5;
+
+/// Business-hours start in local minutes (09:00).
+const BUSINESS_START_MIN: i32 = 9 * 60;
+
+/// Business-hours end in local minutes (18:00).
+const BUSINESS_END_MIN: i32 = 18 * 60;
+
+/// Precomputed Stage 0 per-slot context for a solver run.
+#[derive(Debug, Clone)]
+pub struct Stage0Context {
+    /// Epoch-aligned start timestamp (UTC ms) of each 15-minute slot.
+    pub slot_starts_ms: Vec<i64>,
+    /// Hard-constraint context environment for each slot.
+    pub masks: Vec<ContextEnv>,
+    /// Effective solar elevation (degrees) at each slot's midpoint.
+    pub solar_elevations_deg: Vec<f64>,
+    /// Target circadian phase `phi_target` (radians) at each slot's start.
+    pub target_phis: Vec<f64>,
+    /// Whether each slot falls in destination business hours (09:00–18:00 local)
+    /// under `SolverTargetMode::HomeAnchor`.
+    pub business_hours_exclusion: Vec<bool>,
+    /// Sleep budget derived from the user's habitual sleep window.
+    pub sleep_budget: SleepBudget,
+    /// Effective horizon start (UTC ms).
+    pub horizon_start_ms: i64,
+    /// Effective horizon end (UTC ms).
+    pub horizon_end_ms: i64,
+    /// First flight departure (UTC ms).
+    pub departure_ms: i64,
+    /// Phase ramp completion timestamp (UTC ms).
+    pub ramp_end_ms: i64,
+    /// Total target phase shift in radians.
+    pub delta_phi: f64,
+    /// Optional turnaround geometry for round trips.
+    pub turnaround: Option<TurnaroundShape>,
+}
+
+/// Horizon bounds computed from a [`SolverInput`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HorizonBounds {
+    /// Effective horizon start (UTC ms).
+    pub horizon_start_ms: i64,
+    /// Effective horizon end (UTC ms).
+    pub horizon_end_ms: i64,
+    /// First flight departure (UTC ms).
+    pub departure_ms: i64,
+    /// Phase ramp completion timestamp (UTC ms).
+    pub ramp_end_ms: i64,
+}
+
+/// Converts an `i64` to `f64` for time-span ratios.
+#[must_use]
+#[allow(clippy::as_conversions, clippy::cast_precision_loss)]
+const fn i64_to_f64(val: i64) -> f64 {
+    val as f64
+}
+
+/// Floors `utc_ms` to the nearest 15-minute slot boundary.
+#[must_use]
+pub const fn floor_to_slot(utc_ms: i64) -> i64 {
+    utc_ms.div_euclid(SLOT_MS).saturating_mul(SLOT_MS)
+}
+
+/// Ceils `utc_ms` up to the nearest 15-minute slot boundary.
+#[must_use]
+pub const fn ceil_to_slot(utc_ms: i64) -> i64 {
+    let rem = utc_ms.rem_euclid(SLOT_MS);
+    if rem == 0 {
+        utc_ms
+    } else {
+        utc_ms.saturating_add(SLOT_MS.saturating_sub(rem))
+    }
+}
+
+/// Computes [`HorizonBounds`] for `input`.
+///
+/// # Errors
+///
+/// Returns [`EngineError::InvalidArgument`] if `input.legs` is empty or timestamps overflow.
+pub fn compute_horizon(input: &SolverInput) -> Result<HorizonBounds, EngineError> {
+    let first_leg = input.legs.first().ok_or(EngineError::InvalidArgument)?;
+    let last_leg = input.legs.last().ok_or(EngineError::InvalidArgument)?;
+
+    let departure_ms = first_leg.dep_utc_ms;
+    let arrival_ms = last_leg.arr_utc_ms;
+    let pre_travel_ms = i64::from(input.pre_travel_days)
+        .checked_mul(DAY_MS)
+        .ok_or(EngineError::InvalidArgument)?;
+    let raw_start = floor_to_slot(departure_ms.saturating_sub(pre_travel_ms));
+    let horizon_start_ms = if input.replan_from_now {
+        raw_start.max(floor_to_slot(input.now_utc_ms))
+    } else {
+        raw_start
+    };
+    let ramp_end_ms = arrival_ms.saturating_add(RAMP_COMPLETION_DAYS_AFTER_ARRIVAL * DAY_MS);
+    let horizon_end_ms = ceil_to_slot(ramp_end_ms);
+    Ok(HorizonBounds {
+        horizon_start_ms,
+        horizon_end_ms,
+        departure_ms,
+        ramp_end_ms,
+    })
+}
+
+/// Builds the full [`Stage0Context`] for `input` under `mode`.
+///
+/// # Errors
+///
+/// Returns [`EngineError::InvalidArgument`] if `input` has no legs, invalid sleep window,
+/// or missing airport coordinates.
+pub fn build_stage0_context(
+    input: &SolverInput,
+    mode: SolverTargetMode,
+) -> Result<Stage0Context, EngineError> {
+    let bounds = compute_horizon(input)?;
+    let sleep_budget =
+        sleep_budget_for_window(input.profile.sleep_start_min, input.profile.sleep_end_min)?;
+
+    let first_leg = input.legs.first().ok_or(EngineError::InvalidArgument)?;
+    let last_leg = input.legs.last().ok_or(EngineError::InvalidArgument)?;
+
+    let home_offset_min = first_leg.dep_tz_offset_min;
+    let turnaround = describe_turnaround(&input.legs);
+    let delta_phi = match mode {
+        SolverTargetMode::HomeAnchor => 0.0,
+        SolverTargetMode::FinalDestination | SolverTargetMode::ShiftExcursion => {
+            shortest_shift_delta_phi(home_offset_min, last_leg.arr_tz_offset_min)
+        }
+    };
+
+    let mut slot_starts_ms = Vec::new();
+    let mut masks = Vec::new();
+    let mut solar_elevations_deg = Vec::new();
+    let mut target_phis = Vec::new();
+    let mut business_hours_exclusion = Vec::new();
+
+    let mut cur_ms = bounds.horizon_start_ms;
+    while cur_ms < bounds.horizon_end_ms {
+        let mid_ms = cur_ms.saturating_add(SLOT_MS / 2);
+        let (lat, lon) = active_lat_lon(input, mid_ms);
+        let mask = ContextMask::for_slot(cur_ms, &input.legs, lat, lon)?;
+        let elev = solar_elevation_deg(lat, lon, mid_ms)?;
+        let phi_target =
+            target_phase_for_slot(cur_ms, bounds, delta_phi, mode, turnaround.as_ref());
+        let biz_excl = is_business_hours_excluded(mid_ms, mode, turnaround.as_ref(), input);
+
+        slot_starts_ms.push(cur_ms);
+        masks.push(mask);
+        solar_elevations_deg.push(elev);
+        target_phis.push(phi_target);
+        business_hours_exclusion.push(biz_excl);
+
+        cur_ms = cur_ms.saturating_add(SLOT_MS);
+    }
+
+    Ok(Stage0Context {
+        slot_starts_ms,
+        masks,
+        solar_elevations_deg,
+        target_phis,
+        business_hours_exclusion,
+        sleep_budget,
+        horizon_start_ms: bounds.horizon_start_ms,
+        horizon_end_ms: bounds.horizon_end_ms,
+        departure_ms: bounds.departure_ms,
+        ramp_end_ms: bounds.ramp_end_ms,
+        delta_phi,
+        turnaround,
+    })
+}
+
+/// Computes target phase `phi_target` (radians) at `slot_ms`.
+#[must_use]
+fn target_phase_for_slot(
+    slot_ms: i64,
+    bounds: HorizonBounds,
+    delta_phi: f64,
+    mode: SolverTargetMode,
+    turnaround: Option<&TurnaroundShape>,
+) -> f64 {
+    if mode == SolverTargetMode::HomeAnchor {
+        return 0.0;
+    }
+    if mode == SolverTargetMode::ShiftExcursion
+        && let Some(shape) = turnaround
+    {
+        if slot_ms >= shape.return_departure_ms {
+            let return_span = bounds.ramp_end_ms.saturating_sub(shape.return_departure_ms);
+            if return_span <= 0 {
+                return 0.0;
+            }
+            let frac = i64_to_f64(slot_ms.saturating_sub(shape.return_departure_ms))
+                / i64_to_f64(return_span);
+            return shape.destination_delta_phi * (1.0 - frac.clamp(0.0, 1.0));
+        }
+        let out_span = shape
+            .final_arrival_ms
+            .saturating_sub(bounds.horizon_start_ms);
+        if out_span <= 0 {
+            return shape.destination_delta_phi;
+        }
+        let frac =
+            i64_to_f64(slot_ms.saturating_sub(bounds.horizon_start_ms)) / i64_to_f64(out_span);
+        return shape.destination_delta_phi * frac.clamp(0.0, 1.0);
+    }
+
+    let allowed_h =
+        cumulative_allowed_shift_h(slot_ms, bounds.horizon_start_ms, bounds.departure_ms);
+    let total_span_h = if bounds.ramp_end_ms > bounds.horizon_start_ms {
+        i64_to_f64(bounds.ramp_end_ms.saturating_sub(bounds.horizon_start_ms)) / 3_600_000.0
+    } else {
+        1.0
+    };
+    let frac = (allowed_h / total_span_h).clamp(0.0, 1.0);
+    delta_phi * frac
+}
+
+/// Computes `(lat, lon)` at `mid_ms`.
+fn active_lat_lon(input: &SolverInput, mid_ms: i64) -> (f64, f64) {
+    if let Some(leg) = input
+        .legs
+        .iter()
+        .find(|l| mid_ms >= l.dep_utc_ms && mid_ms < l.arr_utc_ms)
+    {
+        let dep = input.airport_locations.get(&leg.origin_iata);
+        let arr = input.airport_locations.get(&leg.dest_iata);
+        return match (dep, arr) {
+            (Some(d), Some(a)) => {
+                let span = leg.arr_utc_ms.saturating_sub(leg.dep_utc_ms);
+                let frac = if span > 0 {
+                    let f = i64_to_f64(mid_ms.saturating_sub(leg.dep_utc_ms)) / i64_to_f64(span);
+                    f.clamp(0.0, 1.0)
+                } else {
+                    0.5
+                };
+                (
+                    d.lat + frac * (a.lat - d.lat),
+                    d.lon + frac * (a.lon - d.lon),
+                )
+            }
+            _ => (0.0, 0.0),
+        };
+    }
+    let iata = active_airport_iata(input, mid_ms);
+    input
+        .airport_locations
+        .get(iata)
+        .map_or((0.0, 0.0), |a| (a.lat, a.lon))
+}
+
+/// Returns the active airport IATA code at `mid_ms`.
+fn active_airport_iata(input: &SolverInput, mid_ms: i64) -> &str {
+    for leg in &input.legs {
+        if mid_ms < leg.dep_utc_ms {
+            return &leg.origin_iata;
+        }
+    }
+    input.legs.last().map_or("", |leg| leg.dest_iata.as_str())
+}
+
+/// Returns `true` if `mid_ms` falls in destination business hours (09:00–18:00 local)
+/// during a `HomeAnchor` turnaround stay.
+fn is_business_hours_excluded(
+    mid_ms: i64,
+    mode: SolverTargetMode,
+    turnaround: Option<&TurnaroundShape>,
+    input: &SolverInput,
+) -> bool {
+    if mode != SolverTargetMode::HomeAnchor {
+        return false;
+    }
+    let Some(shape) = turnaround else {
+        return false;
+    };
+    if mid_ms < shape.final_arrival_ms || mid_ms >= shape.return_departure_ms {
+        return false;
+    }
+    let dest_offset_min = input.legs.first().map_or(0, |l| l.arr_tz_offset_min);
+    let local_ms = mid_ms.saturating_add(i64::from(dest_offset_min).saturating_mul(60_000));
+    let local_min = i32::try_from(local_ms.div_euclid(60_000).rem_euclid(1440)).unwrap_or(0);
+    (BUSINESS_START_MIN..BUSINESS_END_MIN).contains(&local_min)
+}

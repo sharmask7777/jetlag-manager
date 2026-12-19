@@ -1,0 +1,383 @@
+//! Post-pass smoothing and overlay layering (`NAP`, `CAFFEINE_OK`, `CAFFEINE_CUTOFF`, `MELATONIN`).
+
+use ce_core::clinical_gates::ClinicalGateResult;
+use ce_core::context_mask::ContextMask;
+use ce_core::sleep_caffeine::SleepCaffeine;
+use ce_types::{ActionBlock, ActionType, CaffeineMetabolism, ContextEnv, ProfileSnapshot};
+
+use crate::stage0::{DAY_MS, HOUR_MS, SLOT_MS};
+
+/// Guidance code attached to every primary `SLEEP` block (FR-10 dark fallback).
+pub const SLEEP_DARK_FALLBACK_GUIDANCE: &str = "sleep_dark_fallback";
+
+/// Guidance code for `NAP` overlay blocks.
+pub const NAP_GUIDANCE: &str = "nap";
+
+/// Guidance code for `CAFFEINE_OK` overlay blocks (FR-13).
+pub const CAFFEINE_OK_GUIDANCE: &str = "caffeine_ok";
+
+/// Guidance code for `CAFFEINE_CUTOFF` point markers (FR-13).
+pub const CAFFEINE_CUTOFF_GUIDANCE: &str = "caffeine_cutoff";
+
+/// Guidance code for `MELATONIN` point markers (FR-12).
+pub const MELATONIN_GUIDANCE: &str = "melatonin";
+
+/// Minimum duration of a core sleep window (3 hours = 12 slots).
+pub const CORE_SLEEP_MIN_MS: i64 = 3 * HOUR_MS;
+
+/// Sleep pressure threshold above which a nap is considered.
+pub const HIGH_SLEEP_PRESSURE_THRESHOLD: f64 = 0.65;
+
+/// Sleep pressure threshold above which a 75-minute recovery nap is preferred.
+pub const RECOVERY_NAP_PRESSURE_THRESHOLD: f64 = 0.85;
+
+/// Tactical power-nap duration in slots (15 min).
+pub const POWER_NAP_SLOTS: usize = 1;
+
+/// Recovery-nap duration in slots (75 min).
+pub const RECOVERY_NAP_SLOTS: usize = 5;
+
+/// Minimum pre-sleep caffeine cutoff floor in hours.
+pub const CAFFEINE_CUTOFF_FLOOR_H: f64 = 12.0;
+
+/// Maximal run of consecutive `SLEEP` slots of at least 3 hours.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CoreSleepWindow {
+    /// Start timestamp in UTC ms.
+    pub start_ms: i64,
+    /// End timestamp in UTC ms.
+    pub end_ms: i64,
+}
+
+/// One melatonin dose placed by the solver at `slot_index`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MelatoninDosePlacement {
+    /// Slot index in `slot_starts_ms`.
+    pub slot_index: usize,
+    /// Dose in milligrams.
+    pub dose_mg: f64,
+}
+
+/// Inputs to [`build_post_pass_blocks`].
+#[derive(Debug, Clone)]
+pub struct PostPassInput<'a> {
+    /// Primary per-slot actions.
+    pub actions: &'a [ActionType],
+    /// Epoch-aligned slot start timestamps (UTC ms).
+    pub slot_starts_ms: &'a [i64],
+    /// Per-slot sleep pressure `S` values.
+    pub sleep_pressures: &'a [f64],
+    /// Per-slot context environments from Stage 0.
+    pub context_envs: &'a [ContextEnv],
+    /// Per-slot solar elevations (degrees) from Stage 0.
+    pub solar_elevations_deg: &'a [f64],
+    /// Per-slot business-hours exclusion flags.
+    pub business_hours_exclusion: &'a [bool],
+    /// Melatonin placements from the beam search.
+    pub melatonin_placements: &'a [MelatoninDosePlacement],
+    /// User profile snapshot.
+    pub profile: &'a ProfileSnapshot,
+    /// Clinical gate evaluation.
+    pub clinical_gates: &'a ClinicalGateResult,
+}
+
+/// Returns maximal `SLEEP` runs of at least [`CORE_SLEEP_MIN_MS`].
+#[must_use]
+pub fn core_sleep_windows(actions: &[ActionType], slot_starts_ms: &[i64]) -> Vec<CoreSleepWindow> {
+    let mut windows = Vec::new();
+    let mut idx = 0;
+    while idx < actions.len() && idx < slot_starts_ms.len() {
+        if actions.get(idx).copied() != Some(ActionType::Sleep) {
+            idx = idx.saturating_add(1);
+            continue;
+        }
+        let start_idx = idx;
+        while idx < actions.len() && actions.get(idx).copied() == Some(ActionType::Sleep) {
+            idx = idx.saturating_add(1);
+        }
+        let Some(&start_ms) = slot_starts_ms.get(start_idx) else {
+            continue;
+        };
+        let end_idx = idx.saturating_sub(1);
+        let Some(&last_start_ms) = slot_starts_ms.get(end_idx) else {
+            continue;
+        };
+        let end_ms = last_start_ms.saturating_add(SLOT_MS);
+        if end_ms.saturating_sub(start_ms) >= CORE_SLEEP_MIN_MS {
+            windows.push(CoreSleepWindow { start_ms, end_ms });
+        }
+    }
+    windows
+}
+
+/// Converts per-slot primary actions into contiguous `priority = 1` [`ActionBlock`]s.
+#[must_use]
+pub fn build_primary_blocks(
+    actions: &[ActionType],
+    slot_starts_ms: &[i64],
+    context_envs: &[ContextEnv],
+    solar_elevations_deg: &[f64],
+) -> Vec<ActionBlock> {
+    let mut blocks = Vec::new();
+    let mut idx = 0;
+    while idx < actions.len() && idx < slot_starts_ms.len() {
+        let Some(&action) = actions.get(idx) else {
+            break;
+        };
+        let context_env = context_envs
+            .get(idx)
+            .copied()
+            .unwrap_or(ContextEnv::GroundDay);
+        let start_idx = idx;
+        while idx < actions.len()
+            && actions.get(idx).copied() == Some(action)
+            && context_envs
+                .get(idx)
+                .copied()
+                .unwrap_or(ContextEnv::GroundDay)
+                == context_env
+        {
+            idx = idx.saturating_add(1);
+        }
+        let Some(&start_ms) = slot_starts_ms.get(start_idx) else {
+            continue;
+        };
+        let Some(&last_start_ms) = slot_starts_ms.get(idx.saturating_sub(1)) else {
+            continue;
+        };
+        let end_ms = last_start_ms.saturating_add(SLOT_MS);
+        let guidance_code = if action == ActionType::Sleep {
+            SLEEP_DARK_FALLBACK_GUIDANCE.to_owned()
+        } else {
+            String::new()
+        };
+        let elev = solar_elevations_deg.get(start_idx).copied().unwrap_or(0.0);
+        let (target_lux_min, target_lux_max) = primary_lux_range(action, context_env, elev);
+        blocks.push(ActionBlock {
+            action_type: action,
+            start_utc_ms: start_ms,
+            end_utc_ms: end_ms,
+            context_env,
+            priority: 1,
+            target_lux_min,
+            target_lux_max,
+            dose_mg_min: None,
+            dose_mg_max: None,
+            eyewear_mode: None,
+            melatonin_mode: None,
+            nap_tier: None,
+            guidance_code,
+        });
+    }
+    blocks
+}
+
+/// Computes `(target_lux_min, target_lux_max)` for a primary block.
+#[allow(clippy::as_conversions, clippy::cast_possible_truncation)]
+fn primary_lux_range(
+    action: ActionType,
+    context_env: ContextEnv,
+    elev: f64,
+) -> (Option<i32>, Option<i32>) {
+    if action == ActionType::Sleep {
+        return (None, None);
+    }
+    ContextMask::lux_bounds(context_env, elev)
+        .ok()
+        .map_or((Some(0), Some(500)), |b| {
+            (Some(b.min_lux as i32), Some(b.max_lux as i32))
+        })
+}
+
+/// Builds all primary (`priority = 1`) and overlay (`priority = 2`) [`ActionBlock`]s
+/// for a solved slot trajectory.
+#[must_use]
+pub fn build_post_pass_blocks(input: &PostPassInput<'_>) -> Vec<ActionBlock> {
+    let mut blocks = build_primary_blocks(
+        input.actions,
+        input.slot_starts_ms,
+        input.context_envs,
+        input.solar_elevations_deg,
+    );
+    let core_sleeps = core_sleep_windows(input.actions, input.slot_starts_ms);
+
+    add_nap_overlays(input, &mut blocks);
+    add_caffeine_overlays(input, &core_sleeps, &mut blocks);
+    add_melatonin_overlays(input, &mut blocks);
+
+    blocks.sort_by(|a, b| {
+        a.start_utc_ms
+            .cmp(&b.start_utc_ms)
+            .then_with(|| a.priority.cmp(&b.priority))
+            .then_with(|| a.end_utc_ms.cmp(&b.end_utc_ms))
+    });
+    blocks
+}
+
+/// Adds `NAP` overlay blocks when sleep pressure exceeds [`HIGH_SLEEP_PRESSURE_THRESHOLD`].
+fn add_nap_overlays(input: &PostPassInput<'_>, blocks: &mut Vec<ActionBlock>) {
+    let n = input
+        .actions
+        .len()
+        .min(input.slot_starts_ms.len())
+        .min(input.sleep_pressures.len());
+    let mut idx = 0;
+    while idx < n {
+        let action = input
+            .actions
+            .get(idx)
+            .copied()
+            .unwrap_or(ActionType::Neutral);
+        let s_val = input.sleep_pressures.get(idx).copied().unwrap_or(0.0);
+        let biz = input
+            .business_hours_exclusion
+            .get(idx)
+            .copied()
+            .unwrap_or(false);
+        if action != ActionType::Sleep && !biz && s_val > HIGH_SLEEP_PRESSURE_THRESHOLD {
+            let can_recover = s_val > RECOVERY_NAP_PRESSURE_THRESHOLD
+                && idx.saturating_add(RECOVERY_NAP_SLOTS) <= n
+                && (idx..idx.saturating_add(RECOVERY_NAP_SLOTS)).all(|k| {
+                    input.actions.get(k).copied() == Some(ActionType::Neutral)
+                        && !input
+                            .business_hours_exclusion
+                            .get(k)
+                            .copied()
+                            .unwrap_or(false)
+                });
+            let span = if can_recover {
+                RECOVERY_NAP_SLOTS
+            } else {
+                POWER_NAP_SLOTS
+            };
+            if let Some(&start_ms) = input.slot_starts_ms.get(idx) {
+                let end_ms = start_ms
+                    .saturating_add(i64::try_from(span).unwrap_or(1).saturating_mul(SLOT_MS));
+                blocks.push(ActionBlock {
+                    action_type: ActionType::Nap,
+                    start_utc_ms: start_ms,
+                    end_utc_ms: end_ms,
+                    context_env: ContextEnv::GroundDay,
+                    priority: 2,
+                    target_lux_min: None,
+                    target_lux_max: None,
+                    dose_mg_min: None,
+                    dose_mg_max: None,
+                    eyewear_mode: None,
+                    melatonin_mode: None,
+                    nap_tier: None,
+                    guidance_code: NAP_GUIDANCE.to_owned(),
+                });
+            }
+            // Skip ahead by 12 slots (3 hours) after placing a nap to avoid clustering.
+            idx = idx.saturating_add(12);
+        } else {
+            idx = idx.saturating_add(1);
+        }
+    }
+}
+
+/// Computes the pre-sleep caffeine cutoff in milliseconds.
+#[must_use]
+pub fn caffeine_cutoff_ms(metabolism: CaffeineMetabolism, body_weight_kg: f64) -> i64 {
+    let dose_mg = (0.6 * body_weight_kg).clamp(40.0, 200.0);
+    let cutoff_h = SleepCaffeine::fr13_cutoff_h(dose_mg, metabolism, body_weight_kg, 0.25)
+        .unwrap_or(CAFFEINE_CUTOFF_FLOOR_H)
+        .max(CAFFEINE_CUTOFF_FLOOR_H);
+    #[allow(clippy::as_conversions, clippy::cast_possible_truncation)]
+    let ms = (cutoff_h * 3_600_000.0).round() as i64;
+    ms
+}
+
+/// Adds `CAFFEINE_OK` and `CAFFEINE_CUTOFF` overlays respecting the rolling 24 h cap.
+fn add_caffeine_overlays(
+    input: &PostPassInput<'_>,
+    core_sleeps: &[CoreSleepWindow],
+    blocks: &mut Vec<ActionBlock>,
+) {
+    let cutoff_ms = caffeine_cutoff_ms(
+        input.profile.caffeine_metabolism,
+        input.profile.body_weight_kg,
+    );
+    let dose_mg = (0.6 * input.profile.body_weight_kg).clamp(40.0, 200.0);
+    let cap_mg = input.clinical_gates.daily_caffeine_cap_mg;
+    let mut placed_doses: Vec<(i64, f64)> = Vec::new();
+
+    for window in core_sleeps {
+        let cutoff_at = window.start_ms.saturating_sub(cutoff_ms);
+        if let Some(&first_slot) = input.slot_starts_ms.first()
+            && cutoff_at >= first_slot
+        {
+            blocks.push(ActionBlock {
+                action_type: ActionType::CaffeineCutoff,
+                start_utc_ms: cutoff_at,
+                end_utc_ms: cutoff_at,
+                context_env: ContextEnv::GroundDay,
+                priority: 2,
+                target_lux_min: None,
+                target_lux_max: None,
+                dose_mg_min: None,
+                dose_mg_max: None,
+                eyewear_mode: None,
+                melatonin_mode: None,
+                nap_tier: None,
+                guidance_code: CAFFEINE_CUTOFF_GUIDANCE.to_owned(),
+            });
+
+            // Place a single CAFFEINE_OK window 2 hours before cutoff if within horizon and cap.
+            let caf_start = cutoff_at.saturating_sub(2 * HOUR_MS);
+            if caf_start >= first_slot {
+                let rolling = placed_doses
+                    .iter()
+                    .filter(|(t, _)| caf_start.saturating_sub(*t) < DAY_MS)
+                    .map(|(_, mg)| *mg)
+                    .sum::<f64>();
+                if rolling + dose_mg <= cap_mg {
+                    placed_doses.push((caf_start, dose_mg));
+                    blocks.push(ActionBlock {
+                        action_type: ActionType::CaffeineOk,
+                        start_utc_ms: caf_start,
+                        end_utc_ms: caf_start.saturating_add(HOUR_MS),
+                        context_env: ContextEnv::GroundDay,
+                        priority: 2,
+                        target_lux_min: None,
+                        target_lux_max: None,
+                        dose_mg_min: Some(dose_mg),
+                        dose_mg_max: Some(dose_mg),
+                        eyewear_mode: None,
+                        melatonin_mode: None,
+                        nap_tier: None,
+                        guidance_code: CAFFEINE_OK_GUIDANCE.to_owned(),
+                    });
+                }
+            }
+        }
+    }
+}
+
+/// Adds `MELATONIN` point markers from `melatonin_placements` when permitted.
+fn add_melatonin_overlays(input: &PostPassInput<'_>, blocks: &mut Vec<ActionBlock>) {
+    if !input.clinical_gates.effective_use_melatonin {
+        return;
+    }
+    for placement in input.melatonin_placements {
+        let Some(&start_ms) = input.slot_starts_ms.get(placement.slot_index) else {
+            continue;
+        };
+        blocks.push(ActionBlock {
+            action_type: ActionType::Melatonin,
+            start_utc_ms: start_ms,
+            end_utc_ms: start_ms,
+            context_env: ContextEnv::GroundDay,
+            priority: 2,
+            target_lux_min: None,
+            target_lux_max: None,
+            dose_mg_min: Some(placement.dose_mg),
+            dose_mg_max: Some(placement.dose_mg),
+            eyewear_mode: None,
+            melatonin_mode: None,
+            nap_tier: None,
+            guidance_code: MELATONIN_GUIDANCE.to_owned(),
+        });
+    }
+}
