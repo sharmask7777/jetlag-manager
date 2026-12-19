@@ -1316,6 +1316,57 @@ void main() {
       expect(RegExp(r'ends \d{2}:\d{2}$').hasMatch(line.data!), isTrue);
     });
 
+    testWidgets('detail sheet states its range, context and zone', (tester) async {
+      final block = ActionBlock(
+        id: 'ctx',
+        planId: 'p1',
+        startUtcMs: depMs,
+        endUtcMs: depMs + hourMs,
+        actionType: 'SLEEP',
+        priority: 1,
+        contextEnv: 'GROUND_NIGHT',
+        guidanceCode: 'sleep_dark_fallback',
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            home: Scaffold(
+              body: BlockDetailSheet(block: block, whenLabel: '22:00 → 23:00', zoneLabel: 'Auto'),
+            ),
+          ),
+        ),
+      );
+      await pumpUntilFound(tester, find.textContaining('Sleep now in a dark'));
+      expect(byId('block_detail_context'), findsOneWidget);
+      expect(find.textContaining('On the ground · night · 22:00 → 23:00 · Auto'), findsOneWidget);
+      expect(find.text('Sleep'), findsWidgets);
+      expect(find.text('SLEEP'), findsNothing);
+    });
+
+    testWidgets('point block detail shows one instant', (tester) async {
+      final block = ActionBlock(
+        id: 'pt',
+        planId: 'p1',
+        startUtcMs: depMs,
+        endUtcMs: depMs,
+        actionType: 'CAFFEINE_CUTOFF',
+        priority: 2,
+        contextEnv: 'GROUND_DAY',
+        guidanceCode: 'caffeine_cutoff',
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            home: Scaffold(
+              body: BlockDetailSheet(block: block, whenLabel: '18:30'),
+            ),
+          ),
+        ),
+      );
+      await pumpUntilFound(tester, find.textContaining('Caffeine cutoff'));
+      expect(find.textContaining('→'), findsNothing);
+    });
+
     testWidgets('clinical warning codes render as actionable clinical guidance', (tester) async {
       clockMs = depMs - hourMs;
       final trip = await makeTrip();
