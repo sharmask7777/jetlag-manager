@@ -465,6 +465,40 @@ void main() {
       expect(tapped.map((b) => b.id), ['warp1']);
     });
 
+    testWidgets("adjacent thin portions do not steal each other's taps", (tester) async {
+      // Two back-to-back 15-minute bars (12dp each) in the same column.
+      final tapped = <ActionBlock>[];
+      await pumpVisual(
+        tester,
+        blocks: [
+          blk('thin1', at(0, 12), at(0, 12, 15), 'SEEK_LIGHT'),
+          blk('thin2', at(0, 12, 15), at(0, 12, 30), 'SEEK_LIGHT'),
+        ],
+        nowMs: at(0, 6),
+        tapped: tapped,
+      );
+
+      Finder paintOf(String id) =>
+          find.descendant(of: byId('plan_segment_$id'), matching: find.byType(ClipRRect));
+      final firstHit = tester.getRect(byId('plan_segment_thin1'));
+      final secondHit = tester.getRect(byId('plan_segment_thin2'));
+      final firstPaint = tester.getRect(paintOf('thin1'));
+      final secondPaint = tester.getRect(paintOf('thin2'));
+
+      // Both targets stay usable, they do not overlap each other, and the
+      // earlier one never crosses into the next portion's painted bar.
+      expect(firstHit.height, greaterThanOrEqualTo(24));
+      expect(secondHit.height, greaterThanOrEqualTo(24));
+      expect(firstHit.bottom, lessThanOrEqualTo(secondHit.top + 0.01));
+      expect(firstHit.bottom, lessThanOrEqualTo(secondPaint.top + 0.01));
+
+      // A tap on the lower part of the first painted bar resolves to thin1,
+      // not to an expanded hit box of the later Stack child.
+      await tester.tapAt(Offset(firstPaint.center.dx, firstPaint.bottom - 1));
+      await tester.pump();
+      expect(tapped.map((b) => b.id), ['thin1']);
+    });
+
     testWidgets('renders without overflow at 2x text scale', (tester) async {
       final tapped = <ActionBlock>[];
       await pumpVisual(

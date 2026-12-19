@@ -681,7 +681,8 @@ class _VerticalDayTrack extends StatelessWidget {
     required Widget Function(_Portion portion, double barHeight, double hitHeight) builder,
     double minTouch = 24,
   }) {
-    final widgets = <Widget>[];
+    // Painted extents first: each hit box is computed against its neighbors.
+    final extents = <({double top, double height})>[];
     var previousEndY = 0.0;
     for (final portion in portions) {
       final extent = clampVerticalSegmentExtent(
@@ -690,13 +691,28 @@ class _VerticalDayTrack extends StatelessWidget {
         previousEndY: previousEndY,
         trackHeight: _dayTrackHeight,
       );
+      extents.add(extent);
+      previousEndY = math.max(previousEndY, extent.top + extent.height);
+    }
+    final widgets = <Widget>[];
+    for (var i = 0; i < portions.length; i++) {
+      final extent = extents[i];
+      final paintedBottom = extent.top + extent.height;
       // Thin portions keep their painted height but get a >=minTouch
-      // interactive extent, centered on the paint and clamped to the track
-      // (UI-11), so inverted AUTO segments and slivers stay tappable.
-      final hitHeight = math.max(extent.height, minTouch);
+      // interactive extent centered on the paint where space allows. The
+      // extent is clamped to the track and to the shared midpoint of the
+      // gap to each painted neighbor (UI-11), so an enlarged hit box never
+      // covers a neighboring portion and steals its taps.
+      final prevBottom = i == 0 ? 0.0 : extents[i - 1].top + extents[i - 1].height;
+      final nextTop = i == extents.length - 1 ? _dayTrackHeight : extents[i + 1].top;
+      final allowedTop = i == 0 ? 0.0 : math.min(extent.top, (prevBottom + extent.top) / 2);
+      final allowedBottom = i == extents.length - 1
+          ? _dayTrackHeight
+          : math.max(paintedBottom, (paintedBottom + nextTop) / 2);
+      final hitHeight = math.min(math.max(extent.height, minTouch), allowedBottom - allowedTop);
       final hitTop = (extent.top + extent.height / 2 - hitHeight / 2).clamp(
-        0.0,
-        _dayTrackHeight - hitHeight,
+        allowedTop,
+        allowedBottom - hitHeight,
       );
       widgets.add(
         Positioned(
@@ -704,10 +720,9 @@ class _VerticalDayTrack extends StatelessWidget {
           top: hitTop,
           width: width,
           height: hitHeight,
-          child: builder(portion, extent.height, hitHeight),
+          child: builder(portions[i], extent.height, hitHeight),
         ),
       );
-      previousEndY = math.max(previousEndY, extent.top + extent.height);
     }
     return widgets;
   }
