@@ -37,6 +37,9 @@ void _expectBlock(Map<String, dynamic> golden, ActionBlock actual, int index) {
   expect(golden['targetLuxMax'], actual.targetLuxMax, reason: where);
   _expectOptionalDouble(golden['doseMgMin'], actual.doseMgMin, '$where doseMgMin');
   _expectOptionalDouble(golden['doseMgMax'], actual.doseMgMax, '$where doseMgMax');
+  expect(golden['eyewearMode'], actual.eyewearMode?.dbValue, reason: '$where eyewearMode');
+  expect(golden['melatoninMode'], actual.melatoninMode?.dbValue, reason: '$where melatoninMode');
+  expect(golden['napTier'], actual.napTier?.dbValue, reason: '$where napTier');
 }
 
 void _expectOptionalDouble(Object? golden, double? actual, String where) {
@@ -83,6 +86,11 @@ void _expectGolden(GoldenFixture fixture, PlanResult actual) {
   final golden = _readGolden(fixture.name);
   expect(golden['fixture'], fixture.name);
   expect(golden['strategy'], actual.strategy.dbValue, reason: fixture.name);
+  expect(
+    golden['clinicalWarnings'],
+    actual.clinicalWarnings,
+    reason: '${fixture.name} clinicalWarnings',
+  );
   final goldenBlocks = golden['blocks'] as List<dynamic>;
   expect(goldenBlocks.length, actual.blocks.length, reason: '${fixture.name} block count');
   for (var i = 0; i < actual.blocks.length; i++) {
