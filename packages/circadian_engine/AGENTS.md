@@ -19,3 +19,9 @@ Before completing any change to `packages/circadian_engine/` (solver, PK/PD mode
    - Verify downstream compatibility with `lib/core/clinical_guard.dart`, `lib/core/plan_controller.dart`, `lib/core/notifications/rolling_scheduler.dart`, and `lib/features/timeline/plan_visual.dart` / `block_detail_sheet.dart`.
    - Run from repo root and verify exit `0`:
      - `flutter test test/timeline/plan_visual_test.dart test/notifications/rolling_scheduler_test.dart test/timeline_test.dart`
+
+## Formal-Verifier & Rust Gate Receipts
+
+When modifying `packages/circadian_engine_rs/` or `packages/circadian_engine/`, also record receipts from the `cli-anything-jetlag-manager` harness:
+- `cli-anything-jetlag-manager --json verify run --verifier kani` (and `verus`, `lean`, `dreal` when available)
+- `cli-anything-jetlag-manager --json gate run rust` (runs `cargo fmt --check`, `cargo clippy`, `cargo doc`, `cargo deny check`, `cargo test --workspace`, `cargo llvm-cov --fail-under-lines 95`)

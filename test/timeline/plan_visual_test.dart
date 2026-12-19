@@ -584,10 +584,9 @@ void main() {
       );
       addTearDown(() => goldenFileComparator = previousComparator);
       await expectLater(find.byType(PlanVisual), matchesGoldenFile('goldens/plan_visual_day.png'));
-      // JETLAG_SKIP_GOLDENS=1 (CI ubuntu quality job): the golden was
-      // rasterized on macOS, so it runs on the macos CI job instead —
-      // same convention as the engine package gate.
-    }, skip: Platform.environment['JETLAG_SKIP_GOLDENS'] == '1');
+      // JETLAG_SKIP_UI_GOLDENS=1 (CI ubuntu quality job): the golden was
+      // rasterized on macOS, so it runs on the macos CI job instead.
+    }, skip: Platform.environment['JETLAG_SKIP_UI_GOLDENS'] == '1');
   });
 
   group('display_tz helpers (extracted)', () {

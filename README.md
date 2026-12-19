@@ -204,7 +204,7 @@ Branch protection on `main` requires all five CI checks by exact name
 strict/up-to-date, zero required approvals (solo repo), force-pushes and
 deletions off. The engine goldens run on a dedicated macos-15 job because they
 are frozen under Apple libm (see Known limitations); the main quality gate
-sets `JETLAG_SKIP_GOLDENS=1` on ubuntu so the latency budget runs on a fast
+sets `JETLAG_SKIP_UI_GOLDENS=1` on ubuntu so UI PNG goldens run on macOS
 runner. Local `scripts/check.sh` runs everything, goldens included.
 
 ## Release signing & publishing
@@ -671,7 +671,7 @@ android/ ios/        platform shells
   fixtures that froze 14.5–16.5 h sleeps were deliberately regenerated and are
   not preserved as ground truth. On Linux x86_64 a last-ulp trig difference
   flips one horizon slot by an hour. CI therefore runs goldens on macos-15
-  while the rest of the gate runs on ubuntu (`JETLAG_SKIP_GOLDENS=1`). Local
+  while the rest of the gate runs on ubuntu (`JETLAG_SKIP_UI_GOLDENS=1`). Local
   macOS-arm64 `scripts/check.sh` runs the full suite unchanged. The NFR-07
   determinism claim is downgraded accordingly: Apple-libm-pinned goldens plus
   on-device verification — cross-libm bit-identity is **not** claimed until

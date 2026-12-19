@@ -16,6 +16,32 @@ if [[ -d integration_test ]]; then
   PATHS="${PATHS},integration_test"
 fi
 
+if command -v rust-code-analysis-cli >/dev/null 2>&1 && [[ -d packages/circadian_engine_rs/crates ]]; then
+  echo "complexity: checking Rust cyclomatic complexity (<= 10) on packages/circadian_engine_rs/crates/"
+  rust-code-analysis-cli -m -p packages/circadian_engine_rs/crates -O json | python3 -c '
+import json, sys
+max_cc = int(sys.argv[1])
+violations = []
+def walk(node, path):
+    metrics = node.get("metrics", {})
+    cc = metrics.get("cyclomatic", {}).get("max", 0)
+    if node.get("kind") == "function" and cc > max_cc:
+        violations.append((path, node.get("name", "<anon>"), cc))
+    for child in node.get("spaces", []):
+        walk(child, path)
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    doc = json.loads(line)
+    walk(doc, doc.get("name", "<unknown>"))
+if violations:
+    for path, name, cc in violations:
+        print(f"FAIL: {path}::{name} cyclomatic={cc} > {max_cc}", file=sys.stderr)
+    sys.exit(1)
+' "${MAX_ENGINE_COMPLEXITY:-10}"
+fi
+
 exec dart run tool/complexity_check.dart \
   --max="${MAX_COMPLEXITY:-15}" \
   --max-engine="${MAX_ENGINE_COMPLEXITY:-10}" \
