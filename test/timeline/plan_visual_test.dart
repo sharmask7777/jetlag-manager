@@ -69,6 +69,7 @@ Future<void> pumpVisual(
   DisplayTzMode mode = DisplayTzMode.home,
   List<LegSpan>? legs,
   Brightness brightness = Brightness.light,
+  double textScale = 1,
 }) async {
   tester.view.physicalSize = const Size(800, 1200);
   tester.view.devicePixelRatio = 1;
@@ -79,6 +80,10 @@ Future<void> pumpVisual(
       overrides: [nowUtcMsProvider.overrideWithValue(clock ?? () => nowMs)],
       child: MaterialApp(
         theme: ThemeData(brightness: brightness),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)),
+          child: child ?? const SizedBox.shrink(),
+        ),
         home: Scaffold(
           body: PlanVisual(
             blocks: blocks,
@@ -389,8 +394,10 @@ void main() {
       expect(byId('plan_visual_day_2026-12-20'), findsOneWidget);
       final segment = byId('plan_segment_warp1');
       expect(segment, findsOneWidget);
-      // Clamped to the 2dp minimum height.
-      expect(tester.getSize(segment).height, closeTo(2, 0.01));
+      // The painted bar keeps its true 2dp height; the touch target is >=24dp.
+      final painted = find.descendant(of: segment, matching: find.byType(ClipRRect));
+      expect(tester.getSize(painted).height, closeTo(2, 0.01));
+      expect(tester.getSize(segment).height, greaterThanOrEqualTo(24));
       // Bucketed by the projected local date of the segment start.
       expect(yCenterFraction(tester, dayTrackOf('2026-12-20'), segment), closeTo(15.5 / 24, 0.02));
     });
@@ -419,8 +426,71 @@ void main() {
       expect(byId('plan_visual_day_2026-12-21'), findsOneWidget);
       final segment = byId('plan_segment_warpX');
       expect(segment, findsOneWidget);
-      expect(tester.getSize(segment).height, lessThanOrEqualTo(2.01));
-      expect(tester.getSize(segment).height, closeTo(2, 0.01));
+      // Painted bar stays at the 2dp clamp; the interactive rect stays usable.
+      final painted = find.descendant(of: segment, matching: find.byType(ClipRRect));
+      expect(tester.getSize(painted).height, closeTo(2, 0.01));
+      expect(tester.getSize(segment).height, greaterThanOrEqualTo(24));
+    });
+
+    testWidgets('inverted 2dp AUTO segment keeps a >=24dp touch target', (tester) async {
+      // Same westbound warp fixture as test (c).
+      final dep = at(0, 10);
+      final legs = <LegSpan>[
+        (depUtcMs: dep, arrUtcMs: dep + 10 * hourMs, depTzOffsetMin: 330, arrTzOffsetMin: -480),
+      ];
+      final tapped = <ActionBlock>[];
+      await pumpVisual(
+        tester,
+        blocks: [blk('warp1', dep, dep + 10 * hourMs, 'SEEK_LIGHT', context: 'IN_FLIGHT')],
+        mode: DisplayTzMode.auto,
+        legs: legs,
+        nowMs: dep + 5 * hourMs,
+        tapped: tapped,
+      );
+
+      expect(tester.getSize(byId('plan_segment_warp1')).height, greaterThanOrEqualTo(24));
+      // The painted bar itself stays 2dp.
+      expect(
+        tester
+            .getSize(
+              find.descendant(of: byId('plan_segment_warp1'), matching: find.byType(ClipRRect)),
+            )
+            .height,
+        closeTo(2, 0.01),
+      );
+
+      // The enlarged target still taps the block it wraps.
+      await tester.tap(byId('plan_segment_warp1'));
+      await tester.pump();
+      expect(tapped.map((b) => b.id), ['warp1']);
+    });
+
+    testWidgets('renders without overflow at 2x text scale', (tester) async {
+      final tapped = <ActionBlock>[];
+      await pumpVisual(
+        tester,
+        blocks: [
+          blk('s1', at(0, 8), at(0, 16), 'SEEK_LIGHT'),
+          blk('m1', at(0, 18), at(0, 18), 'MELATONIN', priority: 2),
+        ],
+        nowMs: at(0, 7),
+        tapped: tapped,
+        textScale: 2,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('day header uses a display label, not the raw db value', (tester) async {
+      final tapped = <ActionBlock>[];
+      await pumpVisual(
+        tester,
+        blocks: [blk('s1', at(0, 8), at(0, 9), 'SEEK_LIGHT')],
+        nowMs: at(0, 7),
+        tapped: tapped,
+        mode: DisplayTzMode.auto,
+      );
+      expect(find.textContaining('· Auto'), findsOneWidget);
+      expect(find.textContaining('· AUTO'), findsNothing);
     });
 
     testWidgets('(d) AVOID segments carry the hatch painter (light and dark)', (tester) async {
