@@ -1,0 +1,10 @@
+[package]
+name = "ce-verify-verus"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Standalone Verus deductive verification proofs for discrete circadian engine invariants."
+
+[workspace]
+
+[dependencies]
