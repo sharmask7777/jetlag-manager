@@ -32,13 +32,7 @@ export 'src/ffi_bridge.dart'
         isValidSleepWindowFfi;
 export 'src/hierarchical_solver.dart' show HierarchicalCircadianSolver;
 export 'src/models.dart';
-export 'src/sleep_policy.dart'
-    show SleepBudget, isValidSleepWindow, sleepBudgetForWindow;
+export 'src/sleep_policy.dart' show SleepBudget, isValidSleepWindow, sleepBudgetForWindow;
 export 'src/solver_facade.dart'
-    show
-        SegmentPlan,
-        SegmentedPlanResult,
-        computeTripPlanOffline,
-        solveTrip;
-export 'src/trip_segments.dart'
-    show SegmentType, TripSegment, splitTripSegments;
+    show SegmentPlan, SegmentedPlanResult, computeTripPlanOffline, solveTrip;
+export 'src/trip_segments.dart' show SegmentType, TripSegment, splitTripSegments;

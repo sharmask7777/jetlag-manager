@@ -24,12 +24,7 @@ void main() {
       using((arena) {
         final outPtr = arena<ffi.Pointer<ffi.Uint8>>();
         final outLen = arena<ffi.Size>();
-        final status = ceSolveTripJsonNative(
-          ffi.nullptr,
-          10,
-          outPtr,
-          outLen,
-        );
+        final status = ceSolveTripJsonNative(ffi.nullptr, 10, outPtr, outLen);
         try {
           expect(status, equals(ceFfiStatusInvalidArgument));
           expect(outPtr.value, isNot(equals(ffi.nullptr)));
@@ -45,12 +40,7 @@ void main() {
         final outPtr = arena<ffi.Pointer<ffi.Uint8>>();
         final outLen = arena<ffi.Size>();
         const oversizedLen = 16 * 1024 * 1024 + 1;
-        final status = ceSolveTripJsonNative(
-          ffi.nullptr,
-          oversizedLen,
-          outPtr,
-          outLen,
-        );
+        final status = ceSolveTripJsonNative(ffi.nullptr, oversizedLen, outPtr, outLen);
         try {
           expect(status, equals(ceFfiStatusInvalidArgument));
         } finally {
@@ -67,12 +57,7 @@ void main() {
         final outPtr = arena<ffi.Pointer<ffi.Uint8>>();
         final outLen = arena<ffi.Size>();
 
-        final status = ceSolveTripJsonNative(
-          reqPtr,
-          badBytes.length,
-          outPtr,
-          outLen,
-        );
+        final status = ceSolveTripJsonNative(reqPtr, badBytes.length, outPtr, outLen);
         try {
           expect(status, equals(ceFfiStatusInvalidArgument));
         } finally {
@@ -90,12 +75,7 @@ void main() {
           final outPtr = arena<ffi.Pointer<ffi.Uint8>>();
           final outLen = arena<ffi.Size>();
 
-          final status = ceSolveTripJsonNative(
-            reqPtr,
-            bytes.length,
-            outPtr,
-            outLen,
-          );
+          final status = ceSolveTripJsonNative(reqPtr, bytes.length, outPtr, outLen);
           try {
             expect(status, equals(ceFfiStatusCodecError));
           } finally {
@@ -142,8 +122,7 @@ void main() {
             depTzOffsetMin: -240,
             arrTzOffsetMin: 60,
             depUtcMs: nowMs + const Duration(days: 2).inMilliseconds,
-            arrUtcMs:
-                nowMs + const Duration(days: 2, hours: 7).inMilliseconds,
+            arrUtcMs: nowMs + const Duration(days: 2, hours: 7).inMilliseconds,
             tzdataVersion: '2026a',
           ),
         ],

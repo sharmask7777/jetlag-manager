@@ -771,47 +771,50 @@ void main() {
       expect(currents.single.id, outcome.plans.single.id);
     });
 
-    test('legacy circadian_engine-0.3.0 persisted plan triggers fresh regeneration on 0.4.0', () async {
-      final trip = await makeTrip(legs: [mustLeg()]);
-      final clockMs = depMs + 2 * hourMs;
-      final seeded = await seedPlan(
-        trip.id,
-        engineVersion: 'circadian_engine-0.3.0',
-        blocks: [blk(depMs, depMs + hourMs, 'SEEK_LIGHT', 'GROUND_DAY', 'seek_light')],
-      );
-      final seen = <eng.SolverInput>[];
-      final controller = PlanController(
-        tripRepository: TripRepository(db),
-        profileRepository: ProfileRepository(db),
-        planRepository: PlanRepository(db),
-        airportRepository: AirportRepository(airportDb),
-        nowUtcMs: () => clockMs,
-        solve: (input) async {
-          seen.add(input);
-          return fakeSolver(input);
-        },
-      );
+    test(
+      'legacy circadian_engine-0.3.0 persisted plan triggers fresh regeneration on 0.4.0',
+      () async {
+        final trip = await makeTrip(legs: [mustLeg()]);
+        final clockMs = depMs + 2 * hourMs;
+        final seeded = await seedPlan(
+          trip.id,
+          engineVersion: 'circadian_engine-0.3.0',
+          blocks: [blk(depMs, depMs + hourMs, 'SEEK_LIGHT', 'GROUND_DAY', 'seek_light')],
+        );
+        final seen = <eng.SolverInput>[];
+        final controller = PlanController(
+          tripRepository: TripRepository(db),
+          profileRepository: ProfileRepository(db),
+          planRepository: PlanRepository(db),
+          airportRepository: AirportRepository(airportDb),
+          nowUtcMs: () => clockMs,
+          solve: (input) async {
+            seen.add(input);
+            return fakeSolver(input);
+          },
+        );
 
-      await expectLater(
-        controller.generate(trip.id, confirmRegenerate: true),
-        throwsA(isA<eng.PriorPlanMismatchError>()),
-      );
-      expect(seen, isEmpty);
-      var currents = await PlanRepository(db).getCurrentPlans(trip.id);
-      expect(currents.single.id, seeded.id);
+        await expectLater(
+          controller.generate(trip.id, confirmRegenerate: true),
+          throwsA(isA<eng.PriorPlanMismatchError>()),
+        );
+        expect(seen, isEmpty);
+        var currents = await PlanRepository(db).getCurrentPlans(trip.id);
+        expect(currents.single.id, seeded.id);
 
-      final outcome = await controller.generate(
-        trip.id,
-        confirmRegenerate: true,
-        freshSolveOnMismatch: true,
-      );
-      expect(seen, hasLength(1));
-      expect(seen.single.priorPlan, isNull);
-      expect(seen.single.replanFromNow, isFalse);
-      expect(outcome.plans, hasLength(1));
-      currents = await PlanRepository(db).getCurrentPlans(trip.id);
-      expect(currents.single.id, outcome.plans.single.id);
-    });
+        final outcome = await controller.generate(
+          trip.id,
+          confirmRegenerate: true,
+          freshSolveOnMismatch: true,
+        );
+        expect(seen, hasLength(1));
+        expect(seen.single.priorPlan, isNull);
+        expect(seen.single.replanFromNow, isFalse);
+        expect(outcome.plans, hasLength(1));
+        currents = await PlanRepository(db).getCurrentPlans(trip.id);
+        expect(currents.single.id, outcome.plans.single.id);
+      },
+    );
 
     test('segment shrink on regeneration demotes ghost segments', () async {
       final trip = await makeTrip(legs: [mustLeg(), returnLeg()]);

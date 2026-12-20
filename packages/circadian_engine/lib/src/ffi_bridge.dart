@@ -26,9 +26,7 @@ const int ceFfiStatusInternalPanic = 4;
 /// Status code: JSON serialization or deserialization error.
 const int ceFfiStatusCodecError = 5;
 
-@ffi.Native<ffi.Int32 Function(ffi.Int32, ffi.Int32)>(
-  symbol: 'ce_is_valid_sleep_window',
-)
+@ffi.Native<ffi.Int32 Function(ffi.Int32, ffi.Int32)>(symbol: 'ce_is_valid_sleep_window')
 external int ceIsValidSleepWindowNative(int startMin, int endMin);
 
 @ffi.Native<
@@ -123,18 +121,13 @@ external int ceSleepBudgetJsonNative(
   ffi.Pointer<ffi.Size> outLen,
 );
 
-@ffi.Native<ffi.Void Function(ffi.Pointer<ffi.Uint8>, ffi.Size)>(
-  symbol: 'ce_free_buffer',
-)
+@ffi.Native<ffi.Void Function(ffi.Pointer<ffi.Uint8>, ffi.Size)>(symbol: 'ce_free_buffer')
 external void ceFreeBufferNative(ffi.Pointer<ffi.Uint8> ptr, int len);
 
 /// Policy controlling rolling 24 h caffeine cap evaluation.
 class CaffeineCapPolicy {
   /// Creates a caffeine cap policy.
-  const new({
-    required this.fallbackDoseMg,
-    required this.countZeroDurationMarkers,
-  });
+  const new({required this.fallbackDoseMg, required this.countZeroDurationMarkers});
 
   /// Fallback dose in milligrams when a block has no explicit dose.
   final double fallbackDoseMg;
@@ -277,11 +270,7 @@ Map<String, dynamic> _solverInputToJson(SolverInput input) => {
       )
       .toList(),
   'airportLocations': input.airportLocations.map<String, Map<String, double?>>(
-    (k, v) => MapEntry(k, {
-      'lat': v.lat,
-      'lon': v.lon,
-      'elevationM': v.elevationM,
-    }),
+    (k, v) => MapEntry(k, {'lat': v.lat, 'lon': v.lon, 'elevationM': v.elevationM}),
   ),
   'weights': {
     'phase': input.weights.phase,
@@ -301,7 +290,8 @@ String _callJsonFfi(
     int,
     ffi.Pointer<ffi.Pointer<ffi.Uint8>>,
     ffi.Pointer<ffi.Size>,
-  ) fn,
+  )
+  fn,
   Uint8List payload,
 ) {
   return using((arena) {

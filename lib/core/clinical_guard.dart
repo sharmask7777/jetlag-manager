@@ -103,14 +103,13 @@ bool exceedsDailyCaffeineCap(List<ActionBlock> blocks, double capMg) {
     );
   }
   if (engBlocks.isEmpty) return false;
+  final boundaryMs =
+      engBlocks.fold<int>(0, (maxMs, b) => b.endUtcMs > maxMs ? b.endUtcMs : maxMs) + 1;
   return eng.caffeineRollingCapExceededFfi(
     blocks: engBlocks,
-    boundaryMs: 0,
+    boundaryMs: boundaryMs,
     capMg: capMg,
-    policy: const eng.CaffeineCapPolicy(
-      fallbackDoseMg: 0.0,
-      countZeroDurationMarkers: true,
-    ),
+    policy: const eng.CaffeineCapPolicy(fallbackDoseMg: 0.0, countZeroDurationMarkers: true),
   );
 }
 
@@ -130,7 +129,9 @@ eng.ProfileSnapshot _toEngineProfile(UserProfile profile) => eng.ProfileSnapshot
     photosensitizingMeds: profile.photosensitizingMeds == 1,
     lightPerception: profile.lightPerception != 0,
     caffeineSensitive: profile.caffeineSensitive == 1,
-    melatoninContraindications: hasMelatoninContraindications(profile.melatoninContraindicationsJson),
+    melatoninContraindications: hasMelatoninContraindications(
+      profile.melatoninContraindicationsJson,
+    ),
   ),
 );
 
