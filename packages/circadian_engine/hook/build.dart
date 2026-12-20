@@ -92,12 +92,16 @@ Map<String, String> _buildEnv(CodeConfig codeConfig, String rustTarget, Director
   final env = <String, String>{'CARGO_TARGET_DIR': cargoTargetDir.path};
   final cCompiler = codeConfig.cCompiler;
   if (codeConfig.targetOS == OS.android && cCompiler != null) {
-    final ccPath = cCompiler.compiler.toFilePath();
+    final ccFile = File.fromUri(cCompiler.compiler);
+    final api = codeConfig.android.targetNdkApi;
+    final ndkTriple = _androidNdkTriples[codeConfig.targetArchitecture] ?? rustTarget;
+    final ndkClang = File.fromUri(ccFile.parent.uri.resolve('$ndkTriple$api-clang'));
+    final linkerPath = ndkClang.existsSync() ? ndkClang.path : ccFile.path;
     final arPath = cCompiler.archiver.toFilePath();
     final upperTarget = rustTarget.toUpperCase().replaceAll('-', '_');
     final lowerTarget = rustTarget.replaceAll('-', '_');
-    env['CARGO_TARGET_${upperTarget}_LINKER'] = ccPath;
-    env['CC_$lowerTarget'] = ccPath;
+    env['CARGO_TARGET_${upperTarget}_LINKER'] = linkerPath;
+    env['CC_$lowerTarget'] = linkerPath;
     env['AR_$lowerTarget'] = arPath;
   }
   return env;
@@ -107,8 +111,13 @@ String _resolveRustTarget(OS os, Architecture arch, IOSSdk? iosSdk) {
   if (os == OS.android) {
     return _androidRustTarget(arch, iosSdk);
   }
-  if (os == OS.iOS && arch == Architecture.arm64) {
-    return iosSdk == IOSSdk.iPhoneSimulator ? 'aarch64-apple-ios-sim' : 'aarch64-apple-ios';
+  if (os == OS.iOS) {
+    if (arch == Architecture.arm64) {
+      return iosSdk == IOSSdk.iPhoneSimulator ? 'aarch64-apple-ios-sim' : 'aarch64-apple-ios';
+    }
+    if (arch == Architecture.x64 && iosSdk == IOSSdk.iPhoneSimulator) {
+      return 'x86_64-apple-ios';
+    }
   }
   final target = _desktopTargets[(os, arch)];
   if (target != null) {
@@ -133,6 +142,12 @@ String _androidRustTarget(Architecture arch, IOSSdk? iosSdk) {
 const _androidTargets = <Architecture, String>{
   Architecture.arm64: 'aarch64-linux-android',
   Architecture.arm: 'armv7-linux-androideabi',
+  Architecture.x64: 'x86_64-linux-android',
+};
+
+const _androidNdkTriples = <Architecture, String>{
+  Architecture.arm64: 'aarch64-linux-android',
+  Architecture.arm: 'armv7a-linux-androideabi',
   Architecture.x64: 'x86_64-linux-android',
 };
 
