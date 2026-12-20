@@ -56,9 +56,15 @@ fn proof_clinical_gates_completeness() {
         chronotype: Chronotype::Intermediate,
         sleep_start_min: 23 * 60,
         sleep_end_min: 7 * 60,
+        work_sleep_start_min: None,
+        work_sleep_end_min: None,
+        free_sleep_start_min: None,
+        free_sleep_end_min: None,
+        meq_score: None,
         age_years,
         sex: Sex::OtherUnspecified,
         body_weight_kg: 70.0,
+        habitual_caffeine_mg: 0.0,
         caffeine_metabolism,
         clinical_screen: ClinicalScreen {
             light_perception,
@@ -110,7 +116,7 @@ fn proof_caffeine_rolling_cap_exact_24h_boundary_and_nan() {
         t1,
         ActionType::CaffeineOk,
         ContextEnv::GroundDay,
-        "caffeine_ok",
+        "caffeine_ok".to_owned(),
     )
     .expect("valid block");
     d1.dose_mg_min = Some(150.0);
@@ -120,7 +126,7 @@ fn proof_caffeine_rolling_cap_exact_24h_boundary_and_nan() {
         t2,
         ActionType::CaffeineOk,
         ContextEnv::GroundDay,
-        "caffeine_ok",
+        "caffeine_ok".to_owned(),
     )
     .expect("valid block");
     d2.dose_mg_min = Some(150.0);
@@ -243,7 +249,7 @@ fn proof_validator_rejects_contraindicated_melatonin() {
         1_700_000_000_000,
         ActionType::Melatonin,
         ContextEnv::GroundDay,
-        "melatonin",
+        "melatonin".to_owned(),
     )
     .expect("valid block");
     let gates = ClinicalGateResult {
