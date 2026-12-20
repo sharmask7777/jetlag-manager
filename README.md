@@ -95,6 +95,21 @@ Notes:
   (reported as `<closure>`) are each scored as their own unit, so a heavy closure or
   constructor cannot hide inside a simple-looking declaration.
 
+### Formal Verification (Kani)
+
+Install Kani locally once:
+
+```sh
+cargo install --locked kani-verifier && cargo kani setup
+```
+
+Inner-loop commands:
+
+```sh
+cd packages/circadian_engine_rs && cargo kani -p ce-verify --harness <name>
+cli-anything-jetlag-manager --json verify run kani
+```
+
 ## Bounded sleep architecture + Timeshifter-inspired v1 engine (engine 0.3.0 / schema v4)
 
 Sleep is modeled as a bounded, profile-personalized behavior rather than a zero-cost dark state

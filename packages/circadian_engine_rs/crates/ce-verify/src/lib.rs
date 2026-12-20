@@ -258,7 +258,7 @@ pub fn caffeine_rolling_cap_exceeded(
     {
         return true;
     }
-    let mut doses = Vec::new();
+    let mut doses = Vec::with_capacity(blocks.len());
     for block in blocks {
         if block.action_type == ActionType::CaffeineOk
             && block.priority == 2
@@ -267,7 +267,19 @@ pub fn caffeine_rolling_cap_exceeded(
             return true;
         }
     }
-    doses.sort_by_key(|a| a.ms);
+    for i in 1..doses.len() {
+        let mut j = i;
+        while let Some(prev) = j.checked_sub(1) {
+            let Some((a, b)) = doses.get(prev).zip(doses.get(j)) else {
+                break;
+            };
+            if a.ms <= b.ms {
+                break;
+            }
+            doses.swap(prev, j);
+            j = prev;
+        }
+    }
     rolling_doses_exceed_cap(&doses, cap_mg)
 }
 

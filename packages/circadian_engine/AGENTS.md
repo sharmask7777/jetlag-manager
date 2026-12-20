@@ -22,6 +22,10 @@ Before completing any change to `packages/circadian_engine/` (solver, PK/PD mode
 
 ## Formal-Verifier & Rust Gate Receipts
 
-When modifying `packages/circadian_engine_rs/` or `packages/circadian_engine/`, also record receipts from the `cli-anything-jetlag-manager` harness:
-- `cli-anything-jetlag-manager --json verify run --verifier kani` (and `verus`, `lean`, `dreal` when available)
+Local Kani setup (once):
+- `cargo install --locked kani-verifier && cargo kani setup`
+
+Inner-loop verification commands:
+- `cd packages/circadian_engine_rs && cargo kani -p ce-verify --harness <name>`
+- `cli-anything-jetlag-manager --json verify run kani` (and `verus`, `lean`, `dreal` when available)
 - `cli-anything-jetlag-manager --json gate run rust` (runs `cargo fmt --check`, `cargo clippy`, `cargo doc`, `cargo deny check`, `cargo test --workspace`, `cargo llvm-cov --fail-under-lines 95`)

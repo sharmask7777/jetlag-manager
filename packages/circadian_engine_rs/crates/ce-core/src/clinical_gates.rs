@@ -24,7 +24,7 @@ pub struct ClinicalGateResult {
 /// Evaluates mandatory clinical safety & contraindication guardrails (Module 7).
 #[must_use]
 pub fn evaluate_clinical_gates(profile: &ProfileSnapshot) -> ClinicalGateResult {
-    let mut warnings = Vec::new();
+    let mut warnings = Vec::with_capacity(5);
     let (photic_enabled, allow_advance_light, max_lux) =
         evaluate_photic_gates(profile, &mut warnings);
     let (effective_melatonin, caffeine_cap) = evaluate_substance_gates(profile, &mut warnings);
