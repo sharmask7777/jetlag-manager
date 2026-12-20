@@ -47,7 +47,7 @@ void main() {
       await expectGolden(tester, find.byType(BlockDetailSheet), 'goldens/block_detail_neutral.png');
     },
     // Same convention as plan_visual_test: the golden is rasterized on macOS,
-    // so the ubuntu quality job skips it via JETLAG_SKIP_GOLDENS=1.
-    skip: Platform.environment['JETLAG_SKIP_GOLDENS'] == '1',
+    // so the ubuntu quality job skips it via JETLAG_SKIP_UI_GOLDENS=1.
+    skip: Platform.environment['JETLAG_SKIP_UI_GOLDENS'] == '1',
   );
 }
