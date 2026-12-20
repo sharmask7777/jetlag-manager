@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io' show Platform;
-import 'dart:typed_data' show Uint8List;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -16,40 +15,13 @@ import 'package:jetlag_manager/features/timeline/timeline_screen.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'golden_support.dart';
+
 Finder byId(String id) =>
     find.byWidgetPredicate((widget) => widget is Semantics && widget.properties.identifier == id);
 
 String? labelOf(WidgetTester tester, Finder finder) =>
     tester.widget<Semantics>(finder).properties.label;
-
-/// Tolerant golden comparator (flutter_test docs pattern): passes when the
-/// pixel diff is within the precision tolerance. The day-row golden is
-/// rasterized on the developer Mac (macOS 27) but compared on the macos-15
-/// CI runner, whose rasterizer anti-aliases a handful of edge pixels
-/// differently (observed: 7px, 0.00% diff — no layout change). 1% absorbs
-/// that class of variance while any real PlanVisual change (geometry,
-/// colors, labels) moves orders of magnitude more pixels.
-final class _TolerantGoldenFileComparator extends LocalFileComparator {
-  new(super.testFile, {required this._precisionTolerance});
-
-  final double _precisionTolerance;
-
-  @override
-  Future<bool> compare(Uint8List imageBytes, Uri golden) async {
-    final result = await GoldenFileComparator.compareLists(
-      imageBytes,
-      await getGoldenBytes(golden),
-    );
-    final passed = result.passed || result.diffPercent <= _precisionTolerance;
-    if (passed) {
-      result.dispose();
-      return true;
-    }
-    final error = await generateFailureOutput(result, golden, basedir);
-    result.dispose();
-    throw FlutterError(error);
-  }
-}
 
 final int baseMs = DateTime.utc(2026, 12, 20).millisecondsSinceEpoch;
 const int hourMs = Duration.millisecondsPerHour;
@@ -97,6 +69,7 @@ Future<void> pumpVisual(
   DisplayTzMode mode = DisplayTzMode.home,
   List<LegSpan>? legs,
   Brightness brightness = Brightness.light,
+  double textScale = 1,
 }) async {
   tester.view.physicalSize = const Size(800, 1200);
   tester.view.devicePixelRatio = 1;
@@ -107,6 +80,10 @@ Future<void> pumpVisual(
       overrides: [nowUtcMsProvider.overrideWithValue(clock ?? () => nowMs)],
       child: MaterialApp(
         theme: ThemeData(brightness: brightness),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)),
+          child: child ?? const SizedBox.shrink(),
+        ),
         home: Scaffold(
           body: PlanVisual(
             blocks: blocks,
@@ -218,6 +195,21 @@ void main() {
       expect(planActionIcon('CAFFEINE_OK'), Icons.coffee);
       expect(planActionIcon('CAFFEINE_CUTOFF'), Icons.coffee_outlined);
       expect(planActionIcon('WHATEVER'), Icons.schedule);
+    });
+
+    test('context labels cover every known context and fall back to raw', () {
+      expect(planContextLabel('GROUND_DAY'), 'On the ground');
+      expect(planContextLabel('GROUND_NIGHT'), 'On the ground · night');
+      expect(planContextLabel('IN_FLIGHT'), 'In flight');
+      expect(planContextLabel('TAKEOFF_LANDING'), 'Takeoff/landing');
+      expect(planContextLabel('AIRPORT_TRANSIT'), 'At the airport');
+      expect(planContextLabel('FUTURE_CONTEXT'), 'FUTURE_CONTEXT');
+    });
+
+    test('isPointBlock is strictly zero-length, unlike marker/interval types', () {
+      expect(isPointBlock(blk('cut', at(0, 18), at(0, 18), 'CAFFEINE_CUTOFF')), isTrue);
+      expect(isPointBlock(blk('caf', at(0, 7), at(0, 10), 'CAFFEINE_OK')), isFalse);
+      expect(isPointBlock(blk('slp', at(0, 22), at(0, 23), 'SLEEP')), isFalse);
     });
 
     test('clamp helper: inverted segments get 2dp at max(start, prevEnd)', () {
@@ -402,8 +394,10 @@ void main() {
       expect(byId('plan_visual_day_2026-12-20'), findsOneWidget);
       final segment = byId('plan_segment_warp1');
       expect(segment, findsOneWidget);
-      // Clamped to the 2dp minimum height.
-      expect(tester.getSize(segment).height, closeTo(2, 0.01));
+      // The painted bar keeps its true 2dp height; the touch target is >=24dp.
+      final painted = find.descendant(of: segment, matching: find.byType(ClipRRect));
+      expect(tester.getSize(painted).height, closeTo(2, 0.01));
+      expect(tester.getSize(segment).height, greaterThanOrEqualTo(24));
       // Bucketed by the projected local date of the segment start.
       expect(yCenterFraction(tester, dayTrackOf('2026-12-20'), segment), closeTo(15.5 / 24, 0.02));
     });
@@ -432,8 +426,116 @@ void main() {
       expect(byId('plan_visual_day_2026-12-21'), findsOneWidget);
       final segment = byId('plan_segment_warpX');
       expect(segment, findsOneWidget);
-      expect(tester.getSize(segment).height, lessThanOrEqualTo(2.01));
-      expect(tester.getSize(segment).height, closeTo(2, 0.01));
+      // Painted bar stays at the 2dp clamp; the interactive rect stays usable.
+      final painted = find.descendant(of: segment, matching: find.byType(ClipRRect));
+      expect(tester.getSize(painted).height, closeTo(2, 0.01));
+      expect(tester.getSize(segment).height, greaterThanOrEqualTo(24));
+    });
+
+    testWidgets('inverted 2dp AUTO segment keeps a >=24dp touch target', (tester) async {
+      // Same westbound warp fixture as test (c).
+      final dep = at(0, 10);
+      final legs = <LegSpan>[
+        (depUtcMs: dep, arrUtcMs: dep + 10 * hourMs, depTzOffsetMin: 330, arrTzOffsetMin: -480),
+      ];
+      final tapped = <ActionBlock>[];
+      await pumpVisual(
+        tester,
+        blocks: [blk('warp1', dep, dep + 10 * hourMs, 'SEEK_LIGHT', context: 'IN_FLIGHT')],
+        mode: DisplayTzMode.auto,
+        legs: legs,
+        nowMs: dep + 5 * hourMs,
+        tapped: tapped,
+      );
+
+      expect(tester.getSize(byId('plan_segment_warp1')).height, greaterThanOrEqualTo(24));
+      // The painted bar itself stays 2dp.
+      expect(
+        tester
+            .getSize(
+              find.descendant(of: byId('plan_segment_warp1'), matching: find.byType(ClipRRect)),
+            )
+            .height,
+        closeTo(2, 0.01),
+      );
+
+      // The enlarged target still taps the block it wraps.
+      await tester.tap(byId('plan_segment_warp1'));
+      await tester.pump();
+      expect(tapped.map((b) => b.id), ['warp1']);
+    });
+
+    testWidgets("adjacent thin portions do not steal each other's taps", (tester) async {
+      // Two back-to-back 15-minute bars (12dp each) in the same column.
+      final tapped = <ActionBlock>[];
+      await pumpVisual(
+        tester,
+        blocks: [
+          blk('thin1', at(0, 12), at(0, 12, 15), 'SEEK_LIGHT'),
+          blk('thin2', at(0, 12, 15), at(0, 12, 30), 'SEEK_LIGHT'),
+        ],
+        nowMs: at(0, 6),
+        tapped: tapped,
+      );
+
+      Finder paintOf(String id) =>
+          find.descendant(of: byId('plan_segment_$id'), matching: find.byType(ClipRRect));
+      final firstHit = tester.getRect(byId('plan_segment_thin1'));
+      final secondHit = tester.getRect(byId('plan_segment_thin2'));
+      final firstPaint = tester.getRect(paintOf('thin1'));
+      final secondPaint = tester.getRect(paintOf('thin2'));
+
+      // Both targets stay usable, they do not overlap each other, and the
+      // earlier one never crosses into the next portion's painted bar.
+      expect(firstHit.height, greaterThanOrEqualTo(24));
+      expect(secondHit.height, greaterThanOrEqualTo(24));
+      expect(firstHit.bottom, lessThanOrEqualTo(secondHit.top + 0.01));
+      expect(firstHit.bottom, lessThanOrEqualTo(secondPaint.top + 0.01));
+
+      // A tap on the lower part of the first painted bar resolves to thin1,
+      // not to an expanded hit box of the later Stack child.
+      await tester.tapAt(Offset(firstPaint.center.dx, firstPaint.bottom - 1));
+      await tester.pump();
+      expect(tapped.map((b) => b.id), ['thin1']);
+    });
+
+    testWidgets('renders without overflow at 2x text scale', (tester) async {
+      final tapped = <ActionBlock>[];
+      await pumpVisual(
+        tester,
+        blocks: [
+          blk('s1', at(0, 8), at(0, 16), 'SEEK_LIGHT'),
+          blk('m1', at(0, 18), at(0, 18), 'MELATONIN', priority: 2),
+        ],
+        nowMs: at(0, 7),
+        tapped: tapped,
+        textScale: 2,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('day header uses a display label, not the raw db value', (tester) async {
+      final tapped = <ActionBlock>[];
+      await pumpVisual(
+        tester,
+        blocks: [blk('s1', at(0, 8), at(0, 9), 'SEEK_LIGHT')],
+        nowMs: at(0, 7),
+        tapped: tapped,
+        mode: DisplayTzMode.auto,
+      );
+      expect(find.textContaining('· Auto'), findsOneWidget);
+      expect(find.textContaining('· AUTO'), findsNothing);
+
+      // UI-11: the Home mode label is display-cased too ('Home', not 'HOME').
+      // The Ahem golden font cannot see this, so assert it here.
+      await pumpVisual(
+        tester,
+        blocks: [blk('s1', at(0, 8), at(0, 9), 'SEEK_LIGHT')],
+        nowMs: at(0, 7),
+        tapped: tapped,
+      );
+      expect(find.textContaining('· Home'), findsOneWidget);
+      expect(find.textContaining('· HOME'), findsNothing);
     });
 
     testWidgets('(d) AVOID segments carry the hatch painter (light and dark)', (tester) async {
@@ -577,13 +679,7 @@ void main() {
         nowMs: at(0, 9),
         tapped: <ActionBlock>[],
       );
-      final previousComparator = goldenFileComparator;
-      goldenFileComparator = _TolerantGoldenFileComparator(
-        Uri.parse('test/timeline/plan_visual_test.dart'),
-        precisionTolerance: 0.01,
-      );
-      addTearDown(() => goldenFileComparator = previousComparator);
-      await expectLater(find.byType(PlanVisual), matchesGoldenFile('goldens/plan_visual_day.png'));
+      await expectGolden(tester, find.byType(PlanVisual), 'goldens/plan_visual_day.png');
       // JETLAG_SKIP_UI_GOLDENS=1 (CI ubuntu quality job): the golden was
       // rasterized on macOS, so it runs on the macos CI job instead.
     }, skip: Platform.environment['JETLAG_SKIP_UI_GOLDENS'] == '1');
@@ -678,8 +774,12 @@ void main() {
       );
     });
 
-    Future<void> pumpScreen(WidgetTester tester, {List<Override> extraOverrides = const []}) async {
-      tester.view.physicalSize = const Size(1080, 2400);
+    Future<void> pumpScreen(
+      WidgetTester tester, {
+      List<Override> extraOverrides = const [],
+      double width = 1080,
+    }) async {
+      tester.view.physicalSize = Size(width, 2400);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
@@ -734,6 +834,63 @@ void main() {
       await tester.pumpAndSettle();
       expect(byId('plan_visual_grid'), findsOneWidget);
       expect(byId('timeline_list'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('light-restricted profile caps list tile titles and semantics labels', (
+      tester,
+    ) async {
+      final current = await ProfileRepository(db).getSingle();
+      await ProfileRepository(db).upsert(
+        ProfileUpsert(
+          id: current!.id,
+          sleepStartMin: current.sleepStartMin,
+          sleepEndMin: current.sleepEndMin,
+          chronotype: current.chronotype,
+          ageYears: current.ageYears,
+          sex: current.sex,
+          displayTzMode: current.displayTzMode,
+          retinalDisease: true,
+        ),
+      );
+      await pumpScreen(tester);
+      await tester.tap(byId('plan_view_toggle_list'));
+      await tester.pumpAndSettle();
+
+      expect(byId('timeline_list'), findsOneWidget);
+      expect(
+        find.descendant(of: byId('timeline_block_0'), matching: find.text('Capped light only')),
+        findsOneWidget,
+      );
+      expect(find.text('Seek light'), findsNothing);
+      expect(labelOf(tester, byId('timeline_block_0')), contains('Capped light only'));
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('tz toggle labels stay single-line at 320dp', (tester) async {
+      await pumpScreen(tester, width: 320);
+      expect(tester.takeException(), isNull);
+      for (final label in ['Home time', 'Destination time', 'Auto']) {
+        final text = tester.widget<Text>(
+          find.descendant(of: byId('tz_toggle'), matching: find.text(label)).first,
+        );
+        expect(text.maxLines, 1, reason: label);
+        expect(text.overflow, TextOverflow.ellipsis, reason: label);
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('plan date range caption follows the display mode', (tester) async {
+      await pumpScreen(tester);
+      expect(byId('plan_date_range'), findsOneWidget);
+      expect(find.textContaining('· Auto'), findsWidgets);
+      await tester.tap(find.text('Destination time').first);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('· Destination'), findsWidgets);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(seconds: 1));
     });

@@ -1,0 +1,20 @@
+# Platform-aware dismissal of the block-detail sheet, shared by the visual
+# flows. BACK works on Android; it is NOT assumed to work on iOS, where a
+# scrim tap far above any sheet (50%,8%) dismisses the modal instead.
+#
+# appId is ignored under runFlow; kept so the file is valid standalone.
+appId: com.jetlagmanager.jetlag_manager
+---
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - pressKey: BACK
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn:
+          point: "50%,8%"
+- waitForAnimationToEnd:
+    timeout: 10000

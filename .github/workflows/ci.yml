@@ -97,13 +97,13 @@ jobs:
           dart pub get
           dart test test/golden_trips_test.dart
 
-      # The root UI golden (test/timeline/goldens/plan_visual_day.png) was
-      # rasterized on macOS; run it here where the raster class matches
-      # generation. The ubuntu quality job skips it via JETLAG_SKIP_GOLDENS=1.
+      # The root UI goldens (test/timeline/goldens/*.png) were rasterized on
+      # macOS; run them here where the raster class matches generation. The
+      # ubuntu quality job skips them via JETLAG_SKIP_GOLDENS=1.
       - name: UI golden tests
         run: |
-          flutter pub get
-          flutter test test/timeline/plan_visual_test.dart --name golden
+          export PATH="$HOME/flutter/bin:$PATH"
+          flutter test test/timeline --name golden
 
   android-build:
     name: android debug build
@@ -137,6 +137,13 @@ jobs:
       - run: flutter pub get
       - run: flutter build apk --debug
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-debug-apk
+          path: build/app/outputs/flutter-apk/app-debug.apk
+          retention-days: 1
+          if-no-files-found: error
+
   ios-build:
     name: ios simulator build
     needs: quality
@@ -161,12 +168,12 @@ jobs:
       - run: flutter build ios --simulator --debug --no-codesign
 
   # PR-blocking device smoke (design §7.4/§8): the same Maestro smoke flow the
-  # pre-push hook runs when a device is attached. Kept out of the fast
-  # `quality` job so unit feedback stays quick; branch protection requires
-  # this check by name.
+  # pre-push hook runs when a device is attached. Reuses the debug APK built by
+  # `android-build` so this runner avoids a duplicate Gradle/NDK/CMake build;
+  # branch protection requires this check by name.
   maestro-smoke:
     name: maestro smoke (android)
-    needs: quality
+    needs: [quality, android-build]
     runs-on: ubuntu-latest
     env:
       # Cold CI emulators can exceed the default 15s driver-startup wait.
@@ -190,13 +197,11 @@ jobs:
         with:
           toolchain: "1.100.0"
 
-      - uses: subosito/flutter-action@v2
+      - name: Download prebuilt debug APK
+        uses: actions/download-artifact@v4
         with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          channel: stable
-          cache: true
-
-      - run: flutter pub get
+          name: android-debug-apk
+          path: build/app/outputs/flutter-apk
 
       - name: Install Maestro (pinned)
         run: |
@@ -236,12 +241,12 @@ jobs:
           script: |
             export PATH="${HOME}/.maestro/bin:${PATH}"
             maestro --version
-            # Pre-grant notifications so the v1.0.1 permission explainer does
-            # not intercept generate_confirm on the fresh CI emulator
-            # (best-effort pre-install; scripts/e2e_android.sh re-grants
-            # after its install, which is the effective grant).
-            adb shell pm grant com.jetlagmanager.jetlag_manager android.permission.POST_NOTIFICATIONS || true
-            E2E_SUITE=smoke E2E_INTEGRATION=0 bash scripts/e2e_android.sh
+            # scripts/e2e_android.sh grants POST_NOTIFICATIONS after its
+            # install, so the v1.0.1 permission explainer does not intercept
+            # generate_confirm on the fresh CI emulator (the flows also
+            # tolerate it via optional taps). A pre-install grant here was a
+            # no-op: the APK does not exist on the emulator yet.
+            E2E_SKIP_BUILD=1 E2E_SUITE=smoke E2E_INTEGRATION=0 bash scripts/e2e_android.sh
 
       - uses: actions/upload-artifact@v4
         if: always()

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:jetlag_manager/data/db/app_database.dart';
 import 'package:jetlag_manager/features/timeline/adherence_controls.dart';
+import 'package:jetlag_manager/features/timeline/plan_visual.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Exact FR-10 dark-fallback string (spec FR-10; engine `post_pass.dart`
@@ -108,13 +109,24 @@ String _formatLocalEnd(int endUtcMs) {
 /// block's adherence controls (FR-18), reflecting the latest logged value
 /// locally as soon as it is written.
 class BlockDetailSheet extends ConsumerStatefulWidget {
-  const new({required this.block, this.whenLabel, this.lightRestricted = false, super.key});
+  const new({
+    required this.block,
+    this.whenLabel,
+    this.zoneLabel,
+    this.lightRestricted = false,
+    super.key,
+  });
 
   final ActionBlock block;
 
   /// Optional display-zone label for the block span, passed by the timeline
   /// so the SLEEP line respects the active HOME/DESTINATION/AUTO mode.
   final String? whenLabel;
+
+  /// Optional name of the active display zone (`Auto`, `Home time`,
+  /// `Destination time`), appended to the context line so the sheet states
+  /// which zone its times are projected into instead of implying it.
+  final String? zoneLabel;
 
   /// Retinal disease or photosensitizing medication: replaces SEEK_LIGHT card
   /// with clinician-safe light-restriction copy (never "leave sunglasses off").
@@ -253,6 +265,32 @@ class _BlockDetailSheetState extends ConsumerState<BlockDetailSheet> {
     );
   }
 
+  /// Friendly action title plus the projected context line (context, range
+  /// and active zone when supplied), shared by both sheet bodies.
+  Widget _titleBlock(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          planActionLabel(_current.actionType, lightRestricted: widget.lightRestricted),
+          style: Theme.of(context).textTheme.titleLarge,
+        ),
+        const SizedBox(height: 4),
+        Semantics(
+          identifier: 'block_detail_context',
+          child: Text(
+            [
+              planContextLabel(_current.contextEnv),
+              if (widget.whenLabel != null) widget.whenLabel!,
+              if (widget.zoneLabel != null) widget.zoneLabel!,
+            ].join(' · '),
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _unavailable(BuildContext context, GuidanceCard? card) {
     final fallback = sleepFallbackFor(_current, card);
     final sleepWindow = _sleepWindow(context);
@@ -260,7 +298,7 @@ class _BlockDetailSheetState extends ConsumerState<BlockDetailSheet> {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(_current.actionType, style: Theme.of(context).textTheme.titleLarge),
+        _titleBlock(context),
         ?sleepWindow,
         ..._clinicalMetadata(context),
         if (_current.doseMgMin != null || _current.doseMgMax != null) ...[
@@ -290,7 +328,7 @@ class _BlockDetailSheetState extends ConsumerState<BlockDetailSheet> {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(_current.actionType, style: Theme.of(context).textTheme.titleLarge),
+        _titleBlock(context),
         ?sleepWindow,
         ..._clinicalMetadata(context),
         if (_current.doseMgMin != null || _current.doseMgMax != null) ...[
@@ -327,11 +365,16 @@ Future<void> showBlockDetail(
   BuildContext context,
   ActionBlock block, {
   String? whenLabel,
+  String? zoneLabel,
   bool lightRestricted = false,
 }) {
   return showModalBottomSheet<void>(
     context: context,
-    builder: (context) =>
-        BlockDetailSheet(block: block, whenLabel: whenLabel, lightRestricted: lightRestricted),
+    builder: (context) => BlockDetailSheet(
+      block: block,
+      whenLabel: whenLabel,
+      zoneLabel: zoneLabel,
+      lightRestricted: lightRestricted,
+    ),
   );
 }

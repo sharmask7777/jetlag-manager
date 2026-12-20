@@ -139,7 +139,80 @@ abstract final class PostPass {
         break;
       }
     }
+    _absorbBoundaryWakeStubs(result, lockedPrefixSlots, protectedSlots);
     return result;
+  }
+
+  /// Trims 1–3 edge slots from an adjacent core SLEEP run (`>= 3 h` remaining)
+  /// when a `< 60 min` wake stub is trapped against the horizon start or end
+  /// and cannot legally flip to SLEEP. Prevents orphan 15–45 min wake stubs
+  /// while never eroding a short sleep below the 3 h core-sleep threshold or
+  /// touching locked/protected slots.
+  static void _absorbBoundaryWakeStubs(
+    List<ActionType> actions,
+    int lockedPrefixSlots,
+    Set<int> protectedSlots,
+  ) {
+    final runs = _runs(actions, startOffset: lockedPrefixSlots);
+    if (runs.length < 2) {
+      return;
+    }
+    _tryAbsorbStubIntoSleep(
+      actions,
+      stub: runs.first,
+      neighbor: runs[1],
+      trimFromStart: true,
+      lockedPrefixSlots: lockedPrefixSlots,
+      protectedSlots: protectedSlots,
+    );
+    final updated = _runs(actions, startOffset: lockedPrefixSlots);
+    if (updated.length < 2) {
+      return;
+    }
+    _tryAbsorbStubIntoSleep(
+      actions,
+      stub: updated.last,
+      neighbor: updated[updated.length - 2],
+      trimFromStart: false,
+      lockedPrefixSlots: lockedPrefixSlots,
+      protectedSlots: protectedSlots,
+    );
+  }
+
+  static bool _isAbsorbableWakeStub(_Run stub) =>
+      stub.length < 4 && _isWake(stub.action) && stub.action != ActionType.seekLight;
+
+  static void _tryAbsorbStubIntoSleep(
+    List<ActionType> actions, {
+    required _Run stub,
+    required _Run neighbor,
+    required bool trimFromStart,
+    required int lockedPrefixSlots,
+    required Set<int> protectedSlots,
+  }) {
+    final need = 4 - stub.length;
+    if (!_isAbsorbableWakeStub(stub) ||
+        neighbor.action != ActionType.sleep ||
+        neighbor.length - need < 12) {
+      return;
+    }
+    final trimStart = trimFromStart ? neighbor.start : neighbor.start + neighbor.length - need;
+    if (!_canTrimSlots(trimStart, need, lockedPrefixSlots, protectedSlots)) {
+      return;
+    }
+    for (var k = 0; k < need; k++) {
+      actions[trimStart + k] = stub.action;
+    }
+  }
+
+  static bool _canTrimSlots(int start, int count, int lockedPrefixSlots, Set<int> protectedSlots) {
+    for (var k = 0; k < count; k++) {
+      final idx = start + k;
+      if (idx < lockedPrefixSlots || protectedSlots.contains(idx)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /// Inserts 15-minute power or 75-minute recovery NAP primaries into NEUTRAL slots only.
@@ -294,10 +367,17 @@ abstract final class PostPass {
     required CaffeineMetabolism metabolism,
     required double bodyWeightKg,
     double dailyCaffeineCapMg = 400.0,
+    bool pregnantOrNursing = false,
   }) {
     final cores = coreSleepWindows(actions: actions, slotStartsMs: slotStartsMs);
     final cutoffByCoreStart = <int, int>{
-      for (final core in cores) core.startMs: _cutoffMs(core.startMs, metabolism, bodyWeightKg),
+      for (final core in cores)
+        core.startMs: _cutoffMs(
+          core.startMs,
+          metabolism,
+          bodyWeightKg,
+          pregnantOrNursing: pregnantOrNursing,
+        ),
     };
     return <ActionBlock>[
       ..._caffeineOkBlocks(
@@ -649,7 +729,12 @@ abstract final class PostPass {
     return null;
   }
 
-  static int _cutoffMs(int coreStartMs, CaffeineMetabolism metabolism, double bodyWeightKg) {
+  static int _cutoffMs(
+    int coreStartMs,
+    CaffeineMetabolism metabolism,
+    double bodyWeightKg, {
+    bool pregnantOrNursing = false,
+  }) {
     final doseMg = SleepCaffeine.recommendedDoseMg(bodyWeightKg);
     var cutoffH = SleepCaffeine.fr13CutoffH(
       doseMg: doseMg,
@@ -657,7 +742,8 @@ abstract final class PostPass {
       bodyWeightKg: bodyWeightKg,
     );
     if (metabolism == CaffeineMetabolism.cyp1a2Inhibited ||
-        metabolism == CaffeineMetabolism.pregnancy) {
+        metabolism == CaffeineMetabolism.pregnancy ||
+        pregnantOrNursing) {
       if (cutoffH < 12) {
         cutoffH = 12;
       }

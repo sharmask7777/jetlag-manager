@@ -20,44 +20,48 @@ class MelatoninConsentSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('Melatonin safety check', style: Theme.of(context).textTheme.titleLarge),
-          const SizedBox(height: 12),
-          const Text('Before melatonin can be used in a plan, please acknowledge:'),
-          const SizedBox(height: 8),
-          const Text('• Do not use during pregnancy or when trying to conceive.'),
-          const Text(
-            '• Melatonin can interact with anticoagulants (blood thinners) '
-            'and SSRI antidepressants.',
-          ),
-          const Text('• Do not drive and do not drink alcohol for 8 hours after a dose.'),
-          const SizedBox(height: 16),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              Semantics(
-                identifier: 'consent_decline',
-                child: TextButton(
-                  onPressed: () => Navigator.of(context).pop(false),
-                  child: const Text('Decline'),
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Melatonin safety check', style: Theme.of(context).textTheme.titleLarge),
+            const SizedBox(height: 12),
+            const Text('Before melatonin can be used in a plan, please acknowledge:'),
+            const SizedBox(height: 8),
+            const Text('• Do not use during pregnancy or when trying to conceive.'),
+            const Text(
+              '• Melatonin can interact with anticoagulants (blood thinners) '
+              'and SSRI antidepressants.',
+            ),
+            const Text('• Do not drive and do not drink alcohol for 8 hours after a dose.'),
+            const SizedBox(height: 16),
+            OverflowBar(
+              alignment: MainAxisAlignment.end,
+              overflowAlignment: OverflowBarAlignment.end,
+              spacing: 8,
+              overflowSpacing: 8,
+              children: [
+                Semantics(
+                  identifier: 'consent_decline',
+                  child: TextButton(
+                    onPressed: () => Navigator.of(context).pop(false),
+                    child: const Text('Decline'),
+                  ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              Semantics(
-                identifier: 'consent_acknowledge',
-                child: FilledButton(
-                  onPressed: () => Navigator.of(context).pop(true),
-                  child: const Text('I understand'),
+                Semantics(
+                  identifier: 'consent_acknowledge',
+                  child: FilledButton(
+                    onPressed: () => Navigator.of(context).pop(true),
+                    child: const Text('I understand'),
+                  ),
                 ),
-              ),
-            ],
-          ),
-        ],
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

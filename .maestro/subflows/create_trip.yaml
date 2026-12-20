@@ -1,0 +1,275 @@
+# Shared trip-builder journey: title, two legs (BLR -> SFO, SFO -> BLR) with
+# the fixed December-2027 dates, and the trip save. Ends with the saved trip
+# visible on the trips list, ready for generate_plan.yaml to open.
+#
+# Platform tactics (see .maestro/ios/smoke_onboarding_to_plan.yaml header):
+# - Android dismisses each keyboard with hideKeyboard and scrolls with
+#   scrollUntilVisible.
+# - iOS unfocuses with `pressKey: Enter` and scrolls with swipes (the software
+#   keyboard otherwise swallows the swipes).
+# After each leg save the flow asserts the saved leg card (saved_leg_<n>),
+# not just the add-leg button, so a silently dropped leg fails the flow.
+#
+# appId is ignored under runFlow; kept so the file is valid standalone.
+appId: com.jetlagmanager.jetlag_manager
+---
+- tapOn:
+    id: "trips_create"
+- extendedWaitUntil:
+    visible:
+      id: "trip_title"
+    timeout: 30000
+- tapOn:
+    id: "trip_title"
+- inputText: "BLR to SFO trip"
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
+      - waitForAnimationToEnd:
+          timeout: 10000
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - pressKey: Enter
+# Leg 1: BLR -> SFO.
+- tapOn:
+    id: "trip_add_leg"
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - scrollUntilVisible:
+          element:
+            id: "leg_origin"
+          direction: DOWN
+          timeout: 30000
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - swipe:
+          direction: UP
+      - swipe:
+          direction: UP
+- extendedWaitUntil:
+    visible:
+      id: "leg_origin"
+    timeout: 30000
+- tapOn:
+    id: "leg_origin"
+- inputText: "BLR"
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
+      - waitForAnimationToEnd:
+          timeout: 10000
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - pressKey: Enter
+- tapOn:
+    id: "leg_dest"
+- inputText: "SFO"
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
+      - waitForAnimationToEnd:
+          timeout: 10000
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - pressKey: Enter
+- tapOn:
+    id: "leg_dep_wall"
+- inputText: "2027-12-20T22:15"
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
+      - waitForAnimationToEnd:
+          timeout: 10000
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - pressKey: Enter
+- tapOn:
+    id: "leg_arr_wall"
+- inputText: "2027-12-21T01:45"
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
+      - waitForAnimationToEnd:
+          timeout: 10000
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - pressKey: Enter
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - scrollUntilVisible:
+          element:
+            id: "leg_save"
+          direction: DOWN
+          timeout: 30000
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - swipe:
+          direction: UP
+      - swipe:
+          direction: UP
+      - swipe:
+          direction: UP
+- tapOn:
+    id: "leg_save"
+- extendedWaitUntil:
+    visible:
+      id: "saved_leg_0"
+    timeout: 30000
+# Leg 2: SFO -> BLR.
+- tapOn:
+    id: "trip_add_leg"
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - scrollUntilVisible:
+          element:
+            id: "leg_origin"
+          direction: DOWN
+          timeout: 30000
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - swipe:
+          direction: UP
+      - swipe:
+          direction: UP
+- tapOn:
+    id: "leg_origin"
+- inputText: "SFO"
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
+      - waitForAnimationToEnd:
+          timeout: 10000
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - pressKey: Enter
+- tapOn:
+    id: "leg_dest"
+- inputText: "BLR"
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
+      - waitForAnimationToEnd:
+          timeout: 10000
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - pressKey: Enter
+- tapOn:
+    id: "leg_dep_wall"
+- inputText: "2027-12-27T14:05"
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
+      - waitForAnimationToEnd:
+          timeout: 10000
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - pressKey: Enter
+- tapOn:
+    id: "leg_arr_wall"
+- inputText: "2027-12-28T22:35"
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
+      - waitForAnimationToEnd:
+          timeout: 10000
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - pressKey: Enter
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - scrollUntilVisible:
+          element:
+            id: "leg_save"
+          direction: DOWN
+          timeout: 30000
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - swipe:
+          direction: UP
+      - swipe:
+          direction: UP
+      - swipe:
+          direction: UP
+- tapOn:
+    id: "leg_save"
+- extendedWaitUntil:
+    visible:
+      id: "saved_leg_1"
+    timeout: 30000
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - scrollUntilVisible:
+          element:
+            id: "trip_save"
+          direction: DOWN
+          timeout: 30000
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - swipe:
+          direction: UP
+      - swipe:
+          direction: UP
+      - swipe:
+          direction: UP
+- tapOn:
+    id: "trip_save"
+- extendedWaitUntil:
+    visible:
+      text: "BLR to SFO trip.*"
+    timeout: 30000

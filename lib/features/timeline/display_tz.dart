@@ -17,6 +17,13 @@ enum DisplayTzMode {
   final String dbValue;
   final String label;
 
+  /// Compact label for dense chrome (day headers, captions).
+  String get shortLabel => switch (this) {
+    DisplayTzMode.home => 'Home',
+    DisplayTzMode.destination => 'Destination',
+    DisplayTzMode.auto => 'Auto',
+  };
+
   /// Parses a persisted mode string; unknown values fall back to AUTO.
   static DisplayTzMode fromDbValue(String value) {
     return DisplayTzMode.values.firstWhere(

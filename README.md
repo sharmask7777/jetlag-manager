@@ -183,9 +183,10 @@ Sleep is modeled as a bounded, profile-personalized behavior rather than a zero-
 
 - **pre-commit** — formats staged Dart files at 100 columns, re-stages them, then runs
   `flutter analyze --fatal-infos`.
-- **pre-push** — runs the full `scripts/check.sh`, then the top-level Maestro smoke flow
-  when a device or emulator is attached (`.maestro/ios/` variants are excluded: scripts run
-  the Android appId). Skip the device leg deliberately with
+- **pre-push** — runs the full `scripts/check.sh`, then the Maestro smoke flows matching
+  the attached platform when a device or emulator is attached: `.maestro/*.yaml` (Android
+  appId) for a connected Android device, `.maestro/ios/*.yaml` (iOS bundle id) for a booted
+  iOS simulator. Skip the device leg deliberately with
   `JETLAG_SKIP_MAESTRO=1 git push` (CI still runs it).
 
 Emergency bypass: `git commit --no-verify` / `git push --no-verify` (CI still enforces).
@@ -335,8 +336,8 @@ Two device layers sit on top of the host unit/widget suites:
   `build/notification-evidence/`.
 
 Scripts wrap both: `scripts/e2e_android.sh` / `scripts/e2e_ios.sh` with
-`E2E_SUITE=smoke|full|all` and `E2E_INTEGRATION=0|1`; artifacts (JUnit +
-Maestro output) land in `build/e2e/`.
+`E2E_SUITE=smoke|full|all` (iOS also accepts `visual`) and `E2E_INTEGRATION=0|1`;
+artifacts (JUnit + Maestro output) land in `build/e2e/`.
 
 Finder note (verified on device): in `integration_test`,
 `find.bySemanticsLabel(id)` does **not** match `Semantics(identifier:)` ids
