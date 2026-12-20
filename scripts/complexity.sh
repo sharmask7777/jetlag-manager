@@ -51,7 +51,9 @@ if violations:
 ' "${MAX_ENGINE_COMPLEXITY:-10}"
 fi
 
-exec dart run tool/complexity_check.dart \
-  --max="${MAX_COMPLEXITY:-15}" \
-  --max-engine="${MAX_ENGINE_COMPLEXITY:-10}" \
-  --paths="${PATHS}"
+if command -v dart >/dev/null 2>&1; then
+  exec dart run tool/complexity_check.dart \
+    --max="${MAX_COMPLEXITY:-15}" \
+    --max-engine="${MAX_ENGINE_COMPLEXITY:-10}" \
+    --paths="${PATHS}"
+fi

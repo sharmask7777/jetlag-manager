@@ -73,7 +73,6 @@ fn proof_clinical_gates_completeness() {
         use_caffeine: true,
         use_naps: true,
         use_pre_travel: true,
-        eyewear_mode: EyewearMode::Sunglasses,
     })
     .expect("valid profile");
 
@@ -106,32 +105,26 @@ fn proof_caffeine_rolling_cap_exact_24h_boundary_and_nan() {
     kani::assume(delta == DAY_MS || delta == DAY_MS - 1);
     let t2 = t1 + delta;
 
-    let d1 = ActionBlock::new(
+    let mut d1 = ActionBlock::new(
         t1,
         t1,
         ActionType::CaffeineOk,
-        2,
-        ContextEnv::GroundAwake,
-        None,
-        None,
-        Some(150.0),
-        Some(150.0),
-        None,
+        ContextEnv::GroundDay,
+        "caffeine_ok",
     )
     .expect("valid block");
-    let d2 = ActionBlock::new(
+    d1.dose_mg_min = Some(150.0);
+    d1.dose_mg_max = Some(150.0);
+    let mut d2 = ActionBlock::new(
         t2,
         t2,
         ActionType::CaffeineOk,
-        2,
-        ContextEnv::GroundAwake,
-        None,
-        None,
-        Some(150.0),
-        Some(150.0),
-        None,
+        ContextEnv::GroundDay,
+        "caffeine_ok",
     )
     .expect("valid block");
+    d2.dose_mg_min = Some(150.0);
+    d2.dose_mg_max = Some(150.0);
     let policy = CaffeineCapPolicy {
         fallback_dose_mg: 100.0,
         count_zero_duration_markers: true,
@@ -249,13 +242,8 @@ fn proof_validator_rejects_contraindicated_melatonin() {
         1_700_000_000_000,
         1_700_000_000_000,
         ActionType::Melatonin,
-        2,
-        ContextEnv::GroundAwake,
-        None,
-        None,
-        Some(3.0),
-        Some(3.0),
-        None,
+        ContextEnv::GroundDay,
+        "melatonin",
     )
     .expect("valid block");
     let gates = ClinicalGateResult {

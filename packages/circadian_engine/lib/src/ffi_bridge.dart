@@ -211,9 +211,11 @@ Future<Map<String, dynamic>> computeTripPlanOfflineFfi(SolverInput input) {
 }
 
 Map<String, dynamic> _actionBlockToJson(ActionBlock b) => {
-  'actionType': b.type.dbValue,
+  'type': b.type.dbValue,
   'startUtcMs': b.startUtcMs,
   'endUtcMs': b.endUtcMs,
+  'contextEnv': b.contextEnv.dbValue,
+  'guidanceCode': b.guidanceCode,
   'priority': b.priority,
   'doseMgMin': b.doseMgMin,
   'doseMgMax': b.doseMgMax,
