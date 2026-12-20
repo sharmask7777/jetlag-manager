@@ -76,6 +76,30 @@ impl TripSegment {
 /// # Errors
 ///
 /// Returns [`EngineError::InvalidArgument`] if `legs` is empty.
+/// Returns `true` when the layover between `prev_arr_ms` and `next_dep_ms`
+/// exceeds `SEGMENT_SPLIT_LAYOVER_MS` and should start a new [`TripSegment`].
+#[must_use]
+pub const fn should_split_segment_at_layover_core(prev_arr_ms: i64, next_dep_ms: i64) -> bool {
+    next_dep_ms.saturating_sub(prev_arr_ms) > SEGMENT_SPLIT_LAYOVER_MS
+}
+
+/// Maps segment index and total count to [`SegmentType`].
+#[must_use]
+pub const fn segment_type_for_core(index: usize, count: usize) -> SegmentType {
+    if count <= 1 || index == 0 {
+        SegmentType::Outbound
+    } else if index == count.saturating_sub(1) {
+        SegmentType::Homebound
+    } else {
+        SegmentType::Stopover
+    }
+}
+
+/// Splits a chronologically sorted list of flight legs into [`TripSegment`]s.
+///
+/// # Errors
+///
+/// Returns [`EngineError::InvalidArgument`] if `legs` is empty.
 pub fn split_trip_segments(legs: &[FlightLegUtc]) -> Result<Vec<TripSegment>, EngineError> {
     let Some(first) = legs.first() else {
         return Err(EngineError::InvalidArgument);
@@ -84,8 +108,7 @@ pub fn split_trip_segments(legs: &[FlightLegUtc]) -> Result<Vec<TripSegment>, En
     let mut current = vec![first.clone()];
     for pair in legs.windows(2) {
         if let [prev, next] = pair {
-            let layover_ms = next.dep_utc_ms.saturating_sub(prev.arr_utc_ms);
-            if layover_ms > SEGMENT_SPLIT_LAYOVER_MS {
+            if should_split_segment_at_layover_core(prev.arr_utc_ms, next.dep_utc_ms) {
                 runs.push(current);
                 current = Vec::new();
             }
@@ -99,21 +122,10 @@ pub fn split_trip_segments(legs: &[FlightLegUtc]) -> Result<Vec<TripSegment>, En
         .enumerate()
         .map(|(index, seg_legs)| TripSegment {
             index,
-            segment_type: segment_type_for(index, count),
+            segment_type: segment_type_for_core(index, count),
             legs: seg_legs,
         })
         .collect())
-}
-
-/// Maps segment index and total count to [`SegmentType`].
-const fn segment_type_for(index: usize, count: usize) -> SegmentType {
-    if count <= 1 || index == 0 {
-        SegmentType::Outbound
-    } else if index == count.saturating_sub(1) {
-        SegmentType::Homebound
-    } else {
-        SegmentType::Stopover
-    }
 }
 
 /// Signed shortest-path phase shift (radians) that takes a clock entrained

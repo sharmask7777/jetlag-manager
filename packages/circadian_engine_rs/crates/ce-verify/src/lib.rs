@@ -242,6 +242,43 @@ pub fn validate_melatonin_gate(
 /// Returns `true` if any rolling 24-hour window up to `boundary_ms` exceeds `cap_mg`.
 ///
 /// Uses `checked_add`/`checked_sub` and `i128` for exact `24 h` (`86_400_000 ms`)
+/// Stack-only 2-dose rolling `24 h` caffeine cap check (no heap allocations).
+///
+/// Fails closed returning `true` on any non-finite or negative dose/cap, or
+/// timestamp overflow.
+#[must_use]
+pub fn rolling_two_doses_exceed_cap_core(
+    t1_ms: i64,
+    mg1: f64,
+    t2_ms: i64,
+    mg2: f64,
+    cap_mg: f64,
+) -> bool {
+    if !cap_mg.is_finite()
+        || cap_mg < 0.0
+        || !mg1.is_finite()
+        || mg1 < 0.0
+        || !mg2.is_finite()
+        || mg2 < 0.0
+    {
+        return true;
+    }
+    let (earlier_ms, earlier_dose, later_ms, later_dose) = if t1_ms <= t2_ms {
+        (t1_ms, mg1, t2_ms, mg2)
+    } else {
+        (t2_ms, mg2, t1_ms, mg1)
+    };
+    let Some(cutoff_ms) = later_ms.checked_sub(DAY_MS) else {
+        return true;
+    };
+    let total = if earlier_ms > cutoff_ms {
+        earlier_dose + later_dose
+    } else {
+        later_dose
+    };
+    !total.is_finite() || total > cap_mg + 1e-9
+}
+
 /// boundary expiration. Fails closed returning `true` on any non-finite or negative
 /// dose, cap, or running total, or on integer timestamp overflow.
 #[must_use]

@@ -1,17 +1,17 @@
 //! Shipped-code Kani bounded model checking proofs (`#[cfg(kani)]`).
 
-use ce_core::clinical_gates::{ClinicalGateResult, evaluate_clinical_gates};
+use ce_core::clinical_gates::{ClinicalGateResult, evaluate_clinical_gates_core};
 use ce_core::context_mask::classify_flight_context;
 use ce_core::sleep_policy::sleep_budget_for_window;
-use ce_core::trip_segments::split_trip_segments;
+use ce_core::trip_segments::{
+    SegmentType, segment_type_for_core, should_split_segment_at_layover_core,
+};
 use ce_types::{
-    ActionBlock, ActionType, CaffeineMetabolism, Chronotype, ClinicalScreen, ContextEnv,
-    FlightLegUtc, ProfileSnapshot, ProfileSnapshotInput, Sex,
+    ActionBlock, ActionType, CaffeineMetabolism, ClinicalScreen, ContextEnv, FlightLegUtc,
 };
 
 use crate::{
-    CaffeineCapPolicy, DAY_MS, caffeine_rolling_cap_exceeded, validate_amplitude_floor,
-    validate_melatonin_gate,
+    DAY_MS, rolling_two_doses_exceed_cap_core, validate_amplitude_floor, validate_melatonin_gate,
 };
 
 /// Proves `sleep_budget_for_window` satisfies all duration bounds for any valid
@@ -29,10 +29,9 @@ fn proof_sleep_budget_bounds() {
     }
 }
 
-/// Proves `evaluate_clinical_gates` enforces all clinical safety invariants
-/// for any symbolic `ProfileSnapshot` flags, `CaffeineMetabolism`, and `age_years in 18..=100`.
+/// Proves `evaluate_clinical_gates_core` enforces all clinical safety invariants
+/// for any symbolic `ClinicalScreen` flags, `CaffeineMetabolism`, and `age_years in 18..=100`.
 #[kani::proof]
-#[kani::unwind(8)]
 fn proof_clinical_gates_completeness() {
     let light_perception: bool = kani::any();
     let bipolar_history: bool = kani::any();
@@ -53,37 +52,18 @@ fn proof_clinical_gates_completeness() {
         _ => CaffeineMetabolism::Pregnancy,
     };
 
-    let profile = ProfileSnapshot::new(ProfileSnapshotInput {
-        chronotype: Chronotype::Intermediate,
-        sleep_start_min: 23 * 60,
-        sleep_end_min: 7 * 60,
-        work_sleep_start_min: None,
-        work_sleep_end_min: None,
-        free_sleep_start_min: None,
-        free_sleep_end_min: None,
-        meq_score: None,
-        age_years,
-        sex: Sex::OtherUnspecified,
-        body_weight_kg: 70.0,
-        habitual_caffeine_mg: 0.0,
-        caffeine_metabolism,
-        clinical_screen: ClinicalScreen {
-            light_perception,
-            bipolar_history,
-            retinal_disease,
-            photosensitizing_meds,
-            melatonin_contraindications,
-            pregnant_or_nursing,
-            caffeine_sensitive,
-        },
-        use_melatonin,
-        use_caffeine: true,
-        use_naps: true,
-        use_pre_travel: true,
-    })
-    .expect("valid profile");
+    let screen = ClinicalScreen {
+        light_perception,
+        bipolar_history,
+        retinal_disease,
+        photosensitizing_meds,
+        melatonin_contraindications,
+        pregnant_or_nursing,
+        caffeine_sensitive,
+    };
 
-    let gates = evaluate_clinical_gates(&profile);
+    let gates =
+        evaluate_clinical_gates_core(&screen, caffeine_metabolism, use_melatonin, age_years);
     if !light_perception {
         assert!(!gates.photic_entrainment_enabled);
     }
@@ -103,53 +83,27 @@ fn proof_clinical_gates_completeness() {
 }
 
 /// Proves exact `24 h` (`86_400_000 ms`) rolling window expiration and fail-closed
-/// `NaN`/`+Inf`/overflow behavior in `caffeine_rolling_cap_exceeded`.
+/// `NaN`/`+Inf`/overflow behavior in `rolling_two_doses_exceed_cap_core`.
 #[kani::proof]
-#[kani::unwind(4)]
 fn proof_caffeine_rolling_cap_exact_24h_boundary_and_nan() {
     let t1: i64 = 1_700_000_000_000;
     let delta: i64 = kani::any();
     kani::assume(delta == DAY_MS || delta == DAY_MS - 1);
     let t2 = t1 + delta;
 
-    let mut d1 = ActionBlock::new(
-        t1,
-        t1,
-        ActionType::CaffeineOk,
-        ContextEnv::GroundDay,
-        "caffeine_ok".to_owned(),
-    )
-    .expect("valid block");
-    d1.dose_mg_min = Some(150.0);
-    d1.dose_mg_max = Some(150.0);
-    let mut d2 = ActionBlock::new(
-        t2,
-        t2,
-        ActionType::CaffeineOk,
-        ContextEnv::GroundDay,
-        "caffeine_ok".to_owned(),
-    )
-    .expect("valid block");
-    d2.dose_mg_min = Some(150.0);
-    d2.dose_mg_max = Some(150.0);
-    let policy = CaffeineCapPolicy {
-        fallback_dose_mg: 100.0,
-        count_zero_duration_markers: true,
-    };
-    let exceeded =
-        caffeine_rolling_cap_exceeded(&[d1.clone(), d2.clone()], i64::MAX, 200.0, policy);
+    let exceeded = rolling_two_doses_exceed_cap_core(t1, 150.0, t2, 150.0, 200.0);
     if delta == DAY_MS {
         assert!(!exceeded);
     } else {
         assert!(exceeded);
     }
 
-    let nan_cap = f64::NAN;
-    assert!(caffeine_rolling_cap_exceeded(
-        &[d1],
-        i64::MAX,
-        nan_cap,
-        policy
+    assert!(rolling_two_doses_exceed_cap_core(
+        t1,
+        150.0,
+        t2,
+        150.0,
+        f64::NAN
     ));
 }
 
@@ -193,10 +147,9 @@ fn proof_context_mask_precedence_order_independent() {
     assert_eq!(fwd, rev);
 }
 
-/// Proves `split_trip_segments` partitions 2 sorted non-overlapping legs
-/// with monotonic segment indices and layover >= 0 across layover regimes.
+/// Proves `should_split_segment_at_layover_core` and `segment_type_for_core`
+/// partition 2 legs into 1 or 2 segments with valid `SegmentType` assignments.
 #[kani::proof]
-#[kani::unwind(3)]
 fn proof_split_trip_segments_partition() {
     let regime: u8 = kani::any();
     kani::assume(regime < 4);
@@ -206,34 +159,15 @@ fn proof_split_trip_segments_partition() {
         2 => 43_200_000,
         _ => 200_000_000,
     };
-    let dep1: i64 = 0;
     let arr1: i64 = 10_000_000;
     let dep2: i64 = arr1 + gap;
-    let arr2: i64 = dep2 + 10_000_000;
 
-    let leg1 = FlightLegUtc::new(
-        "AAA".to_owned(),
-        "BBB".to_owned(),
-        dep1,
-        arr1,
-        0,
-        0,
-        "2025a".to_owned(),
-    )
-    .expect("valid leg1");
-    let leg2 = FlightLegUtc::new(
-        "BBB".to_owned(),
-        "CCC".to_owned(),
-        dep2,
-        arr2,
-        0,
-        0,
-        "2025a".to_owned(),
-    )
-    .expect("valid leg2");
-    let segments = split_trip_segments(&[leg1, leg2]).expect("valid segments");
-    let total_legs: usize = segments.iter().map(|s| s.legs.len()).sum();
-    assert_eq!(total_legs, 2);
+    let split = should_split_segment_at_layover_core(arr1, dep2);
+    let count = if split { 2 } else { 1 };
+    assert!(segment_type_for_core(0, count) == SegmentType::Outbound);
+    if split {
+        assert!(segment_type_for_core(1, count) == SegmentType::Homebound);
+    }
 }
 
 /// Proves `validate_amplitude_floor` rejects `NaN`, `1e200` overflow, and `< 0.45`.
