@@ -39,22 +39,17 @@ Future<void> main(List<String> args) async {
     }
 
     final packageRoot = Directory.fromUri(input.packageRoot);
-    final rustRoot = Directory.fromUri(
-      packageRoot.uri.resolve('../circadian_engine_rs/'),
-    );
+    final rustRoot = Directory.fromUri(packageRoot.uri.resolve('../circadian_engine_rs/'));
     if (!rustRoot.existsSync()) {
       throw StateError('Missing Rust workspace at ${rustRoot.path}');
     }
 
     _registerRustDependencies(rustRoot, output);
 
-    final cargoTargetDir = Directory.fromUri(
-      input.outputDirectoryShared.resolve('cargo_target/'),
-    )..createSync(recursive: true);
+    final cargoTargetDir = Directory.fromUri(input.outputDirectoryShared.resolve('cargo_target/'))
+      ..createSync(recursive: true);
 
-    final env = <String, String>{
-      'CARGO_TARGET_DIR': cargoTargetDir.path,
-    };
+    final env = <String, String>{'CARGO_TARGET_DIR': cargoTargetDir.path};
 
     if (targetOs == OS.android) {
       final cCompiler = codeConfig.cCompiler;
@@ -71,14 +66,7 @@ Future<void> main(List<String> args) async {
 
     final result = await Process.run(
       'cargo',
-      [
-        'build',
-        '--release',
-        '-p',
-        'ce-ffi',
-        '--target',
-        rustTarget,
-      ],
+      ['build', '--release', '-p', 'ce-ffi', '--target', rustTarget],
       workingDirectory: rustRoot.path,
       environment: env,
     );
@@ -92,9 +80,7 @@ Future<void> main(List<String> args) async {
       );
     }
 
-    final builtLib = File.fromUri(
-      cargoTargetDir.uri.resolve('$rustTarget/release/$dylibName'),
-    );
+    final builtLib = File.fromUri(cargoTargetDir.uri.resolve('$rustTarget/release/$dylibName'));
     if (!builtLib.existsSync()) {
       throw StateError('Expected built library at ${builtLib.path}');
     }
@@ -118,18 +104,14 @@ String _resolveRustTarget(OS os, Architecture arch, IOSSdk? iosSdk) {
     return 'aarch64-apple-darwin';
   }
   if (os == OS.iOS && arch == Architecture.arm64) {
-    return iosSdk == IOSSdk.iPhoneSimulator
-        ? 'aarch64-apple-ios-sim'
-        : 'aarch64-apple-ios';
+    return iosSdk == IOSSdk.iPhoneSimulator ? 'aarch64-apple-ios-sim' : 'aarch64-apple-ios';
   }
   if (os == OS.android) {
     if (arch == Architecture.arm64) return 'aarch64-linux-android';
     if (arch == Architecture.arm) return 'armv7-linux-androideabi';
     if (arch == Architecture.x64) return 'x86_64-linux-android';
   }
-  throw UnsupportedError(
-    'Unsupported target: os=${os.name}, arch=${arch.name}, iosSdk=$iosSdk',
-  );
+  throw UnsupportedError('Unsupported target: os=${os.name}, arch=${arch.name}, iosSdk=$iosSdk');
 }
 
 String _dylibFileName(OS os) {
