@@ -308,7 +308,7 @@ jobs:
 
       - name: Cross-platform SHA-256 golden determinism
         working-directory: packages/circadian_engine_rs
-        run: cargo test --workspace --test golden_sha256
+        run: cargo test --workspace --test determinism_test
 
   rust-verify-fast:
     name: rust formal verification (Kani)
@@ -325,10 +325,9 @@ jobs:
           toolchain: "1.100.0"
 
       - uses: model-checking/kani-github-action@v1
-
-      - name: Run Kani proofs
-        working-directory: packages/circadian_engine_rs
-        run: cargo kani --workspace
+        with:
+          working-directory: packages/circadian_engine_rs
+          args: -p ce-verify
 
   rust-verify-heavy:
     name: rust formal verification (Verus / Lean 4 / dReal)

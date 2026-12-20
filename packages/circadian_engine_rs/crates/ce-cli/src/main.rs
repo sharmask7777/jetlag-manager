@@ -152,41 +152,17 @@ fn cmd_stream_json(with_trace: bool) -> ExitCode {
     let stdin = io::stdin();
     let mut stdout = io::stdout().lock();
     for line_res in stdin.lock().lines() {
-        let line = match line_res {
-            Ok(l) => l,
-            Err(e) => {
-                eprintln!("stdin read error: {e}");
-                return ExitCode::FAILURE;
-            }
+        let Ok(line) = line_res else {
+            eprintln!("stdin read error");
+            return ExitCode::FAILURE;
         };
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
         }
-        let input: SolverInput = match serde_json::from_str(trimmed) {
-            Ok(v) => v,
-            Err(e) => {
-                let err_json = serde_json::json!({ "error": format!("parse: {e}") });
-                if writeln!(stdout, "{err_json}").is_err() || stdout.flush().is_err() {
-                    return ExitCode::FAILURE;
-                }
-                continue;
-            }
-        };
-        let out_str = if with_trace {
-            match solve_trip_with_trace(&input) {
-                Ok((_, trace)) => serde_json::to_string(&trace),
-                Err(e) => Ok(serde_json::json!({ "error": format!("{e}") }).to_string()),
-            }
-        } else {
-            match solve_trip(&input) {
-                Ok(res) => serde_json::to_string(res.stitched_plan.as_plan()),
-                Err(e) => Ok(serde_json::json!({ "error": format!("{e}") }).to_string()),
-            }
-        };
-        match out_str {
+        match process_stream_line(trimmed, with_trace) {
             Ok(s) => {
-                if writeln!(stdout, "{s}").is_err() || stdout.flush().is_err() {
+                if !write_line_flush(&mut stdout, &s) {
                     return ExitCode::FAILURE;
                 }
             }
@@ -197,6 +173,30 @@ fn cmd_stream_json(with_trace: bool) -> ExitCode {
         }
     }
     ExitCode::SUCCESS
+}
+
+/// Processes one trimmed NDJSON input line and returns the serialized response.
+fn process_stream_line(trimmed: &str, with_trace: bool) -> Result<String, serde_json::Error> {
+    let input: SolverInput = match serde_json::from_str(trimmed) {
+        Ok(v) => v,
+        Err(e) => return Ok(serde_json::json!({ "error": format!("parse: {e}") }).to_string()),
+    };
+    if with_trace {
+        match solve_trip_with_trace(&input) {
+            Ok((_, trace)) => serde_json::to_string(&trace),
+            Err(e) => Ok(serde_json::json!({ "error": format!("{e}") }).to_string()),
+        }
+    } else {
+        match solve_trip(&input) {
+            Ok(res) => serde_json::to_string(res.stitched_plan.as_plan()),
+            Err(e) => Ok(serde_json::json!({ "error": format!("{e}") }).to_string()),
+        }
+    }
+}
+
+/// Writes a line to `stdout` and flushes immediately.
+fn write_line_flush(stdout: &mut impl Write, line: &str) -> bool {
+    writeln!(stdout, "{line}").is_ok() && stdout.flush().is_ok()
 }
 
 /// Computes `canonical_json_sha256` for all 5 golden fixtures.

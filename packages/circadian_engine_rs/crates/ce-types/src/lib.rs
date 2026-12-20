@@ -439,20 +439,7 @@ impl ProfileSnapshot {
         let free_sleep_end_min =
             validate_minute_of_day(input.free_sleep_end_min.unwrap_or(sleep_end_min))?;
 
-        if let Some(meq) = input.meq_score
-            && !(MIN_MEQ..=MAX_MEQ).contains(&meq)
-        {
-            return Err(EngineError::InvalidArgument);
-        }
-        if !(MIN_AGE_YEARS..=MAX_AGE_YEARS).contains(&input.age_years) {
-            return Err(EngineError::InvalidArgument);
-        }
-        if !input.body_weight_kg.is_finite() || input.body_weight_kg <= 0.0 {
-            return Err(EngineError::InvalidArgument);
-        }
-        if !input.habitual_caffeine_mg.is_finite() || input.habitual_caffeine_mg < 0.0 {
-            return Err(EngineError::InvalidArgument);
-        }
+        validate_profile_scalars(&input)?;
 
         Ok(Self {
             sleep_start_min,
@@ -475,6 +462,25 @@ impl ProfileSnapshot {
             clinical_screen: input.clinical_screen,
         })
     }
+}
+
+/// Validates non-minute scalar fields on `ProfileSnapshotInput`.
+fn validate_profile_scalars(input: &ProfileSnapshotInput) -> Result<(), EngineError> {
+    if let Some(meq) = input.meq_score
+        && !(MIN_MEQ..=MAX_MEQ).contains(&meq)
+    {
+        return Err(EngineError::InvalidArgument);
+    }
+    if !(MIN_AGE_YEARS..=MAX_AGE_YEARS).contains(&input.age_years) {
+        return Err(EngineError::InvalidArgument);
+    }
+    if !input.body_weight_kg.is_finite() || input.body_weight_kg <= 0.0 {
+        return Err(EngineError::InvalidArgument);
+    }
+    if !input.habitual_caffeine_mg.is_finite() || input.habitual_caffeine_mg < 0.0 {
+        return Err(EngineError::InvalidArgument);
+    }
+    Ok(())
 }
 
 /// One flight leg with authoritative UTC instants (spec §3.2 `flight_legs`).
@@ -1103,54 +1109,69 @@ impl CanonicalValue {
             Self::Uint(n) => write!(out, "{n}")?,
             Self::Float(f) => write!(out, "{f:?}")?,
             Self::Str(s) => write_escaped_str(s, out)?,
-            Self::Array(items) => {
-                out.push('[');
-                for (idx, item) in items.iter().enumerate() {
-                    if idx > 0 {
-                        out.push(',');
-                    }
-                    item.write_json(out)?;
-                }
-                out.push(']');
-            }
-            Self::Object(map) => {
-                out.push('{');
-                for (idx, (k, v)) in map.iter().enumerate() {
-                    if idx > 0 {
-                        out.push(',');
-                    }
-                    write_escaped_str(k, out)?;
-                    out.push(':');
-                    v.write_json(out)?;
-                }
-                out.push('}');
-            }
+            Self::Array(items) => write_json_array(items, out)?,
+            Self::Object(map) => write_json_object(map, out)?,
         }
         Ok(())
     }
 }
 
+/// Appends a canonical JSON array to `out`.
+fn write_json_array(items: &[CanonicalValue], out: &mut String) -> fmt::Result {
+    out.push('[');
+    for (idx, item) in items.iter().enumerate() {
+        if idx > 0 {
+            out.push(',');
+        }
+        item.write_json(out)?;
+    }
+    out.push(']');
+    Ok(())
+}
+
+/// Appends a canonical JSON object to `out`.
+fn write_json_object(map: &BTreeMap<String, CanonicalValue>, out: &mut String) -> fmt::Result {
+    out.push('{');
+    for (idx, (k, v)) in map.iter().enumerate() {
+        if idx > 0 {
+            out.push(',');
+        }
+        write_escaped_str(k, out)?;
+        out.push(':');
+        v.write_json(out)?;
+    }
+    out.push('}');
+    Ok(())
+}
+
 /// Writes a JSON-escaped string to `out`.
 fn write_escaped_str(s: &str, out: &mut String) -> fmt::Result {
-    use fmt::Write as _;
     out.push('"');
     for ch in s.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\x08' => out.push_str("\\b"),
-            '\x0c' => out.push_str("\\f"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if c.is_control() => {
-                let code = u32::from(c);
-                write!(out, "\\u{code:04x}")?;
-            }
-            c => out.push(c),
-        }
+        write_escaped_char(ch, out)?;
     }
     out.push('"');
+    Ok(())
+}
+
+/// Appends a single JSON-escaped character to `out`.
+fn write_escaped_char(ch: char, out: &mut String) -> fmt::Result {
+    use fmt::Write as _;
+    let escaped = match ch {
+        '"' => "\\\"",
+        '\\' => "\\\\",
+        '\x08' => "\\b",
+        '\x0c' => "\\f",
+        '\n' => "\\n",
+        '\r' => "\\r",
+        '\t' => "\\t",
+        c if c.is_control() => return write!(out, "\\u{:04x}", u32::from(c)),
+        c => {
+            out.push(c);
+            return Ok(());
+        }
+    };
+    out.push_str(escaped);
     Ok(())
 }
 

@@ -320,25 +320,22 @@ pub fn current_profile_clinical_warning_codes(
     let screen = &profile.clinical_screen;
     let pregnant_or_nursing =
         screen.pregnant_or_nursing || profile.caffeine_metabolism == CaffeineMetabolism::Pregnancy;
-    let mut warnings = Vec::new();
-    if !screen.light_perception {
-        warnings.push("NON_24_SPECIALIST_REFERRAL");
-    }
-    if screen.bipolar_history {
-        warnings.push("BIPOLAR_PHASE_ADVANCE_CAUTION");
-    }
-    if screen.retinal_disease || screen.photosensitizing_meds {
-        warnings.push("OCULAR_PHOTOSENSITIVITY_LUX_CAP");
-    }
-    if (screen.melatonin_contraindications || pregnant_or_nursing)
-        && (include_unconditional_melatonin || profile.use_melatonin)
-    {
-        warnings.push("MELATONIN_CONTRAINDICATED");
-    }
-    if profile.age_years >= 60 {
-        warnings.push("AGE_60_PLUS_CAUTION");
-    }
-    warnings
+    let melatonin_contra = (screen.melatonin_contraindications || pregnant_or_nursing)
+        && (include_unconditional_melatonin || profile.use_melatonin);
+    let checks = [
+        (!screen.light_perception, "NON_24_SPECIALIST_REFERRAL"),
+        (screen.bipolar_history, "BIPOLAR_PHASE_ADVANCE_CAUTION"),
+        (
+            screen.retinal_disease || screen.photosensitizing_meds,
+            "OCULAR_PHOTOSENSITIVITY_LUX_CAP",
+        ),
+        (melatonin_contra, "MELATONIN_CONTRAINDICATED"),
+        (profile.age_years >= 60, "AGE_60_PLUS_CAUTION"),
+    ];
+    checks
+        .into_iter()
+        .filter_map(|(cond, code)| cond.then_some(code))
+        .collect()
 }
 
 /// Validates `plan` against `input` and returns a [`CertifiedPlan`].
@@ -401,18 +398,33 @@ fn validate_plan_result_for_mode(
     primaries.sort_by_key(|b| b.start_utc_ms);
     let overlays: Vec<&ActionBlock> = plan.blocks.iter().filter(|b| b.priority == 2).collect();
     validate_primary_tiling(&primaries, &ctx)?;
-    let mut slot_actions = Vec::new();
-    for block in &primaries {
-        validate_primary_block(block, &ctx, &mut slot_actions)?;
-    }
+    let slot_actions = collect_slot_actions(&primaries, &ctx)?;
     validate_sleep_caps(&slot_actions, &ctx)?;
     validate_nap_tiers(&primaries)?;
-    for cp in &plan.checkpoints {
-        validate_amplitude_floor(cp.state.x, cp.state.xc)?;
-    }
+    validate_checkpoints(&plan.checkpoints)?;
     validate_overlays(&overlays, &slot_actions, &ctx, plan.strategy)?;
     let gates = evaluate_clinical_gates(&ctx.input.profile);
     validate_clinical_invariants(plan, ctx.input, &gates)
+}
+
+/// Validates each primary block and collects per-slot actions.
+fn collect_slot_actions(
+    primaries: &[&ActionBlock],
+    ctx: &PlanValidationContext<'_>,
+) -> Result<Vec<ActionType>, EngineError> {
+    let mut slot_actions = Vec::new();
+    for block in primaries {
+        validate_primary_block(block, ctx, &mut slot_actions)?;
+    }
+    Ok(slot_actions)
+}
+
+/// Validates the oscillator amplitude floor on every checkpoint.
+fn validate_checkpoints(checkpoints: &[StateCheckpoint]) -> Result<(), EngineError> {
+    for cp in checkpoints {
+        validate_amplitude_floor(cp.state.x, cp.state.xc)?;
+    }
+    Ok(())
 }
 
 /// Validates that every block has priority `1` (primary) or `2` (overlay).

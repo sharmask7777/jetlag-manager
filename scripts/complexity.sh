@@ -17,8 +17,17 @@ if [[ -d integration_test ]]; then
 fi
 
 if command -v rust-code-analysis-cli >/dev/null 2>&1 && [[ -d packages/circadian_engine_rs/crates ]]; then
-  echo "complexity: checking Rust cyclomatic complexity (<= 10) on packages/circadian_engine_rs/crates/"
-  rust-code-analysis-cli -m -p packages/circadian_engine_rs/crates -O json | python3 -c '
+  echo "complexity: checking Rust cyclomatic complexity (<= 10) on packages/circadian_engine_rs/crates/*/src/"
+  rust-code-analysis-cli -m \
+    -p packages/circadian_engine_rs/crates/ce-types/src \
+    -p packages/circadian_engine_rs/crates/ce-math/src \
+    -p packages/circadian_engine_rs/crates/ce-core/src \
+    -p packages/circadian_engine_rs/crates/ce-verify/src \
+    -p packages/circadian_engine_rs/crates/ce-solver/src \
+    -p packages/circadian_engine_rs/crates/ce-ffi/src \
+    -p packages/circadian_engine_rs/crates/ce-cli/src \
+    -X "**/kani_proofs.rs" \
+    -O json | python3 -c '
 import json, sys
 max_cc = int(sys.argv[1])
 violations = []

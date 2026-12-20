@@ -168,31 +168,60 @@ impl SleepCaffeine {
         body_weight_kg: f64,
         fraction: f64,
     ) -> Result<f64, EngineError> {
-        if !dose_mg.is_finite()
-            || dose_mg <= 0.0
-            || !fraction.is_finite()
-            || fraction <= 0.0
-            || fraction >= 1.0
-        {
-            return Err(EngineError::InvalidArgument);
-        }
+        Self::validate_residual_inputs(dose_mg, fraction)?;
         let peak = Self::single_dose_peak_mg_l(dose_mg, metabolism, body_weight_kg)?;
         if peak <= 0.0 {
             return Err(EngineError::InvalidArgument);
         }
         let target = fraction * peak;
         let low = Self::single_dose_peak_time_h(metabolism);
+        let hi = Self::find_residual_upper_bound(dose_mg, metabolism, body_weight_kg, low, target)?;
+        Self::bisect_residual_time(dose_mg, metabolism, body_weight_kg, low, hi, target)
+    }
+
+    /// Validates dose and residual fraction inputs.
+    fn validate_residual_inputs(dose_mg: f64, fraction: f64) -> Result<(), EngineError> {
+        if !dose_mg.is_finite() || dose_mg <= 0.0 {
+            return Err(EngineError::InvalidArgument);
+        }
+        if !fraction.is_finite() || !(0.0..1.0).contains(&fraction) || fraction == 0.0 {
+            return Err(EngineError::InvalidArgument);
+        }
+        Ok(())
+    }
+
+    /// Finds an upper time bound where residual caffeine drops below `target`.
+    fn find_residual_upper_bound(
+        dose_mg: f64,
+        metabolism: CaffeineMetabolism,
+        body_weight_kg: f64,
+        low: f64,
+        target: f64,
+    ) -> Result<f64, EngineError> {
         let mut offset = 1.0;
-        while Self::residual_at(dose_mg, low + offset, metabolism, body_weight_kg)? > target {
+        loop {
+            if Self::residual_at(dose_mg, low + offset, metabolism, body_weight_kg)? <= target {
+                break;
+            }
             offset *= 2.0;
             if offset > Self::MAX_RESIDUAL_SEARCH_H {
                 return Err(EngineError::InvalidArgument);
             }
         }
-        let mut lo = low;
-        let mut hi = low + offset;
+        Ok(low + offset)
+    }
+
+    /// Bisects `[lo, hi]` to locate the residual fraction crossing time.
+    fn bisect_residual_time(
+        dose_mg: f64,
+        metabolism: CaffeineMetabolism,
+        body_weight_kg: f64,
+        mut lo: f64,
+        mut hi: f64,
+        target: f64,
+    ) -> Result<f64, EngineError> {
         for _ in 0..60 {
-            let mid = (lo + hi) / 2.0;
+            let mid = f64::midpoint(lo, hi);
             let residual = Self::residual_at(dose_mg, mid, metabolism, body_weight_kg)?;
             if residual > target {
                 lo = mid;

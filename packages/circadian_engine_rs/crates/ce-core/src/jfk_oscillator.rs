@@ -81,16 +81,10 @@ impl CircadianOscillator {
         eta_lens: f64,
         kappa_spec: f64,
     ) -> Result<f64, EngineError> {
-        if !ambient_lux.is_finite()
-            || !eta_age.is_finite()
-            || !eta_lens.is_finite()
-            || !kappa_spec.is_finite()
-            || eta_age < 0.0
-            || eta_lens < 0.0
-            || kappa_spec < 0.0
-        {
+        if !ambient_lux.is_finite() {
             return Err(EngineError::InvalidArgument);
         }
+        validate_non_negative_finite(&[eta_age, eta_lens, kappa_spec])?;
         if ambient_lux <= 0.0 {
             return Ok(0.0);
         }
@@ -181,29 +175,34 @@ impl CircadianOscillator {
         melatonin_effect: f64,
         asleep: Option<bool>,
     ) -> Result<EngineState, EngineError> {
-        if !self.tau_xh.is_finite()
-            || self.tau_xh <= 0.0
-            || !effective_lux.is_finite()
-            || effective_lux < 0.0
-            || !melatonin_effect.is_finite()
-            || !dt_h.is_finite()
-            || dt_h < 0.0
-            || dt_h > 0.25
-        {
-            return Err(EngineError::InvalidArgument);
-        }
+        self.validate_step_args(effective_lux, dt_h, melatonin_effect)?;
         let mut current = *state;
         let mut remaining = dt_h;
         while remaining > 1e-12 {
-            let h = if remaining < Self::INTEGRATION_STEP_H {
-                remaining
-            } else {
-                Self::INTEGRATION_STEP_H
-            };
+            let h = remaining.min(Self::INTEGRATION_STEP_H);
             current = self.step_sub(&current, effective_lux, h, melatonin_effect, asleep)?;
             remaining -= h;
         }
         Ok(current)
+    }
+
+    /// Validates `step` arguments.
+    fn validate_step_args(
+        self,
+        effective_lux: f64,
+        dt_h: f64,
+        melatonin_effect: f64,
+    ) -> Result<(), EngineError> {
+        if !self.tau_xh.is_finite() || self.tau_xh <= 0.0 || !melatonin_effect.is_finite() {
+            return Err(EngineError::InvalidArgument);
+        }
+        if !effective_lux.is_finite() || effective_lux < 0.0 {
+            return Err(EngineError::InvalidArgument);
+        }
+        if !dt_h.is_finite() || !(0.0..=0.25).contains(&dt_h) {
+            return Err(EngineError::InvalidArgument);
+        }
+        Ok(())
     }
 
     /// Executes a single RK4 sub-step of size `h <= 0.05` h.
@@ -268,4 +267,14 @@ impl CircadianOscillator {
             * (Self::Q * b * xc - (freq + Self::K * b) * x + Self::MELATONIN_XC_GAIN * m);
         OscillatorDerivative { dx, dxc }
     }
+}
+
+/// Validates that every value in `vals` is finite and non-negative.
+fn validate_non_negative_finite(vals: &[f64]) -> Result<(), EngineError> {
+    for &v in vals {
+        if !v.is_finite() || v < 0.0 {
+            return Err(EngineError::InvalidArgument);
+        }
+    }
+    Ok(())
 }
