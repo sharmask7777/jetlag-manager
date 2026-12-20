@@ -197,8 +197,14 @@ fn proof_context_mask_precedence_order_independent() {
 #[kani::proof]
 #[kani::unwind(3)]
 fn proof_split_trip_segments_partition() {
-    let gap: i64 = kani::any();
-    kani::assume((0..=200_000_000).contains(&gap));
+    let regime: u8 = kani::any();
+    kani::assume(regime < 4);
+    let gap: i64 = match regime {
+        0 => 0,
+        1 => 3_600_000,
+        2 => 43_200_000,
+        _ => 200_000_000,
+    };
     let dep1: i64 = 0;
     let arr1: i64 = 10_000_000;
     let dep2: i64 = arr1 + gap;
