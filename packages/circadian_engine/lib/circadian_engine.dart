@@ -1,23 +1,38 @@
-/// Pure-Dart circadian engine (zero Flutter imports).
-///
-/// Models the human circadian pacemaker with the Forger-Jewett-Kronauer (1999)
-/// oscillator, Borbély's Process S with caffeine PK/PD, and the
-/// St. Hilaire/Breslow three-compartment melatonin model. All constants and
-/// calibration notes live next to their definitions in `src/`.
+/// Verified circadian engine backed by Rust `ce-ffi` via Dart Build Hooks.
 library;
 
-export 'src/beam_search_solver.dart';
-export 'src/clinical_gates.dart';
-export 'src/context_mask.dart';
-export 'src/hierarchical_solver.dart';
-export 'src/jfk_oscillator.dart';
-export 'src/melatonin_pk.dart';
+export 'src/beam_search_solver.dart'
+    show
+        AirportLocation,
+        PlanInvariantError,
+        PriorPlanMismatchError,
+        SolverInput,
+        validatePlanResult;
+export 'src/clinical_gates.dart' show ClinicalGateResult, evaluateClinicalGates;
+export 'src/ffi_bridge.dart'
+    show
+        CaffeineCapPolicy,
+        caffeineRollingCapExceededFfi,
+        ceCaffeineRollingCapExceededJsonNative,
+        ceCurrentProfileClinicalWarningCodesJsonNative,
+        ceEvaluateClinicalGatesJsonNative,
+        ceFfiStatusCodecError,
+        ceFfiStatusInternalPanic,
+        ceFfiStatusInvalidArgument,
+        ceFfiStatusOk,
+        ceFfiStatusPlanInvariant,
+        ceFfiStatusPriorPlanMismatch,
+        ceFreeBufferNative,
+        ceIsValidSleepWindowNative,
+        ceSleepBudgetJsonNative,
+        ceSolveTripJsonNative,
+        ceValidatePlanJsonNative,
+        computeTripPlanOfflineFfi,
+        currentProfileClinicalWarningCodesFfi,
+        isValidSleepWindowFfi;
+export 'src/hierarchical_solver.dart' show HierarchicalCircadianSolver;
 export 'src/models.dart';
-export 'src/phase_estimator.dart';
-export 'src/post_pass.dart';
-export 'src/quick_turnaround.dart';
-export 'src/sleep_caffeine.dart';
-export 'src/sleep_policy.dart';
-export 'src/solar_ephemeris.dart';
-export 'src/solver_facade.dart';
-export 'src/trip_segments.dart';
+export 'src/sleep_policy.dart' show SleepBudget, isValidSleepWindow, sleepBudgetForWindow;
+export 'src/solver_facade.dart'
+    show SegmentPlan, SegmentedPlanResult, computeTripPlanOffline, solveTrip;
+export 'src/trip_segments.dart' show SegmentType, TripSegment, splitTripSegments;

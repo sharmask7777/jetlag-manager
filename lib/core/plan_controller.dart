@@ -12,7 +12,7 @@ import 'package:jetlag_manager/data/repositories/trip_repository.dart';
 /// Engine stamp stored on every generated plan row (and in its snapshot).
 /// Mirrors `version` in `packages/circadian_engine/pubspec.yaml`; bump both
 /// together when the solver behaviour changes.
-const String planEngineVersion = 'circadian_engine-0.3.0';
+const String planEngineVersion = 'circadian_engine-0.4.0';
 
 /// The trip does not exist (or is soft-deleted).
 final class TripNotFoundError implements Exception {

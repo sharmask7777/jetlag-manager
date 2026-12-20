@@ -1,0 +1,225 @@
+//! Quick-turnaround dual-simulation comparator (Shift vs. Home-Anchor).
+
+use crate::beam::wrapped_diff_rad;
+use crate::hierarchical::HierarchicalCircadianSolver;
+use ce_core::trip_segments::{
+    TurnaroundShape, describe_turnaround, is_quick_turnaround_candidate,
+    shift_strategy_for_delta_phi, shortest_shift_delta_phi,
+};
+use ce_types::{
+    EngineError, PlanResult, QuickTurnaroundOverride, SolverInput, SolverTargetMode, Strategy,
+};
+use ce_verify::CertifiedPlan;
+
+/// Weight of the daytime-sleepiness term in integrated misalignment (`pi / 6`).
+pub const QUICK_TURNAROUND_LAMBDA: f64 = core::f64::consts::PI / 6.0;
+
+/// Weight of the rolling 24 h sleep-excess term in integrated misalignment (`pi / 12`).
+pub const QUICK_TURNAROUND_SLEEP_EXCESS_WEIGHT: f64 = core::f64::consts::PI / 12.0;
+
+/// Anchor-selection threshold: Home-Anchor ships iff `m_anchor < 0.85 * m_shift`.
+pub const QUICK_TURNAROUND_ANCHOR_RATIO_THRESHOLD: f64 = 0.85;
+
+/// Outcome of the dual-simulation comparison for one trip.
+#[derive(Debug, Clone, PartialEq)]
+pub struct QuickTurnaroundEvaluation {
+    /// Whether the trip was eligible for quick-turnaround comparison.
+    pub eligible: bool,
+    /// Winning strategy (or normal Shift strategy when ineligible).
+    pub strategy: Strategy,
+    /// Turnaround geometry, or `None` for one-way / near-home trips.
+    pub shape: Option<TurnaroundShape>,
+    /// Winning certified plan (`None` when ineligible).
+    pub plan: Option<CertifiedPlan>,
+    /// Certified Shift candidate plan (`None` when ineligible or failed).
+    pub shift_plan: Option<CertifiedPlan>,
+    /// Certified Home-Anchor candidate plan (`None` when ineligible or failed).
+    pub anchor_plan: Option<CertifiedPlan>,
+    /// Integrated misalignment total `M_shift` (rad·h).
+    pub shift_misalignment_total: Option<f64>,
+    /// Integrated misalignment total `M_anchor` (rad·h).
+    pub anchor_misalignment_total: Option<f64>,
+}
+
+impl QuickTurnaroundEvaluation {
+    /// Returns `M_anchor / M_shift`, or `None` when ineligible or `m_shift == 0.0`
+    /// or either value is non-finite.
+    #[must_use]
+    pub fn anchor_to_shift_ratio(&self) -> Option<f64> {
+        let shift = self.shift_misalignment_total?;
+        let anchor = self.anchor_misalignment_total?;
+        if !shift.is_finite() || !anchor.is_finite() || shift == 0.0 {
+            return None;
+        }
+        Some(anchor / shift)
+    }
+}
+
+/// Selects whether Home-Anchor wins (`true`) over Shift (`false`).
+///
+/// Enforces strict `< 0.85 * m_shift` inequality and fails closed on non-finite inputs.
+///
+/// # Errors
+///
+/// Returns [`EngineError::InvalidArgument`] if `m_shift` or `m_anchor` is non-finite.
+pub fn select_quick_turnaround_winner(
+    m_shift: f64,
+    m_anchor: f64,
+    override_opt: Option<QuickTurnaroundOverride>,
+) -> Result<bool, EngineError> {
+    if !m_shift.is_finite() || !m_anchor.is_finite() {
+        return Err(EngineError::InvalidArgument);
+    }
+    match override_opt.unwrap_or(QuickTurnaroundOverride::Auto) {
+        QuickTurnaroundOverride::ForceAnchor => Ok(true),
+        QuickTurnaroundOverride::ForceShift => Ok(false),
+        QuickTurnaroundOverride::Auto => {
+            Ok(m_anchor < QUICK_TURNAROUND_ANCHOR_RATIO_THRESHOLD * m_shift)
+        }
+    }
+}
+
+/// Computes integrated misalignment total (rad·h) over the trip's checkpoints.
+#[must_use]
+pub fn integrated_misalignment_total(plan: &PlanResult, input: &SolverInput) -> f64 {
+    if plan.checkpoints.is_empty() {
+        return 0.0;
+    }
+    let home_offset_min = input.legs.first().map_or(0, |l| l.dep_tz_offset_min);
+    let dest_offset_min = input
+        .legs
+        .last()
+        .map_or(home_offset_min, |l| l.arr_tz_offset_min);
+    let target_delta = shortest_shift_delta_phi(home_offset_min, dest_offset_min);
+
+    let mut total = 0.0;
+    for cp in &plan.checkpoints {
+        let phi = cp.state.phase_rad();
+        let err = wrapped_diff_rad(phi, target_delta).abs();
+        let sleepiness = QUICK_TURNAROUND_LAMBDA * cp.state.s.clamp(0.0, 1.0);
+        total += (err + sleepiness) * 0.25;
+    }
+    total
+}
+
+/// Runs the quick-turnaround dual simulation when eligible.
+///
+/// # Errors
+///
+/// Returns [`EngineError`] if both Shift and Home-Anchor solves fail or produce
+/// non-finite misalignment totals.
+pub fn compare_quick_turnaround(
+    input: &SolverInput,
+    override_opt: Option<QuickTurnaroundOverride>,
+) -> Result<QuickTurnaroundEvaluation, EngineError> {
+    let shape = describe_turnaround(&input.legs);
+    let home_offset_min = input.legs.first().map_or(0, |l| l.dep_tz_offset_min);
+    let delta_phi = shape.as_ref().map_or_else(
+        || {
+            let last_offset = input
+                .legs
+                .last()
+                .map_or(home_offset_min, |l| l.arr_tz_offset_min);
+            shortest_shift_delta_phi(home_offset_min, last_offset)
+        },
+        |s| s.destination_delta_phi,
+    );
+    let shift_strategy = shift_strategy_for_delta_phi(delta_phi);
+
+    if !is_quick_turnaround_candidate(&input.legs) {
+        return Ok(QuickTurnaroundEvaluation {
+            eligible: false,
+            strategy: shift_strategy,
+            shape,
+            plan: None,
+            shift_plan: None,
+            anchor_plan: None,
+            shift_misalignment_total: None,
+            anchor_misalignment_total: None,
+        });
+    }
+
+    let solver = HierarchicalCircadianSolver;
+    let shift_res = solver.solve(input, Some(SolverTargetMode::ShiftExcursion), false);
+    let anchor_res = solver.solve(input, Some(SolverTargetMode::HomeAnchor), false);
+    resolve_dual_results(
+        input,
+        shift_res,
+        anchor_res,
+        shift_strategy,
+        shape,
+        override_opt,
+    )
+}
+
+/// Resolves the dual Shift/Anchor solver results into a [`QuickTurnaroundEvaluation`].
+fn resolve_dual_results(
+    input: &SolverInput,
+    shift_res: Result<CertifiedPlan, EngineError>,
+    anchor_res: Result<CertifiedPlan, EngineError>,
+    shift_strategy: Strategy,
+    shape: Option<TurnaroundShape>,
+    override_opt: Option<QuickTurnaroundOverride>,
+) -> Result<QuickTurnaroundEvaluation, EngineError> {
+    match (shift_res, anchor_res) {
+        (Ok(shift_raw), Ok(anchor_raw)) => {
+            let shift_plan = shift_raw.relabel_strategy(shift_strategy);
+            let anchor_plan = anchor_raw.relabel_strategy(Strategy::QuickTurnaroundAnchor);
+            let m_shift = integrated_misalignment_total(shift_plan.as_plan(), input);
+            let m_anchor = integrated_misalignment_total(anchor_plan.as_plan(), input);
+            let eff_override = override_opt.or(Some(input.quick_turnaround_override));
+            let anchor_wins = select_quick_turnaround_winner(m_shift, m_anchor, eff_override)?;
+            let (strategy, winner) = if anchor_wins {
+                (Strategy::QuickTurnaroundAnchor, anchor_plan.clone())
+            } else {
+                (shift_strategy, shift_plan.clone())
+            };
+            Ok(QuickTurnaroundEvaluation {
+                eligible: true,
+                strategy,
+                shape,
+                plan: Some(winner),
+                shift_plan: Some(shift_plan),
+                anchor_plan: Some(anchor_plan),
+                shift_misalignment_total: Some(m_shift),
+                anchor_misalignment_total: Some(m_anchor),
+            })
+        }
+        (Ok(shift_raw), Err(_)) => Ok(single_compatible_evaluation(
+            shift_raw.relabel_strategy(shift_strategy),
+            shift_strategy,
+            shape,
+            input,
+            true,
+        )),
+        (Err(_), Ok(anchor_raw)) => Ok(single_compatible_evaluation(
+            anchor_raw.relabel_strategy(Strategy::QuickTurnaroundAnchor),
+            Strategy::QuickTurnaroundAnchor,
+            shape,
+            input,
+            false,
+        )),
+        (Err(e), Err(_)) => Err(e),
+    }
+}
+
+/// Fallback evaluation when only one of the two branches succeeded.
+fn single_compatible_evaluation(
+    plan: CertifiedPlan,
+    strategy: Strategy,
+    shape: Option<TurnaroundShape>,
+    input: &SolverInput,
+    is_shift: bool,
+) -> QuickTurnaroundEvaluation {
+    let cost = integrated_misalignment_total(plan.as_plan(), input);
+    QuickTurnaroundEvaluation {
+        eligible: true,
+        strategy,
+        shape,
+        plan: Some(plan.clone()),
+        shift_plan: if is_shift { Some(plan.clone()) } else { None },
+        anchor_plan: if is_shift { None } else { Some(plan) },
+        shift_misalignment_total: if is_shift { Some(cost) } else { None },
+        anchor_misalignment_total: if is_shift { None } else { Some(cost) },
+    }
+}

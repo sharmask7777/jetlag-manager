@@ -156,4 +156,10 @@ case "${SUITE}" in
     ;;
 esac
 
+echo "==> Android SHA-256 golden smoke check"
+unzip -l "${APK}" | grep -E "(ce_ffi|circadian_engine).*\.so" >/dev/null || { echo "circadian_engine native library missing from ${APK}" >&2; exit 1; }
+if [[ -f integration_test/golden_sha256_smoke_test.dart ]]; then
+  flutter test integration_test/golden_sha256_smoke_test.dart -d "${DEVICE_ID}" 2>&1 | tee build/e2e/golden-sha256-android.log
+fi
+
 echo "✓ e2e_android (${SUITE}) passed; artifacts in build/e2e/"

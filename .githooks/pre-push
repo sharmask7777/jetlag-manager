@@ -12,6 +12,11 @@ export PATH="${HOME}/flutter/bin:${HOME}/Library/Android/sdk/platform-tools:${PA
 printf 'pre-push: running the full P0 gate (scripts/check.sh)\n'
 ./scripts/check.sh
 
+if [[ -f packages/circadian_engine_rs/Cargo.toml ]] && command -v cargo-kani >/dev/null 2>&1; then
+  printf 'pre-push: running Kani formal verification (-p ce-verify)\n'
+  (cd packages/circadian_engine_rs && cargo kani -p ce-verify)
+fi
+
 if [[ "${JETLAG_SKIP_MAESTRO:-0}" == "1" ]]; then
   printf 'pre-push: Maestro skipped (JETLAG_SKIP_MAESTRO=1)\n'
   exit 0

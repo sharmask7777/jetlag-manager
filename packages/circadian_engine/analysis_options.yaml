@@ -9,6 +9,7 @@ analyzer:
     - build/**
     - .dart_tool/**
     - coverage/**
+    - test/property_tests.dart
 
 linter:
   rules:

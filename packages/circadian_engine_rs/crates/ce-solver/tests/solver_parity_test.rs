@@ -1,0 +1,263 @@
+//! Parity and behavioral tests for `ce-solver`.
+
+#![allow(clippy::expect_used, clippy::assert_is_empty)]
+
+use std::collections::BTreeMap;
+
+use ce_core::sleep_caffeine::SleepCaffeine;
+use ce_solver::post_pass::{CAFFEINE_CUTOFF_FLOOR_H, caffeine_cutoff_ms};
+use ce_solver::quick_turnaround::{QuickTurnaroundEvaluation, select_quick_turnaround_winner};
+use ce_solver::{
+    HierarchicalCircadianSolver, compare_quick_turnaround, integrated_misalignment_total,
+    solve_trip, solve_trip_with_trace,
+};
+use ce_types::{
+    ActionType, AirportLocation, CaffeineMetabolism, FlightLegUtc, ProfileSnapshot,
+    ProfileSnapshotInput, QuickTurnaroundOverride, SolverInput, SolverTargetMode, SolverWeights,
+    Strategy,
+};
+
+/// Base timestamp: 2026-06-01T00:00:00Z in epoch ms.
+const BASE_MS: i64 = 1_780_272_000_000;
+/// One hour in ms.
+const HOUR_MS: i64 = 3_600_000;
+/// One day in ms.
+const DAY_MS: i64 = 24 * HOUR_MS;
+
+fn default_profile() -> ProfileSnapshot {
+    ProfileSnapshot::new(ProfileSnapshotInput::default()).expect("valid profile")
+}
+
+fn lhr_jfk_airports() -> BTreeMap<String, AirportLocation> {
+    let mut map = BTreeMap::new();
+    map.insert(
+        "LHR".to_owned(),
+        AirportLocation {
+            lat: 51.47,
+            lon: -0.4543,
+            elevation_m: Some(25.0),
+        },
+    );
+    map.insert(
+        "JFK".to_owned(),
+        AirportLocation {
+            lat: 40.6413,
+            lon: -73.7781,
+            elevation_m: Some(4.0),
+        },
+    );
+    map.insert(
+        "SFO".to_owned(),
+        AirportLocation {
+            lat: 37.6213,
+            lon: -122.379,
+            elevation_m: Some(4.0),
+        },
+    );
+    map
+}
+
+fn one_way_lhr_jfk(pre_travel_days: i32) -> SolverInput {
+    SolverInput {
+        profile: default_profile(),
+        legs: vec![FlightLegUtc {
+            origin_iata: "LHR".to_owned(),
+            dest_iata: "JFK".to_owned(),
+            dep_utc_ms: BASE_MS + 3 * DAY_MS + 10 * HOUR_MS,
+            arr_utc_ms: BASE_MS + 3 * DAY_MS + 18 * HOUR_MS,
+            dep_tz_offset_min: 60,
+            arr_tz_offset_min: -240,
+            tzdata_version: "2026a".to_owned(),
+        }],
+        now_utc_ms: BASE_MS,
+        replan_from_now: false,
+        airport_locations: lhr_jfk_airports(),
+        weights: SolverWeights::default(),
+        pre_travel_days,
+        prior_plan: None,
+        target_mode: SolverTargetMode::FinalDestination,
+        quick_turnaround_override: QuickTurnaroundOverride::Auto,
+        compliance_confirmed: false,
+    }
+}
+
+#[test]
+fn scenario_01_solver_facade_one_way_certified() {
+    let input = one_way_lhr_jfk(2);
+    let result = solve_trip(&input).expect("solve_trip succeeds");
+    assert!(!result.segments.is_empty());
+    assert!(!result.stitched_plan.as_plan().blocks.is_empty());
+    assert!(!result.stitched_plan.as_plan().checkpoints.is_empty());
+}
+
+#[test]
+fn scenario_02_solve_trip_with_trace_emits_bounded_slots() {
+    let input = one_way_lhr_jfk(1);
+    let (result, trace) = solve_trip_with_trace(&input).expect("solve_trip_with_trace succeeds");
+    assert_eq!(trace.slot_starts_ms.len(), trace.actions.len());
+    assert_eq!(trace.slot_starts_ms.len(), trace.slot_costs.len());
+    assert!(trace.post_pass_block_count >= result.segments.len());
+    // Bounded termination: 1d pre-travel + 8h flight + 5d post-arrival <= 700 slots.
+    assert!(trace.slot_starts_ms.len() <= 700);
+}
+
+#[test]
+fn scenario_03_short_notice_clamped_horizon() {
+    let mut input = one_way_lhr_jfk(0);
+    input.replan_from_now = true;
+    input.now_utc_ms = BASE_MS + 3 * DAY_MS + 8 * HOUR_MS;
+    let res = solve_trip(&input).expect("short-notice solve succeeds");
+    assert!(!res.stitched_plan.as_plan().blocks.is_empty());
+}
+
+#[test]
+fn scenario_04_beam_search_and_sleep_architecture_primary_blocks() {
+    let solver = HierarchicalCircadianSolver;
+    let input = one_way_lhr_jfk(2);
+    let certified = solver
+        .solve(&input, None, false)
+        .expect("hierarchical solve succeeds");
+    let primaries: Vec<_> = certified
+        .as_plan()
+        .blocks
+        .iter()
+        .filter(|b| b.priority == 1)
+        .collect();
+    assert!(!primaries.is_empty());
+    assert!(primaries.iter().any(|b| b.action_type == ActionType::Sleep));
+}
+
+#[test]
+fn scenario_05_quick_turnaround_round_trip_comparator() {
+    let mut input = one_way_lhr_jfk(1);
+    input.legs.push(FlightLegUtc {
+        origin_iata: "JFK".to_owned(),
+        dest_iata: "LHR".to_owned(),
+        dep_utc_ms: BASE_MS + 5 * DAY_MS + 10 * HOUR_MS,
+        arr_utc_ms: BASE_MS + 5 * DAY_MS + 17 * HOUR_MS,
+        dep_tz_offset_min: -240,
+        arr_tz_offset_min: 60,
+        tzdata_version: "2026a".to_owned(),
+    });
+    let eval = compare_quick_turnaround(&input, None).expect("compare_quick_turnaround succeeds");
+    assert!(eval.eligible);
+    assert!(eval.plan.is_some());
+    assert!(eval.shift_misalignment_total.is_some());
+    assert!(eval.anchor_misalignment_total.is_some());
+}
+
+#[test]
+fn scenario_06_quick_turnaround_strict_085_boundary() {
+    let m_shift = 100.0;
+    // Exact 0.85 * m_shift -> must pick Shift (false)
+    let at_boundary = select_quick_turnaround_winner(m_shift, 0.85 * m_shift, None).expect("valid");
+    assert!(!at_boundary, "mAnchor == 0.85 * mShift must pick Shift");
+
+    // Strictly below 0.85 * m_shift -> must pick Anchor (true)
+    let below_boundary =
+        select_quick_turnaround_winner(m_shift, 0.849_999_9 * m_shift, None).expect("valid");
+    assert!(below_boundary, "mAnchor < 0.85 * mShift must pick Anchor");
+
+    // Non-finite fails closed
+    assert!(select_quick_turnaround_winner(f64::NAN, 50.0, None).is_err());
+    assert!(select_quick_turnaround_winner(50.0, f64::INFINITY, None).is_err());
+}
+
+#[test]
+fn scenario_07_anchor_to_shift_ratio_zero_shift_is_none() {
+    let eval = QuickTurnaroundEvaluation {
+        eligible: true,
+        strategy: Strategy::ShiftDelay,
+        shape: None,
+        plan: None,
+        shift_plan: None,
+        anchor_plan: None,
+        shift_misalignment_total: Some(0.0),
+        anchor_misalignment_total: Some(10.0),
+    };
+    assert_eq!(eval.anchor_to_shift_ratio(), None);
+}
+
+#[test]
+fn scenario_08_cyp1a2_inhibited_and_pregnant_or_nursing_cutoff_floor() {
+    let cutoff_h =
+        SleepCaffeine::fr13_cutoff_h(80.0, CaffeineMetabolism::Cyp1a2Inhibited, 70.0, 0.25)
+            .expect("valid cutoff")
+            .max(CAFFEINE_CUTOFF_FLOOR_H);
+    assert!(cutoff_h >= CAFFEINE_CUTOFF_FLOOR_H);
+    let cutoff_ms = caffeine_cutoff_ms(CaffeineMetabolism::Cyp1a2Inhibited, 70.0);
+    assert!(cutoff_ms >= 12 * HOUR_MS);
+}
+
+#[test]
+fn scenario_09_v1_remediation_pregnant_caffeine_cap_and_no_melatonin() {
+    let mut input = one_way_lhr_jfk(1);
+    input.profile.clinical_screen.pregnant_or_nursing = true;
+    let res = solve_trip(&input).expect("pregnant profile solve succeeds");
+    let has_melatonin = res
+        .stitched_plan
+        .as_plan()
+        .blocks
+        .iter()
+        .any(|b| b.action_type == ActionType::Melatonin);
+    assert!(
+        !has_melatonin,
+        "melatonin must be suppressed when pregnant_or_nursing"
+    );
+}
+
+#[test]
+fn scenario_10_v1_evolution_eastward_strategy() {
+    let mut input = one_way_lhr_jfk(1);
+    input.legs[0].dep_tz_offset_min = -240;
+    input.legs[0].arr_tz_offset_min = 60;
+    let res = solve_trip(&input).expect("eastward solve succeeds");
+    assert_eq!(res.stitched_plan.as_plan().strategy, Strategy::ShiftAdvance);
+}
+
+#[test]
+fn scenario_11_multi_leg_layover_segments() {
+    let mut input = one_way_lhr_jfk(1);
+    input.legs = vec![
+        FlightLegUtc {
+            origin_iata: "LHR".to_owned(),
+            dest_iata: "JFK".to_owned(),
+            dep_utc_ms: BASE_MS + 2 * DAY_MS,
+            arr_utc_ms: BASE_MS + 2 * DAY_MS + 8 * HOUR_MS,
+            dep_tz_offset_min: 60,
+            arr_tz_offset_min: -240,
+            tzdata_version: "2026a".to_owned(),
+        },
+        FlightLegUtc {
+            origin_iata: "JFK".to_owned(),
+            dest_iata: "SFO".to_owned(),
+            dep_utc_ms: BASE_MS + 4 * DAY_MS,
+            arr_utc_ms: BASE_MS + 4 * DAY_MS + 6 * HOUR_MS,
+            dep_tz_offset_min: -240,
+            arr_tz_offset_min: -420,
+            tzdata_version: "2026a".to_owned(),
+        },
+    ];
+    let res = solve_trip(&input).expect("multi-leg solve succeeds");
+    assert_eq!(res.segments.len(), 2);
+}
+
+#[test]
+fn scenario_12_replan_with_prior_plan_preserves_frozen_prefix() {
+    let input = one_way_lhr_jfk(2);
+    let first = solve_trip(&input).expect("initial solve succeeds");
+    let mut replan = input;
+    replan.replan_from_now = true;
+    replan.now_utc_ms = BASE_MS + 2 * DAY_MS;
+    replan.prior_plan = Some(first.stitched_plan.as_plan().clone());
+    let second = solve_trip(&replan).expect("replan succeeds");
+    assert!(!second.stitched_plan.as_plan().blocks.is_empty());
+}
+
+#[test]
+fn scenario_13_integrated_misalignment_total_is_finite_and_non_negative() {
+    let input = one_way_lhr_jfk(1);
+    let res = solve_trip(&input).expect("solve succeeds");
+    let total = integrated_misalignment_total(res.stitched_plan.as_plan(), &input);
+    assert!(total.is_finite() && total >= 0.0);
+}
