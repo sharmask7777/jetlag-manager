@@ -304,6 +304,12 @@ pub fn caffeine_rolling_cap_exceeded(
             return true;
         }
     }
+    sort_caffeine_doses_by_ms(&mut doses);
+    rolling_doses_exceed_cap(&doses, cap_mg)
+}
+
+/// Sorts `doses` in-place by ascending timestamp `ms`.
+fn sort_caffeine_doses_by_ms(doses: &mut [CaffeineDose]) {
     for i in 1..doses.len() {
         let mut j = i;
         while let Some(prev) = j.checked_sub(1) {
@@ -317,7 +323,6 @@ pub fn caffeine_rolling_cap_exceeded(
             j = prev;
         }
     }
-    rolling_doses_exceed_cap(&doses, cap_mg)
 }
 
 /// Expands `block` into `out`, returning `false` if a fail-closed error occurs.
