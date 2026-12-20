@@ -49,14 +49,14 @@ jobs:
       - name: Resolve dependencies
         run: flutter pub get
 
+      # Same script the pre-push hook runs — no local/CI drift by construction.
+      - name: P0 gates
+        run: ./scripts/check.sh
+
       - name: Gate self-tests (coverage + package gates)
         run: |
           bash scripts/tests/coverage_gate_test.sh
           bash scripts/tests/package_gate_test.sh
-
-      # Same script the pre-push hook runs — no local/CI drift by construction.
-      - name: P0 gates
-        run: ./scripts/check.sh
 
       - name: Coverage summary
         if: always()
