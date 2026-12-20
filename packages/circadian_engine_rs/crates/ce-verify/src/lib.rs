@@ -128,19 +128,12 @@ impl<'a> PlanValidationContext<'a> {
         let last_leg = input.legs.last().ok_or(EngineError::InvalidArgument)?;
         let horizon_start_ms = effective_horizon_start_ms(input)?;
         let horizon_end_ms = effective_horizon_end_ms(input)?;
-        let pre_days = if input.profile.use_pre_travel {
-            i64::from(input.pre_travel_days)
-        } else {
-            0
-        };
-        let pre_ms = pre_days
-            .checked_mul(DAY_MS)
-            .ok_or(EngineError::InvalidArgument)?;
-        let original_shift_start_ms = first_leg
-            .dep_utc_ms
-            .checked_sub(pre_ms)
-            .ok_or(EngineError::InvalidArgument)?;
-        let shift_start_ms = original_shift_start_ms.max(horizon_start_ms);
+        let shift_start_ms = compute_shift_start_ms(
+            first_leg.dep_utc_ms,
+            input.pre_travel_days,
+            input.profile.use_pre_travel,
+            horizon_start_ms,
+        )?;
         let ramp_ms = RAMP_COMPLETION_DAYS_AFTER_ARRIVAL
             .checked_mul(DAY_MS)
             .ok_or(EngineError::InvalidArgument)?;
@@ -149,11 +142,7 @@ impl<'a> PlanValidationContext<'a> {
             .checked_add(ramp_ms)
             .ok_or(EngineError::InvalidArgument)?;
         let turnaround = describe_turnaround(&input.legs);
-        let delta_phi = if mode == SolverTargetMode::FinalDestination {
-            solved_delta_phi_rad.unwrap_or_else(|| delta_phi_for_mode(input, turnaround, mode))
-        } else {
-            delta_phi_for_mode(input, turnaround, mode)
-        };
+        let delta_phi = resolve_delta_phi(input, turnaround, mode, solved_delta_phi_rad);
         let budget =
             sleep_budget_for_window(input.profile.sleep_start_min, input.profile.sleep_end_min)?;
         Ok(Self {
@@ -177,6 +166,42 @@ impl<'a> PlanValidationContext<'a> {
     fn delta_h_at(&self, t_ms: i64) -> f64 {
         target_delta_at(&self.target, t_ms) * 12.0 / core::f64::consts::PI
     }
+}
+
+/// Computes the effective phase-shift start timestamp in milliseconds.
+fn compute_shift_start_ms(
+    dep_utc_ms: i64,
+    pre_travel_days: i32,
+    use_pre_travel: bool,
+    horizon_start_ms: i64,
+) -> Result<i64, EngineError> {
+    let pre_days = if use_pre_travel {
+        i64::from(pre_travel_days)
+    } else {
+        0
+    };
+    let pre_ms = pre_days
+        .checked_mul(DAY_MS)
+        .ok_or(EngineError::InvalidArgument)?;
+    let original_shift_start_ms = dep_utc_ms
+        .checked_sub(pre_ms)
+        .ok_or(EngineError::InvalidArgument)?;
+    Ok(original_shift_start_ms.max(horizon_start_ms))
+}
+
+/// Resolves the target phase shift in radians for `mode`.
+fn resolve_delta_phi(
+    input: &SolverInput,
+    turnaround: Option<TurnaroundShape>,
+    mode: SolverTargetMode,
+    solved_delta_phi_rad: Option<f64>,
+) -> f64 {
+    if mode == SolverTargetMode::FinalDestination
+        && let Some(rad) = solved_delta_phi_rad
+    {
+        return rad;
+    }
+    delta_phi_for_mode(input, turnaround, mode)
 }
 
 /// Checks that oscillator state `(x, xc)` satisfies the hard `0.45` amplitude floor.

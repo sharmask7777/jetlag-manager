@@ -109,7 +109,7 @@ bool exceedsDailyCaffeineCap(List<ActionBlock> blocks, double capMg) {
     blocks: engBlocks,
     boundaryMs: boundaryMs,
     capMg: capMg,
-    policy: const eng.CaffeineCapPolicy(fallbackDoseMg: 0.0, countZeroDurationMarkers: true),
+    policy: const eng.CaffeineCapPolicy(fallbackDoseMg: 0, countZeroDurationMarkers: true),
   );
 }
 

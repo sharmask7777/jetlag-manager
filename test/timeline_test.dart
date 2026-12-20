@@ -787,7 +787,7 @@ void main() {
           nowUtcMs: () => clockMs,
           solve: (input) async {
             seen.add(input);
-            return fakeSolver(input);
+            return await fakeSolver(input);
           },
         );
 

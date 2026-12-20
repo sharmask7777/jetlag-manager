@@ -1101,18 +1101,35 @@ enum CanonicalValue {
 impl CanonicalValue {
     /// Appends compact canonical JSON to `out`.
     fn write_json(&self, out: &mut String) -> fmt::Result {
+        match self {
+            Self::Str(s) => write_escaped_str(s, out),
+            Self::Array(items) => write_json_array(items, out),
+            Self::Object(map) => write_json_object(map, out),
+            _ => self.write_json_scalar(out),
+        }
+    }
+
+    /// Appends a scalar canonical JSON value to `out`.
+    fn write_json_scalar(&self, out: &mut String) -> fmt::Result {
         use fmt::Write as _;
         match self {
-            Self::Null => out.push_str("null"),
-            Self::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-            Self::Int(n) => write!(out, "{n}")?,
-            Self::Uint(n) => write!(out, "{n}")?,
-            Self::Float(f) => write!(out, "{f:?}")?,
-            Self::Str(s) => write_escaped_str(s, out)?,
-            Self::Array(items) => write_json_array(items, out)?,
-            Self::Object(map) => write_json_object(map, out)?,
+            Self::Null => {
+                out.push_str("null");
+                Ok(())
+            }
+            Self::Bool(true) => {
+                out.push_str("true");
+                Ok(())
+            }
+            Self::Bool(false) => {
+                out.push_str("false");
+                Ok(())
+            }
+            Self::Int(n) => write!(out, "{n}"),
+            Self::Uint(n) => write!(out, "{n}"),
+            Self::Float(f) => write!(out, "{f:?}"),
+            Self::Str(_) | Self::Array(_) | Self::Object(_) => Ok(()),
         }
-        Ok(())
     }
 }
 
@@ -1154,24 +1171,31 @@ fn write_escaped_str(s: &str, out: &mut String) -> fmt::Result {
     Ok(())
 }
 
+/// Returns the simple two-character JSON escape sequence for `ch`, if any.
+const fn simple_json_escape(ch: char) -> Option<&'static str> {
+    match ch {
+        '"' => Some("\\\""),
+        '\\' => Some("\\\\"),
+        '\x08' => Some("\\b"),
+        '\x0c' => Some("\\f"),
+        '\n' => Some("\\n"),
+        '\r' => Some("\\r"),
+        '\t' => Some("\\t"),
+        _ => None,
+    }
+}
+
 /// Appends a single JSON-escaped character to `out`.
 fn write_escaped_char(ch: char, out: &mut String) -> fmt::Result {
     use fmt::Write as _;
-    let escaped = match ch {
-        '"' => "\\\"",
-        '\\' => "\\\\",
-        '\x08' => "\\b",
-        '\x0c' => "\\f",
-        '\n' => "\\n",
-        '\r' => "\\r",
-        '\t' => "\\t",
-        c if c.is_control() => return write!(out, "\\u{:04x}", u32::from(c)),
-        c => {
-            out.push(c);
-            return Ok(());
-        }
-    };
-    out.push_str(escaped);
+    if let Some(escaped) = simple_json_escape(ch) {
+        out.push_str(escaped);
+        return Ok(());
+    }
+    if ch.is_control() {
+        return write!(out, "\\u{:04x}", u32::from(ch));
+    }
+    out.push(ch);
     Ok(())
 }
 

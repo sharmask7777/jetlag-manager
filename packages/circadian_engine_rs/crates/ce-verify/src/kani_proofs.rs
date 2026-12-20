@@ -57,7 +57,7 @@ fn proof_clinical_gates_completeness() {
         sleep_start_min: 23 * 60,
         sleep_end_min: 7 * 60,
         age_years,
-        sex: Sex::Unspecified,
+        sex: Sex::OtherUnspecified,
         body_weight_kg: 70.0,
         caffeine_metabolism,
         clinical_screen: ClinicalScreen {
@@ -70,10 +70,8 @@ fn proof_clinical_gates_completeness() {
             caffeine_sensitive,
         },
         use_melatonin,
-        melatonin_mode: MelatoninMode::Auto,
         use_caffeine: true,
         use_naps: true,
-        nap_tier: NapTier::Auto,
         use_pre_travel: true,
         eyewear_mode: EyewearMode::Sunglasses,
     })
@@ -167,10 +165,26 @@ fn proof_context_mask_precedence_order_independent() {
     kani::assume(dep2 >= arr1 && dep2 <= arr1 + 50_000_000);
     kani::assume(arr2 > dep2 && arr2 <= dep2 + 50_000_000);
 
-    let leg1 = FlightLegUtc::new("AAA".to_owned(), "BBB".to_owned(), dep1, arr1, 0, 0)
-        .expect("valid leg1");
-    let leg2 = FlightLegUtc::new("BBB".to_owned(), "CCC".to_owned(), dep2, arr2, 0, 0)
-        .expect("valid leg2");
+    let leg1 = FlightLegUtc::new(
+        "AAA".to_owned(),
+        "BBB".to_owned(),
+        dep1,
+        arr1,
+        0,
+        0,
+        "2025a".to_owned(),
+    )
+    .expect("valid leg1");
+    let leg2 = FlightLegUtc::new(
+        "BBB".to_owned(),
+        "CCC".to_owned(),
+        dep2,
+        arr2,
+        0,
+        0,
+        "2025a".to_owned(),
+    )
+    .expect("valid leg2");
     let slot_ms: i64 = kani::any();
     kani::assume((0..=1_100_000_000).contains(&slot_ms));
 
@@ -193,10 +207,26 @@ fn proof_split_trip_segments_partition() {
     kani::assume(dep2 >= arr1 && dep2 <= arr1 + 200_000_000);
     kani::assume(arr2 > dep2 && arr2 <= dep2 + 50_000_000);
 
-    let leg1 = FlightLegUtc::new("AAA".to_owned(), "BBB".to_owned(), dep1, arr1, 0, 0)
-        .expect("valid leg1");
-    let leg2 = FlightLegUtc::new("BBB".to_owned(), "CCC".to_owned(), dep2, arr2, 0, 0)
-        .expect("valid leg2");
+    let leg1 = FlightLegUtc::new(
+        "AAA".to_owned(),
+        "BBB".to_owned(),
+        dep1,
+        arr1,
+        0,
+        0,
+        "2025a".to_owned(),
+    )
+    .expect("valid leg1");
+    let leg2 = FlightLegUtc::new(
+        "BBB".to_owned(),
+        "CCC".to_owned(),
+        dep2,
+        arr2,
+        0,
+        0,
+        "2025a".to_owned(),
+    )
+    .expect("valid leg2");
     let segments = split_trip_segments(&[leg1, leg2]).expect("valid segments");
     let total_legs: usize = segments.iter().map(|s| s.legs.len()).sum();
     assert_eq!(total_legs, 2);
