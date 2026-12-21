@@ -2,6 +2,7 @@
   "fixture": "lhr_jfk_dst_spring_forward",
   "description": "LHR->JFK across the US spring-forward instant (2026-03-08 07:00 UTC falls inside the flight window). The time layer resolves the arrival offset to EDT (-240) while departure is GMT (0); the engine consumes only resolved UTC + offsets, so this pins the DST-crossing shape.",
   "strategy": "SHIFT_DELAY",
+  "clinicalWarnings": [],
   "blocks": [
     {
       "type": "SLEEP",
@@ -13,7 +14,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 0,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "NONE",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "CAFFEINE_CUTOFF",
@@ -25,7 +29,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": null,
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "SLEEP",
@@ -37,7 +44,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 0,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "NONE",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "NEUTRAL",
@@ -49,7 +59,10 @@
       "targetLuxMin": 5,
       "targetLuxMax": 250,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "NONE",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "CAFFEINE_OK",
@@ -61,7 +74,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": 21.0,
-      "doseMgMax": 42.0
+      "doseMgMax": 42.0,
+      "eyewearMode": null,
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "AVOID_LIGHT",
@@ -73,7 +89,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 10,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "AMBER_INDOOR_530NM",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "CAFFEINE_CUTOFF",
@@ -85,7 +104,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": null,
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "AVOID_LIGHT",
@@ -97,7 +119,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 10,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "AMBER_INDOOR_530NM",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "NEUTRAL",
@@ -109,7 +134,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 250,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "NONE",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "PEAK_FATIGUE",
@@ -121,7 +149,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": null,
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "SLEEP",
@@ -133,7 +164,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 0,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "NONE",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "SLEEP",
@@ -145,7 +179,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 0,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "NONE",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "AVOID_LIGHT",
@@ -157,7 +194,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 10,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "AMBER_INDOOR_530NM",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "CAFFEINE_OK",
@@ -169,7 +209,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": 21.0,
-      "doseMgMax": 42.0
+      "doseMgMax": 42.0,
+      "eyewearMode": null,
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "NEUTRAL",
@@ -181,7 +224,10 @@
       "targetLuxMin": 5,
       "targetLuxMax": 250,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "NONE",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "CAFFEINE_CUTOFF",
@@ -193,7 +239,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": null,
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "AVOID_LIGHT",
@@ -205,7 +254,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 10,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "AMBER_INDOOR_530NM",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "AVOID_LIGHT",
@@ -217,7 +269,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 10,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "AMBER_INDOOR_530NM",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "NEUTRAL",
@@ -229,7 +284,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 250,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "NONE",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "PEAK_FATIGUE",
@@ -241,7 +299,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": null,
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "MELATONIN",
@@ -253,7 +314,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": 3.0,
-      "doseMgMax": 3.0
+      "doseMgMax": 3.0,
+      "eyewearMode": null,
+      "melatoninMode": "SOPORIFIC",
+      "napTier": null
     },
     {
       "type": "SLEEP",
@@ -265,7 +329,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 0,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "NONE",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "SLEEP",
@@ -277,7 +344,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 0,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "NONE",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "AVOID_LIGHT",
@@ -289,7 +359,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 10,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "AMBER_INDOOR_530NM",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "CAFFEINE_OK",
@@ -301,7 +374,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": 21.0,
-      "doseMgMax": 42.0
+      "doseMgMax": 42.0,
+      "eyewearMode": null,
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "NEUTRAL",
@@ -313,7 +389,10 @@
       "targetLuxMin": 5,
       "targetLuxMax": 250,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "NONE",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "CAFFEINE_CUTOFF",
@@ -325,7 +404,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": null,
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "NEUTRAL",
@@ -337,7 +419,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 250,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "NONE",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "NEUTRAL",
@@ -349,7 +434,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 250,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "NONE",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "PEAK_FATIGUE",
@@ -361,7 +449,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": null,
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "NEUTRAL",
@@ -373,7 +464,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 250,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "NONE",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "PEAK_FATIGUE",
@@ -385,7 +479,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": null,
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "NEUTRAL",
@@ -397,7 +494,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 250,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "NONE",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "MELATONIN",
@@ -409,7 +509,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": 3.0,
-      "doseMgMax": 3.0
+      "doseMgMax": 3.0,
+      "eyewearMode": null,
+      "melatoninMode": "SOPORIFIC",
+      "napTier": null
     },
     {
       "type": "PEAK_FATIGUE",
@@ -421,7 +524,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": null,
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "SLEEP",
@@ -433,7 +539,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 0,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "BLACKOUT_MASK",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "AVOID_LIGHT",
@@ -445,7 +554,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 10,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "AMBER_INDOOR_530NM",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "CAFFEINE_OK",
@@ -457,7 +569,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": 21.0,
-      "doseMgMax": 42.0
+      "doseMgMax": 42.0,
+      "eyewearMode": null,
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "AVOID_LIGHT",
@@ -469,7 +584,10 @@
       "targetLuxMin": 50,
       "targetLuxMax": 50,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "AMBER_INDOOR_530NM",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "CAFFEINE_OK",
@@ -481,7 +599,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": 21.0,
-      "doseMgMax": 42.0
+      "doseMgMax": 42.0,
+      "eyewearMode": null,
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "AVOID_LIGHT",
@@ -493,7 +614,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 10,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "AMBER_INDOOR_530NM",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "CAFFEINE_OK",
@@ -505,7 +629,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": 21.0,
-      "doseMgMax": 42.0
+      "doseMgMax": 42.0,
+      "eyewearMode": null,
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "NEUTRAL",
@@ -517,7 +644,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 250,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "NONE",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "NEUTRAL",
@@ -529,7 +659,10 @@
       "targetLuxMin": 5,
       "targetLuxMax": 250,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "NONE",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "CAFFEINE_OK",
@@ -541,7 +674,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": 21.0,
-      "doseMgMax": 42.0
+      "doseMgMax": 42.0,
+      "eyewearMode": null,
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "CAFFEINE_CUTOFF",
@@ -553,7 +689,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": null,
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "NEUTRAL",
@@ -565,7 +704,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 250,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "NONE",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "PEAK_FATIGUE",
@@ -577,7 +719,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": null,
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "MELATONIN",
@@ -589,7 +734,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": 3.0,
-      "doseMgMax": 3.0
+      "doseMgMax": 3.0,
+      "eyewearMode": null,
+      "melatoninMode": "SOPORIFIC",
+      "napTier": null
     },
     {
       "type": "SLEEP",
@@ -601,7 +749,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 0,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "NONE",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "AVOID_LIGHT",
@@ -613,7 +764,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 10,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "AMBER_INDOOR_530NM",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "CAFFEINE_OK",
@@ -625,7 +779,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": 21.0,
-      "doseMgMax": 42.0
+      "doseMgMax": 42.0,
+      "eyewearMode": null,
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "NEUTRAL",
@@ -637,7 +794,10 @@
       "targetLuxMin": 5,
       "targetLuxMax": 250,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "NONE",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "CAFFEINE_OK",
@@ -649,7 +809,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": 21.0,
-      "doseMgMax": 42.0
+      "doseMgMax": 42.0,
+      "eyewearMode": null,
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "CAFFEINE_CUTOFF",
@@ -661,7 +824,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": null,
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "NEUTRAL",
@@ -673,7 +839,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 250,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "NONE",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "PEAK_FATIGUE",
@@ -685,7 +854,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": null,
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "MELATONIN",
@@ -697,7 +869,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": 3.0,
-      "doseMgMax": 3.0
+      "doseMgMax": 3.0,
+      "eyewearMode": null,
+      "melatoninMode": "SOPORIFIC",
+      "napTier": null
     },
     {
       "type": "SLEEP",
@@ -709,7 +884,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 0,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "NONE",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "AVOID_LIGHT",
@@ -721,7 +899,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 10,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "AMBER_INDOOR_530NM",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "CAFFEINE_OK",
@@ -733,7 +914,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": 21.0,
-      "doseMgMax": 42.0
+      "doseMgMax": 42.0,
+      "eyewearMode": null,
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "AVOID_LIGHT",
@@ -745,7 +929,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 10,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "AMBER_INDOOR_530NM",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "CAFFEINE_OK",
@@ -757,7 +944,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": 21.0,
-      "doseMgMax": 42.0
+      "doseMgMax": 42.0,
+      "eyewearMode": null,
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "NEUTRAL",
@@ -769,7 +959,10 @@
       "targetLuxMin": 5,
       "targetLuxMax": 250,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "NONE",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "CAFFEINE_CUTOFF",
@@ -781,7 +974,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": null,
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "NEUTRAL",
@@ -793,7 +989,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 250,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "NONE",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "PEAK_FATIGUE",
@@ -805,7 +1004,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": null,
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "AVOID_LIGHT",
@@ -817,7 +1019,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 10,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "AMBER_INDOOR_530NM",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "MELATONIN",
@@ -829,7 +1034,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": 3.0,
-      "doseMgMax": 3.0
+      "doseMgMax": 3.0,
+      "eyewearMode": null,
+      "melatoninMode": "SOPORIFIC",
+      "napTier": null
     },
     {
       "type": "SLEEP",
@@ -841,7 +1049,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 0,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "NONE",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "AVOID_LIGHT",
@@ -853,7 +1064,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 10,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "AMBER_INDOOR_530NM",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "CAFFEINE_OK",
@@ -865,7 +1079,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": 21.0,
-      "doseMgMax": 42.0
+      "doseMgMax": 42.0,
+      "eyewearMode": null,
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "AVOID_LIGHT",
@@ -877,7 +1094,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 10,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "AMBER_INDOOR_530NM",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "CAFFEINE_OK",
@@ -889,7 +1109,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": 21.0,
-      "doseMgMax": 42.0
+      "doseMgMax": 42.0,
+      "eyewearMode": null,
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "SEEK_LIGHT",
@@ -901,7 +1124,10 @@
       "targetLuxMin": 250,
       "targetLuxMax": 7173,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "NONE",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "CAFFEINE_CUTOFF",
@@ -913,7 +1139,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": null,
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "NEUTRAL",
@@ -925,7 +1154,10 @@
       "targetLuxMin": 5,
       "targetLuxMax": 250,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "NONE",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "AVOID_LIGHT",
@@ -937,7 +1169,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 10,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "AMBER_INDOOR_530NM",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "AVOID_LIGHT",
@@ -949,7 +1184,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 10,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "AMBER_INDOOR_530NM",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "PEAK_FATIGUE",
@@ -961,7 +1199,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": null,
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "MELATONIN",
@@ -973,7 +1214,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": 3.0,
-      "doseMgMax": 3.0
+      "doseMgMax": 3.0,
+      "eyewearMode": null,
+      "melatoninMode": "SOPORIFIC",
+      "napTier": null
     },
     {
       "type": "SLEEP",
@@ -985,7 +1229,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 0,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "NONE",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "AVOID_LIGHT",
@@ -997,7 +1244,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 10,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "AMBER_INDOOR_530NM",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "CAFFEINE_OK",
@@ -1009,7 +1259,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": 21.0,
-      "doseMgMax": 42.0
+      "doseMgMax": 42.0,
+      "eyewearMode": null,
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "AVOID_LIGHT",
@@ -1021,7 +1274,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 10,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "AMBER_INDOOR_530NM",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "CAFFEINE_OK",
@@ -1033,7 +1289,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": 21.0,
-      "doseMgMax": 42.0
+      "doseMgMax": 42.0,
+      "eyewearMode": null,
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "SEEK_LIGHT",
@@ -1045,7 +1304,10 @@
       "targetLuxMin": 250,
       "targetLuxMax": 7220,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "NONE",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "CAFFEINE_CUTOFF",
@@ -1057,7 +1319,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": null,
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "AVOID_LIGHT",
@@ -1069,7 +1334,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 10,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "AMBER_INDOOR_530NM",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "AVOID_LIGHT",
@@ -1081,7 +1349,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 10,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "AMBER_INDOOR_530NM",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "PEAK_FATIGUE",
@@ -1093,7 +1364,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": null,
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "MELATONIN",
@@ -1105,7 +1379,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": 3.0,
-      "doseMgMax": 3.0
+      "doseMgMax": 3.0,
+      "eyewearMode": null,
+      "melatoninMode": "SOPORIFIC",
+      "napTier": null
     },
     {
       "type": "SLEEP",
@@ -1117,7 +1394,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 0,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "NONE",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "AVOID_LIGHT",
@@ -1129,7 +1409,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 10,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "AMBER_INDOOR_530NM",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "CAFFEINE_OK",
@@ -1141,7 +1424,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": 21.0,
-      "doseMgMax": 42.0
+      "doseMgMax": 42.0,
+      "eyewearMode": null,
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "AVOID_LIGHT",
@@ -1153,7 +1439,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 10,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "AMBER_INDOOR_530NM",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "CAFFEINE_OK",
@@ -1165,7 +1454,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": 21.0,
-      "doseMgMax": 42.0
+      "doseMgMax": 42.0,
+      "eyewearMode": null,
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "SEEK_LIGHT",
@@ -1177,7 +1469,10 @@
       "targetLuxMin": 250,
       "targetLuxMax": 7268,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "NONE",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "CAFFEINE_CUTOFF",
@@ -1189,7 +1484,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": null,
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "AVOID_LIGHT",
@@ -1201,7 +1499,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 10,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "AMBER_INDOOR_530NM",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "AVOID_LIGHT",
@@ -1213,7 +1514,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 10,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "AMBER_INDOOR_530NM",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "PEAK_FATIGUE",
@@ -1225,7 +1529,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": null,
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "MELATONIN",
@@ -1237,7 +1544,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": 3.0,
-      "doseMgMax": 3.0
+      "doseMgMax": 3.0,
+      "eyewearMode": null,
+      "melatoninMode": "SOPORIFIC",
+      "napTier": null
     },
     {
       "type": "SLEEP",
@@ -1249,7 +1559,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 0,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "NONE",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "AVOID_LIGHT",
@@ -1261,7 +1574,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 10,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "AMBER_INDOOR_530NM",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "CAFFEINE_OK",
@@ -1273,7 +1589,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": 21.0,
-      "doseMgMax": 42.0
+      "doseMgMax": 42.0,
+      "eyewearMode": null,
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "AVOID_LIGHT",
@@ -1285,7 +1604,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 10,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "AMBER_INDOOR_530NM",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "CAFFEINE_OK",
@@ -1297,7 +1619,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": 21.0,
-      "doseMgMax": 42.0
+      "doseMgMax": 42.0,
+      "eyewearMode": null,
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "SEEK_LIGHT",
@@ -1309,7 +1634,10 @@
       "targetLuxMin": 250,
       "targetLuxMax": 7315,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "NONE",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "CAFFEINE_CUTOFF",
@@ -1321,7 +1649,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": null,
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "AVOID_LIGHT",
@@ -1333,7 +1664,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 10,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "AMBER_INDOOR_530NM",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "AVOID_LIGHT",
@@ -1345,7 +1679,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 10,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "AMBER_INDOOR_530NM",
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "PEAK_FATIGUE",
@@ -1357,7 +1694,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": null,
+      "melatoninMode": null,
+      "napTier": null
     },
     {
       "type": "MELATONIN",
@@ -1369,7 +1709,10 @@
       "targetLuxMin": null,
       "targetLuxMax": null,
       "doseMgMin": 3.0,
-      "doseMgMax": 3.0
+      "doseMgMax": 3.0,
+      "eyewearMode": null,
+      "melatoninMode": "SOPORIFIC",
+      "napTier": null
     },
     {
       "type": "SLEEP",
@@ -1381,7 +1724,10 @@
       "targetLuxMin": 0,
       "targetLuxMax": 0,
       "doseMgMin": null,
-      "doseMgMax": null
+      "doseMgMax": null,
+      "eyewearMode": "NONE",
+      "melatoninMode": null,
+      "napTier": null
     }
   ],
   "checkpoints": [

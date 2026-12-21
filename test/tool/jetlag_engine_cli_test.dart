@@ -57,7 +57,7 @@ void main() {
     final match = RegExp(r'^version:\s*(\S+)\s*$', multiLine: true).firstMatch(pubspec);
     expect(match, isNotNull);
     expect(planEngineVersion, 'circadian_engine-${match!.group(1)}');
-    expect(planEngineVersion, 'circadian_engine-0.3.0');
+    expect(planEngineVersion, 'circadian_engine-0.4.0');
   });
 
   test('engine CLI unknown scenario exits 2 (usage)', () async {

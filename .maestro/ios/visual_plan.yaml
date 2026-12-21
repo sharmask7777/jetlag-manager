@@ -1,0 +1,59 @@
+# iOS variant of ../visual_plan.yaml (same journey + visual tail, iOS bundle
+# id). Visual runs are full/nightly only - deliberately NO `smoke` tag, so the
+# PR-blocking smoke gate and the pre-push hook never pick this flow up.
+#
+# iOS tactics live in ../subflows/ (see smoke_onboarding_to_plan.yaml header):
+# chips are tapped before typing, and `pressKey: Enter` dismisses the keyboard.
+# The block-detail sheet is closed through ../subflows/close_sheet.yaml
+# (scrim tap on iOS; BACK is not assumed to work there).
+# Dates are fixed in December 2027 (see the Android flow for rationale).
+appId: com.jetlagmanager.jetlagManager
+name: Visual plan grid and block detail (iOS)
+---
+- launchApp:
+    clearState: true
+# First launch shows the iOS notification-permission dialog. Dismiss it when
+# present; harmless when already granted.
+- tapOn:
+    text: "Allow"
+    optional: true
+- waitForAnimationToEnd:
+    timeout: 10000
+- runFlow: ../subflows/onboarding.yaml
+- runFlow: ../subflows/create_trip.yaml
+- runFlow: ../subflows/generate_plan.yaml
+- waitForAnimationToEnd:
+    timeout: 10000
+- assertVisible:
+    id: "plan_visual_grid"
+- takeScreenshot: "visual_plan_grid"
+# Tap the first visual segment (ids are plan_segment_<blockId>; Maestro
+# matches id as a regex and taps the first match). Header controls sit above
+# PlanVisual in a NestedScrollView, so scroll until a segment enters view.
+- scrollUntilVisible:
+    element:
+      id: "plan_segment_.*"
+    direction: DOWN
+    timeout: 30000
+- tapOn:
+    id: "plan_segment_.*"
+- extendedWaitUntil:
+    visible:
+      id: "block_detail_sheet"
+    timeout: 30000
+- assertVisible:
+    id: "block_detail_sheet"
+- takeScreenshot: "visual_block_detail"
+- runFlow: ../subflows/close_sheet.yaml
+- assertVisible:
+    id: "plan_visual_grid"
+# HOME -> DESTINATION label toggle: tap the destination segment's text (the
+# id-wrapped SegmentedButton would tap at its center, on the segment
+# boundary); the iOS full flow uses the same text tap.
+- tapOn:
+    text: "Destination time"
+- waitForAnimationToEnd:
+    timeout: 10000
+- assertVisible:
+    text: "Destination time"
+- takeScreenshot: "visual_after_tz_toggle"

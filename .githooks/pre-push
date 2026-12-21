@@ -12,6 +12,11 @@ export PATH="${HOME}/flutter/bin:${HOME}/Library/Android/sdk/platform-tools:${PA
 printf 'pre-push: running the full P0 gate (scripts/check.sh)\n'
 ./scripts/check.sh
 
+if [[ -f packages/circadian_engine_rs/Cargo.toml ]] && command -v cargo-kani >/dev/null 2>&1; then
+  printf 'pre-push: running Kani formal verification (-p ce-verify)\n'
+  (cd packages/circadian_engine_rs && cargo kani -p ce-verify)
+fi
+
 if [[ "${JETLAG_SKIP_MAESTRO:-0}" == "1" ]]; then
   printf 'pre-push: Maestro skipped (JETLAG_SKIP_MAESTRO=1)\n'
   exit 0
@@ -42,7 +47,14 @@ if [[ "${device_attached}" -eq 0 ]]; then
   exit 0
 fi
 
-printf 'pre-push: running Maestro smoke flows\n'
-# Top-level flows only: .maestro/ios/ holds the iOS-appId variants, which must
-# never run against an Android device (scripts/e2e_ios.sh targets that dir).
-maestro test .maestro/*.yaml --include-tags=smoke
+# Pick the flow set matching the attached platform: .maestro/*.yaml carry the
+# Android appId, .maestro/ios/*.yaml the iOS bundle id (scripts/e2e_android.sh
+# and scripts/e2e_ios.sh target the same split). Running the Android set
+# against a booted iOS simulator was the old bug.
+if adb devices 2>/dev/null | awk 'NR > 1 && $2 == "device" { found = 1 } END { exit !found }'; then
+  printf 'pre-push: running Maestro smoke flows (Android)\n'
+  maestro test .maestro/*.yaml --include-tags=smoke
+else
+  printf 'pre-push: running Maestro smoke flows (iOS)\n'
+  maestro test .maestro/ios/*.yaml --include-tags=smoke
+fi

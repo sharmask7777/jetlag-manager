@@ -66,11 +66,32 @@ void main() {
       expect(formatDurationCountdown(const Duration(minutes: 90)), 'ends in 1 h 30 min');
       expect(formatDurationCountdown(const Duration(hours: 2)), 'ends in 2 h');
       expect(formatDurationCountdown(const Duration(minutes: 45)), 'ends in 45 min');
-      expect(formatDurationCountdown(Duration.zero), 'ends in 0 min');
-      expect(formatDurationCountdown(const Duration(minutes: -5)), 'ends in 0 min');
+      expect(formatDurationCountdown(Duration.zero), 'ends now');
+      expect(formatDurationCountdown(const Duration(minutes: -5)), 'ends now');
       expect(
         formatDurationCountdown(const Duration(minutes: 65), prefix: 'starts'),
         'starts in 1 h 5 min',
+      );
+    });
+
+    test('countdown formatting is days-aware and clamps to now', () {
+      expect(formatDurationCountdown(const Duration(minutes: 90)), 'ends in 1 h 30 min');
+      expect(formatDurationCountdown(const Duration(hours: 2)), 'ends in 2 h');
+      expect(formatDurationCountdown(const Duration(minutes: 45)), 'ends in 45 min');
+      expect(formatDurationCountdown(Duration.zero), 'ends now');
+      expect(formatDurationCountdown(const Duration(minutes: -5)), 'ends now');
+      expect(
+        formatDurationCountdown(const Duration(hours: 24), prefix: 'starts'),
+        'starts in 1 d',
+        reason: 'exact day',
+      );
+      expect(
+        formatDurationCountdown(const Duration(hours: 25), prefix: 'starts'),
+        'starts in 1 d 1 h',
+      );
+      expect(
+        formatDurationCountdown(const Duration(hours: 8809, minutes: 14), prefix: 'starts'),
+        'starts in 367 d 1 h',
       );
     });
 
@@ -105,7 +126,7 @@ void main() {
       expect(
         find.descendant(
           of: byId('now_current_action'),
-          matching: find.textContaining('SEEK_LIGHT'),
+          matching: find.textContaining('Seek light'),
         ),
         findsWidgets,
       );
@@ -158,10 +179,16 @@ void main() {
       expect(progressValue(tester), closeTo(0.5, 0.02));
     });
 
-    testWidgets('before the horizon: starts-in countdown with the schedule icon', (tester) async {
+    testWidgets('before the horizon: starts-in countdown under the Next card', (tester) async {
       await pumpNow(tester, blocks: [blk('nxt', at(9), at(10), 'SEEK_LIGHT')], nowMs: at(8));
       expect(byId('now_current_action'), findsOneWidget);
-      expect(find.textContaining('starts in 1 h'), findsWidgets);
+      expect(
+        find.descendant(
+          of: byId('now_next_action'),
+          matching: find.textContaining('starts in 1 h'),
+        ),
+        findsOneWidget,
+      );
       expect(find.byIcon(Icons.schedule), findsWidgets);
     });
 
@@ -194,8 +221,29 @@ void main() {
       await pumpNow(tester, blocks: const [], nowMs: at(8));
       expect(byId('now_current_action'), findsOneWidget);
       expect(byId('now_next_action'), findsOneWidget);
-      expect(find.textContaining('Nothing scheduled'), findsWidgets);
-      expect(find.textContaining('No further actions'), findsWidgets);
+    });
+
+    testWidgets('empty plan shows one empty message per card and no countdown', (tester) async {
+      await pumpNow(tester, blocks: const [], nowMs: at(8));
+      expect(find.text('No current action'), findsOneWidget);
+      expect(find.text('No further actions'), findsOneWidget);
+      expect(find.textContaining('starts in'), findsNothing);
+      expect(find.textContaining('Nothing scheduled'), findsNothing);
+    });
+
+    testWidgets('next countdown never renders inside the Now card', (tester) async {
+      await pumpNow(tester, blocks: [blk('nxt', at(9), at(10), 'SEEK_LIGHT')], nowMs: at(8));
+      expect(
+        find.descendant(of: byId('now_current_action'), matching: find.textContaining('starts in')),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: byId('now_next_action'),
+          matching: find.textContaining('starts in 1 h'),
+        ),
+        findsOneWidget,
+      );
     });
   });
 }

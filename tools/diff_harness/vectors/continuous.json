@@ -1,0 +1,1410 @@
+{
+  "jfk_oscillator": {
+    "effective_melanopic_lux": [
+      {
+        "ambientLux": 0.0,
+        "asleep": false,
+        "hasBlackoutMask": false,
+        "etaAge": 0.85,
+        "etaLens": 0.9,
+        "kappaSpec": 1.05,
+        "result": 0.0
+      },
+      {
+        "ambientLux": 0.0,
+        "asleep": false,
+        "hasBlackoutMask": true,
+        "etaAge": 0.85,
+        "etaLens": 0.9,
+        "kappaSpec": 1.05,
+        "result": 0.0
+      },
+      {
+        "ambientLux": 0.0,
+        "asleep": true,
+        "hasBlackoutMask": false,
+        "etaAge": 0.85,
+        "etaLens": 0.9,
+        "kappaSpec": 1.05,
+        "result": 0.0
+      },
+      {
+        "ambientLux": 0.0,
+        "asleep": true,
+        "hasBlackoutMask": true,
+        "etaAge": 0.85,
+        "etaLens": 0.9,
+        "kappaSpec": 1.05,
+        "result": 0.0
+      },
+      {
+        "ambientLux": 500.0,
+        "asleep": false,
+        "hasBlackoutMask": false,
+        "etaAge": 0.85,
+        "etaLens": 0.9,
+        "kappaSpec": 1.05,
+        "result": 401.625
+      },
+      {
+        "ambientLux": 500.0,
+        "asleep": false,
+        "hasBlackoutMask": true,
+        "etaAge": 0.85,
+        "etaLens": 0.9,
+        "kappaSpec": 1.05,
+        "result": 401.625
+      },
+      {
+        "ambientLux": 500.0,
+        "asleep": true,
+        "hasBlackoutMask": false,
+        "etaAge": 0.85,
+        "etaLens": 0.9,
+        "kappaSpec": 1.05,
+        "result": 4.4625
+      },
+      {
+        "ambientLux": 500.0,
+        "asleep": true,
+        "hasBlackoutMask": true,
+        "etaAge": 0.85,
+        "etaLens": 0.9,
+        "kappaSpec": 1.05,
+        "result": 0.0
+      },
+      {
+        "ambientLux": 100000.0,
+        "asleep": false,
+        "hasBlackoutMask": false,
+        "etaAge": 0.85,
+        "etaLens": 0.9,
+        "kappaSpec": 1.05,
+        "result": 80325.0
+      },
+      {
+        "ambientLux": 100000.0,
+        "asleep": false,
+        "hasBlackoutMask": true,
+        "etaAge": 0.85,
+        "etaLens": 0.9,
+        "kappaSpec": 1.05,
+        "result": 80325.0
+      },
+      {
+        "ambientLux": 100000.0,
+        "asleep": true,
+        "hasBlackoutMask": false,
+        "etaAge": 0.85,
+        "etaLens": 0.9,
+        "kappaSpec": 1.05,
+        "result": 892.5000000000001
+      },
+      {
+        "ambientLux": 100000.0,
+        "asleep": true,
+        "hasBlackoutMask": true,
+        "etaAge": 0.85,
+        "etaLens": 0.9,
+        "kappaSpec": 1.05,
+        "result": 0.0
+      }
+    ],
+    "activation_rate": [
+      {
+        "effectiveLux": 0.0,
+        "result": 0.0
+      },
+      {
+        "effectiveLux": 10.0,
+        "result": 0.0002949480384195683
+      },
+      {
+        "effectiveLux": 500.0,
+        "result": 0.019117977822546817
+      },
+      {
+        "effectiveLux": 100000.0,
+        "result": 0.3241187235379871
+      }
+    ],
+    "light_drive": [
+      {
+        "x": -0.7,
+        "xc": 0.65,
+        "n": 0.25,
+        "effectiveLux": 0.0,
+        "result": 0.0
+      },
+      {
+        "x": -0.7,
+        "xc": 0.65,
+        "n": 0.25,
+        "effectiveLux": 500.0,
+        "result": 0.5025122234700785
+      },
+      {
+        "x": -0.7,
+        "xc": 0.65,
+        "n": 0.25,
+        "effectiveLux": 100000.0,
+        "result": 8.519395824451284
+      }
+    ],
+    "advance_photoreceptor_exact": [
+      {
+        "n": 0.25,
+        "effectiveLux": 0.0,
+        "dtH": 0.0,
+        "result": 0.25
+      },
+      {
+        "n": 0.25,
+        "effectiveLux": 500.0,
+        "dtH": 0.0,
+        "result": 0.25
+      },
+      {
+        "n": 0.25,
+        "effectiveLux": 100000.0,
+        "dtH": 0.0,
+        "result": 0.25
+      },
+      {
+        "n": 0.25,
+        "effectiveLux": 0.0,
+        "dtH": 0.05,
+        "result": 0.2448047411423649
+      },
+      {
+        "n": 0.25,
+        "effectiveLux": 500.0,
+        "dtH": 0.05,
+        "result": 0.2863238115623417
+      },
+      {
+        "n": 0.25,
+        "effectiveLux": 100000.0,
+        "dtH": 0.05,
+        "result": 0.7089397467240912
+      },
+      {
+        "n": 0.25,
+        "effectiveLux": 0.0,
+        "dtH": 0.15,
+        "result": 0.2347358684222833
+      },
+      {
+        "n": 0.25,
+        "effectiveLux": 500.0,
+        "dtH": 0.15,
+        "result": 0.350965335752813
+      },
+      {
+        "n": 0.25,
+        "effectiveLux": 100000.0,
+        "dtH": 0.15,
+        "result": 0.9418412408597047
+      },
+      {
+        "n": 0.25,
+        "effectiveLux": 0.0,
+        "dtH": 0.25,
+        "result": 0.2250811306465664
+      },
+      {
+        "n": 0.25,
+        "effectiveLux": 500.0,
+        "dtH": 0.25,
+        "result": 0.4062308513730242
+      },
+      {
+        "n": 0.25,
+        "effectiveLux": 100000.0,
+        "dtH": 0.25,
+        "result": 0.9737826497069227
+      }
+    ],
+    "non_photic_drive": [
+      {
+        "xc": -5.0,
+        "asleep": true,
+        "result": -0.04266666666666667
+      },
+      {
+        "xc": -5.0,
+        "asleep": false,
+        "result": 0.021333333333333333
+      },
+      {
+        "xc": -5.0,
+        "asleep": null,
+        "result": 0.0
+      },
+      {
+        "xc": -0.5,
+        "asleep": true,
+        "result": -0.04266472969093536
+      },
+      {
+        "xc": -0.5,
+        "asleep": false,
+        "result": 0.021332364845467678
+      },
+      {
+        "xc": -0.5,
+        "asleep": null,
+        "result": 0.0
+      },
+      {
+        "xc": 0.0,
+        "asleep": true,
+        "result": -0.021333333333333336
+      },
+      {
+        "xc": 0.0,
+        "asleep": false,
+        "result": 0.010666666666666666
+      },
+      {
+        "xc": 0.0,
+        "asleep": null,
+        "result": 0.0
+      },
+      {
+        "xc": 0.5,
+        "asleep": true,
+        "result": -0.000001936975731304358
+      },
+      {
+        "xc": 0.5,
+        "asleep": false,
+        "result": 9.68487865652179e-7
+      },
+      {
+        "xc": 0.5,
+        "asleep": null,
+        "result": 0.0
+      },
+      {
+        "xc": 5.0,
+        "asleep": true,
+        "result": -0.0
+      },
+      {
+        "xc": 5.0,
+        "asleep": false,
+        "result": 0.0
+      },
+      {
+        "xc": 5.0,
+        "asleep": null,
+        "result": 0.0
+      }
+    ],
+    "step": [
+      {
+        "tauXh": 24.2,
+        "x": -0.7,
+        "xc": 0.65,
+        "n": 0.25,
+        "effectiveLux": 0.0,
+        "dtH": 0.0,
+        "melatoninEffect": 0.015,
+        "asleep": true,
+        "nextX": -0.7,
+        "nextXc": 0.65,
+        "nextN": 0.25
+      },
+      {
+        "tauXh": 24.2,
+        "x": -0.7,
+        "xc": 0.65,
+        "n": 0.25,
+        "effectiveLux": 1000.0,
+        "dtH": 0.0,
+        "melatoninEffect": 0.015,
+        "asleep": true,
+        "nextX": -0.7,
+        "nextXc": 0.65,
+        "nextN": 0.25
+      },
+      {
+        "tauXh": 24.2,
+        "x": -0.7,
+        "xc": 0.65,
+        "n": 0.25,
+        "effectiveLux": 100000.0,
+        "dtH": 0.0,
+        "melatoninEffect": 0.015,
+        "asleep": true,
+        "nextX": -0.7,
+        "nextXc": 0.65,
+        "nextN": 0.25
+      },
+      {
+        "tauXh": 24.2,
+        "x": -0.7,
+        "xc": 0.65,
+        "n": 0.25,
+        "effectiveLux": 0.0,
+        "dtH": 0.0,
+        "melatoninEffect": 0.015,
+        "asleep": false,
+        "nextX": -0.7,
+        "nextXc": 0.65,
+        "nextN": 0.25
+      },
+      {
+        "tauXh": 24.2,
+        "x": -0.7,
+        "xc": 0.65,
+        "n": 0.25,
+        "effectiveLux": 1000.0,
+        "dtH": 0.0,
+        "melatoninEffect": 0.015,
+        "asleep": false,
+        "nextX": -0.7,
+        "nextXc": 0.65,
+        "nextN": 0.25
+      },
+      {
+        "tauXh": 24.2,
+        "x": -0.7,
+        "xc": 0.65,
+        "n": 0.25,
+        "effectiveLux": 100000.0,
+        "dtH": 0.0,
+        "melatoninEffect": 0.015,
+        "asleep": false,
+        "nextX": -0.7,
+        "nextXc": 0.65,
+        "nextN": 0.25
+      },
+      {
+        "tauXh": 24.2,
+        "x": -0.7,
+        "xc": 0.65,
+        "n": 0.25,
+        "effectiveLux": 0.0,
+        "dtH": 0.0,
+        "melatoninEffect": 0.015,
+        "asleep": null,
+        "nextX": -0.7,
+        "nextXc": 0.65,
+        "nextN": 0.25
+      },
+      {
+        "tauXh": 24.2,
+        "x": -0.7,
+        "xc": 0.65,
+        "n": 0.25,
+        "effectiveLux": 1000.0,
+        "dtH": 0.0,
+        "melatoninEffect": 0.015,
+        "asleep": null,
+        "nextX": -0.7,
+        "nextXc": 0.65,
+        "nextN": 0.25
+      },
+      {
+        "tauXh": 24.2,
+        "x": -0.7,
+        "xc": 0.65,
+        "n": 0.25,
+        "effectiveLux": 100000.0,
+        "dtH": 0.0,
+        "melatoninEffect": 0.015,
+        "asleep": null,
+        "nextX": -0.7,
+        "nextXc": 0.65,
+        "nextN": 0.25
+      },
+      {
+        "tauXh": 24.2,
+        "x": -0.7,
+        "xc": 0.65,
+        "n": 0.25,
+        "effectiveLux": 0.0,
+        "dtH": 0.05,
+        "melatoninEffect": 0.015,
+        "asleep": true,
+        "nextX": -0.6923665936163843,
+        "nextXc": 0.6577395586604264,
+        "nextN": 0.2448047411423649
+      },
+      {
+        "tauXh": 24.2,
+        "x": -0.7,
+        "xc": 0.65,
+        "n": 0.25,
+        "effectiveLux": 1000.0,
+        "dtH": 0.05,
+        "melatoninEffect": 0.015,
+        "asleep": true,
+        "nextX": -0.6826372011196594,
+        "nextXc": 0.6634803615018348,
+        "nextN": 0.3078866539192454
+      },
+      {
+        "tauXh": 24.2,
+        "x": -0.7,
+        "xc": 0.65,
+        "n": 0.25,
+        "effectiveLux": 100000.0,
+        "dtH": 0.05,
+        "melatoninEffect": 0.015,
+        "asleep": true,
+        "nextX": -0.6219324488431821,
+        "nextXc": 0.6984566734368494,
+        "nextN": 0.7089397467240912
+      },
+      {
+        "tauXh": 24.2,
+        "x": -0.7,
+        "xc": 0.65,
+        "n": 0.25,
+        "effectiveLux": 0.0,
+        "dtH": 0.05,
+        "melatoninEffect": 0.015,
+        "asleep": false,
+        "nextX": -0.6923665918618732,
+        "nextXc": 0.6577395586487789,
+        "nextN": 0.2448047411423649
+      },
+      {
+        "tauXh": 24.2,
+        "x": -0.7,
+        "xc": 0.65,
+        "n": 0.25,
+        "effectiveLux": 1000.0,
+        "dtH": 0.05,
+        "melatoninEffect": 0.015,
+        "asleep": false,
+        "nextX": -0.6826371994641159,
+        "nextXc": 0.6634803614845403,
+        "nextN": 0.3078866539192454
+      },
+      {
+        "tauXh": 24.2,
+        "x": -0.7,
+        "xc": 0.65,
+        "n": 0.25,
+        "effectiveLux": 100000.0,
+        "dtH": 0.05,
+        "melatoninEffect": 0.015,
+        "asleep": false,
+        "nextX": -0.6219324477172016,
+        "nextXc": 0.6984566733996171,
+        "nextN": 0.7089397467240912
+      },
+      {
+        "tauXh": 24.2,
+        "x": -0.7,
+        "xc": 0.65,
+        "n": 0.25,
+        "effectiveLux": 0.0,
+        "dtH": 0.05,
+        "melatoninEffect": 0.015,
+        "asleep": null,
+        "nextX": -0.6923665924467102,
+        "nextXc": 0.6577395586526614,
+        "nextN": 0.2448047411423649
+      },
+      {
+        "tauXh": 24.2,
+        "x": -0.7,
+        "xc": 0.65,
+        "n": 0.25,
+        "effectiveLux": 1000.0,
+        "dtH": 0.05,
+        "melatoninEffect": 0.015,
+        "asleep": null,
+        "nextX": -0.6826372000159637,
+        "nextXc": 0.6634803614903051,
+        "nextN": 0.3078866539192454
+      },
+      {
+        "tauXh": 24.2,
+        "x": -0.7,
+        "xc": 0.65,
+        "n": 0.25,
+        "effectiveLux": 100000.0,
+        "dtH": 0.05,
+        "melatoninEffect": 0.015,
+        "asleep": null,
+        "nextX": -0.6219324480925283,
+        "nextXc": 0.6984566734120279,
+        "nextN": 0.7089397467240912
+      },
+      {
+        "tauXh": 24.2,
+        "x": -0.7,
+        "xc": 0.65,
+        "n": 0.25,
+        "effectiveLux": 0.0,
+        "dtH": 0.15,
+        "melatoninEffect": 0.015,
+        "asleep": true,
+        "nextX": -0.6767834430471322,
+        "nextXc": 0.6729188288697229,
+        "nextN": 0.2347358684222833
+      },
+      {
+        "tauXh": 24.2,
+        "x": -0.7,
+        "xc": 0.65,
+        "n": 0.25,
+        "effectiveLux": 1000.0,
+        "dtH": 0.15,
+        "melatoninEffect": 0.015,
+        "asleep": true,
+        "nextX": -0.6498094722470585,
+        "nextXc": 0.6881978183710786,
+        "nextN": 0.40627329424661973
+      },
+      {
+        "tauXh": 24.2,
+        "x": -0.7,
+        "xc": 0.65,
+        "n": 0.25,
+        "effectiveLux": 100000.0,
+        "dtH": 0.15,
+        "melatoninEffect": 0.015,
+        "asleep": true,
+        "nextX": -0.5662473889177321,
+        "nextXc": 0.7329252826243576,
+        "nextN": 0.9418412408597047
+      },
+      {
+        "tauXh": 24.2,
+        "x": -0.7,
+        "xc": 0.65,
+        "n": 0.25,
+        "effectiveLux": 0.0,
+        "dtH": 0.15,
+        "melatoninEffect": 0.015,
+        "asleep": false,
+        "nextX": -0.6767834384927374,
+        "nextXc": 0.6729188287745881,
+        "nextN": 0.2347358684222833
+      },
+      {
+        "tauXh": 24.2,
+        "x": -0.7,
+        "xc": 0.65,
+        "n": 0.25,
+        "effectiveLux": 1000.0,
+        "dtH": 0.15,
+        "melatoninEffect": 0.015,
+        "asleep": false,
+        "nextX": -0.6498094683303278,
+        "nextXc": 0.6881978182437096,
+        "nextN": 0.40627329424661973
+      },
+      {
+        "tauXh": 24.2,
+        "x": -0.7,
+        "xc": 0.65,
+        "n": 0.25,
+        "effectiveLux": 100000.0,
+        "dtH": 0.15,
+        "melatoninEffect": 0.015,
+        "asleep": false,
+        "nextX": -0.5662473868302039,
+        "nextXc": 0.7329252825010433,
+        "nextN": 0.9418412408597047
+      },
+      {
+        "tauXh": 24.2,
+        "x": -0.7,
+        "xc": 0.65,
+        "n": 0.25,
+        "effectiveLux": 0.0,
+        "dtH": 0.15,
+        "melatoninEffect": 0.015,
+        "asleep": null,
+        "nextX": -0.6767834400108689,
+        "nextXc": 0.6729188288062998,
+        "nextN": 0.2347358684222833
+      },
+      {
+        "tauXh": 24.2,
+        "x": -0.7,
+        "xc": 0.65,
+        "n": 0.25,
+        "effectiveLux": 1000.0,
+        "dtH": 0.15,
+        "melatoninEffect": 0.015,
+        "asleep": null,
+        "nextX": -0.6498094696359047,
+        "nextXc": 0.6881978182861659,
+        "nextN": 0.40627329424661973
+      },
+      {
+        "tauXh": 24.2,
+        "x": -0.7,
+        "xc": 0.65,
+        "n": 0.25,
+        "effectiveLux": 100000.0,
+        "dtH": 0.15,
+        "melatoninEffect": 0.015,
+        "asleep": null,
+        "nextX": -0.5662473875260465,
+        "nextXc": 0.7329252825421481,
+        "nextN": 0.9418412408597047
+      },
+      {
+        "tauXh": 24.2,
+        "x": -0.7,
+        "xc": 0.65,
+        "n": 0.25,
+        "effectiveLux": 0.0,
+        "dtH": 0.25,
+        "melatoninEffect": 0.015,
+        "asleep": true,
+        "nextX": -0.6607800431909707,
+        "nextXc": 0.6876892201607127,
+        "nextN": 0.2250811306465664
+      },
+      {
+        "tauXh": 24.2,
+        "x": -0.7,
+        "xc": 0.65,
+        "n": 0.25,
+        "effectiveLux": 1000.0,
+        "dtH": 0.25,
+        "melatoninEffect": 0.015,
+        "asleep": true,
+        "nextX": -0.6189560886147051,
+        "nextXc": 0.7103762620369155,
+        "nextN": 0.4853118833413592
+      },
+      {
+        "tauXh": 24.2,
+        "x": -0.7,
+        "xc": 0.65,
+        "n": 0.25,
+        "effectiveLux": 100000.0,
+        "dtH": 0.25,
+        "melatoninEffect": 0.015,
+        "asleep": true,
+        "nextX": -0.538224238085627,
+        "nextXc": 0.7501988017953477,
+        "nextN": 0.9737826497069227
+      },
+      {
+        "tauXh": 24.2,
+        "x": -0.7,
+        "xc": 0.65,
+        "n": 0.25,
+        "effectiveLux": 0.0,
+        "dtH": 0.25,
+        "melatoninEffect": 0.015,
+        "asleep": false,
+        "nextX": -0.6607800365574124,
+        "nextXc": 0.6876892199194419,
+        "nextN": 0.2250811306465664
+      },
+      {
+        "tauXh": 24.2,
+        "x": -0.7,
+        "xc": 0.65,
+        "n": 0.25,
+        "effectiveLux": 1000.0,
+        "dtH": 0.25,
+        "melatoninEffect": 0.015,
+        "asleep": false,
+        "nextX": -0.618956083290325,
+        "nextXc": 0.7103762617397069,
+        "nextN": 0.4853118833413592
+      },
+      {
+        "tauXh": 24.2,
+        "x": -0.7,
+        "xc": 0.65,
+        "n": 0.25,
+        "effectiveLux": 100000.0,
+        "dtH": 0.25,
+        "melatoninEffect": 0.015,
+        "asleep": false,
+        "nextX": -0.5382242353962016,
+        "nextXc": 0.750198801592387,
+        "nextN": 0.9737826497069227
+      },
+      {
+        "tauXh": 24.2,
+        "x": -0.7,
+        "xc": 0.65,
+        "n": 0.25,
+        "effectiveLux": 0.0,
+        "dtH": 0.25,
+        "melatoninEffect": 0.015,
+        "asleep": null,
+        "nextX": -0.6607800387685984,
+        "nextXc": 0.6876892199998657,
+        "nextN": 0.2250811306465664
+      },
+      {
+        "tauXh": 24.2,
+        "x": -0.7,
+        "xc": 0.65,
+        "n": 0.25,
+        "effectiveLux": 1000.0,
+        "dtH": 0.25,
+        "melatoninEffect": 0.015,
+        "asleep": null,
+        "nextX": -0.6189560850651183,
+        "nextXc": 0.7103762618387764,
+        "nextN": 0.4853118833413592
+      },
+      {
+        "tauXh": 24.2,
+        "x": -0.7,
+        "xc": 0.65,
+        "n": 0.25,
+        "effectiveLux": 100000.0,
+        "dtH": 0.25,
+        "melatoninEffect": 0.015,
+        "asleep": null,
+        "nextX": -0.5382242362926766,
+        "nextXc": 0.7501988016600406,
+        "nextN": 0.9737826497069227
+      }
+    ]
+  },
+  "melatonin_pk": {
+    "bolus_h3_pmol_per_l": [
+      {
+        "doseMg": 0.0,
+        "result": 0.0
+      },
+      {
+        "doseMg": 0.3,
+        "result": 1291.5
+      },
+      {
+        "doseMg": 3.0,
+        "result": 12915.000000000002
+      },
+      {
+        "doseMg": 5.0,
+        "result": 21525.0
+      }
+    ],
+    "endogenous_synthesis_pmol_per_l_per_h": [
+      {
+        "phaseRad": 0.0,
+        "result": 0.0
+      },
+      {
+        "phaseRad": 0.55,
+        "result": 0.0
+      },
+      {
+        "phaseRad": 1.1,
+        "result": 0.0
+      },
+      {
+        "phaseRad": 1.6500000000000001,
+        "result": 0.0
+      },
+      {
+        "phaseRad": 2.2,
+        "result": 0.0
+      },
+      {
+        "phaseRad": 2.75,
+        "result": 290.04
+      },
+      {
+        "phaseRad": 3.3000000000000003,
+        "result": 290.04
+      },
+      {
+        "phaseRad": 3.8500000000000005,
+        "result": 290.04
+      },
+      {
+        "phaseRad": 4.4,
+        "result": 290.04
+      },
+      {
+        "phaseRad": 4.95,
+        "result": 290.04
+      },
+      {
+        "phaseRad": 5.5,
+        "result": 0.0
+      },
+      {
+        "phaseRad": 6.050000000000001,
+        "result": 0.0
+      }
+    ],
+    "effect": [
+      {
+        "h2PmolPerL": 0.0,
+        "result": 6.482955667158004e-10
+      },
+      {
+        "h2PmolPerL": 200.0,
+        "result": 3.5395675587123866e-8
+      },
+      {
+        "h2PmolPerL": 861.0,
+        "result": 0.0097565
+      },
+      {
+        "h2PmolPerL": 5000.0,
+        "result": 0.019513
+      }
+    ],
+    "step": [
+      {
+        "x": -0.95,
+        "xc": 0.25,
+        "h1": 40.0,
+        "h2": 150.0,
+        "h3": 100.0,
+        "dtH": 0.0,
+        "lightDrive": 0.0,
+        "oralDoseMg": 0.0,
+        "nextH1": 40.0,
+        "nextH2": 150.0,
+        "nextH3": 100.0
+      },
+      {
+        "x": -0.95,
+        "xc": 0.25,
+        "h1": 40.0,
+        "h2": 150.0,
+        "h3": 100.0,
+        "dtH": 0.0,
+        "lightDrive": 0.1,
+        "oralDoseMg": 0.0,
+        "nextH1": 40.0,
+        "nextH2": 150.0,
+        "nextH3": 100.0
+      },
+      {
+        "x": -0.95,
+        "xc": 0.25,
+        "h1": 40.0,
+        "h2": 150.0,
+        "h3": 100.0,
+        "dtH": 0.0,
+        "lightDrive": 0.0,
+        "oralDoseMg": 3.0,
+        "nextH1": 40.0,
+        "nextH2": 150.0,
+        "nextH3": 100.0
+      },
+      {
+        "x": -0.95,
+        "xc": 0.25,
+        "h1": 40.0,
+        "h2": 150.0,
+        "h3": 100.0,
+        "dtH": 0.0,
+        "lightDrive": 0.1,
+        "oralDoseMg": 3.0,
+        "nextH1": 40.0,
+        "nextH2": 150.0,
+        "nextH3": 100.0
+      },
+      {
+        "x": -0.95,
+        "xc": 0.25,
+        "h1": 40.0,
+        "h2": 150.0,
+        "h3": 100.0,
+        "dtH": 0.05,
+        "lightDrive": 0.0,
+        "oralDoseMg": 0.0,
+        "nextH1": 48.26803888062045,
+        "nextH2": 153.83624502464892,
+        "nextH3": 93.239383375
+      },
+      {
+        "x": -0.95,
+        "xc": 0.25,
+        "h1": 40.0,
+        "h2": 150.0,
+        "h3": 100.0,
+        "dtH": 0.05,
+        "lightDrive": 0.1,
+        "oralDoseMg": 0.0,
+        "nextH1": 38.79958417497422,
+        "nextH2": 153.16695524690192,
+        "nextH3": 93.239383375
+      },
+      {
+        "x": -0.95,
+        "xc": 0.25,
+        "h1": 40.0,
+        "h2": 150.0,
+        "h3": 100.0,
+        "dtH": 0.05,
+        "lightDrive": 0.0,
+        "oralDoseMg": 3.0,
+        "nextH1": 48.26803888062045,
+        "nextH2": 1000.8676648980226,
+        "nextH3": 12135.105746256251
+      },
+      {
+        "x": -0.95,
+        "xc": 0.25,
+        "h1": 40.0,
+        "h2": 150.0,
+        "h3": 100.0,
+        "dtH": 0.05,
+        "lightDrive": 0.1,
+        "oralDoseMg": 3.0,
+        "nextH1": 38.79958417497422,
+        "nextH2": 1000.1983751202755,
+        "nextH3": 12135.105746256251
+      },
+      {
+        "x": -0.95,
+        "xc": 0.25,
+        "h1": 40.0,
+        "h2": 150.0,
+        "h3": 100.0,
+        "dtH": 0.15,
+        "lightDrive": 0.0,
+        "oralDoseMg": 0.0,
+        "nextH1": 61.68629593744601,
+        "nextH2": 162.53599036250705,
+        "nextH3": 81.0584282076509
+      },
+      {
+        "x": -0.95,
+        "xc": 0.25,
+        "h1": 40.0,
+        "h2": 150.0,
+        "h3": 100.0,
+        "dtH": 0.15,
+        "lightDrive": 0.1,
+        "oralDoseMg": 0.0,
+        "nextH1": 36.85142109206568,
+        "nextH2": 157.25145170282372,
+        "nextH3": 81.0584282076509
+      },
+      {
+        "x": -0.95,
+        "xc": 0.25,
+        "h1": 40.0,
+        "h2": 150.0,
+        "h3": 100.0,
+        "dtH": 0.15,
+        "lightDrive": 0.0,
+        "oralDoseMg": 3.0,
+        "nextH1": 61.68629593744601,
+        "nextH2": 2393.2599625800276,
+        "nextH3": 10549.754431225765
+      },
+      {
+        "x": -0.95,
+        "xc": 0.25,
+        "h1": 40.0,
+        "h2": 150.0,
+        "h3": 100.0,
+        "dtH": 0.15,
+        "lightDrive": 0.1,
+        "oralDoseMg": 3.0,
+        "nextH1": 36.85142109206568,
+        "nextH2": 2387.975423920344,
+        "nextH3": 10549.754431225765
+      },
+      {
+        "x": -0.95,
+        "xc": 0.25,
+        "h1": 40.0,
+        "h2": 150.0,
+        "h3": 100.0,
+        "dtH": 0.25,
+        "lightDrive": 0.0,
+        "oralDoseMg": 0.0,
+        "nextH1": 71.80855927851329,
+        "nextH2": 171.84653946305792,
+        "nextH3": 70.46881420342613
+      },
+      {
+        "x": -0.95,
+        "xc": 0.25,
+        "h1": 40.0,
+        "h2": 150.0,
+        "h3": 100.0,
+        "dtH": 0.25,
+        "lightDrive": 0.1,
+        "oralDoseMg": 0.0,
+        "nextH1": 35.38179506887702,
+        "nextH2": 158.92535176852755,
+        "nextH3": 70.46881420342613
+      },
+      {
+        "x": -0.95,
+        "xc": 0.25,
+        "h1": 40.0,
+        "h2": 150.0,
+        "h3": 100.0,
+        "dtH": 0.25,
+        "lightDrive": 0.0,
+        "oralDoseMg": 3.0,
+        "nextH1": 71.80855927851329,
+        "nextH2": 3435.7196291041546,
+        "nextH3": 9171.516168575912
+      },
+      {
+        "x": -0.95,
+        "xc": 0.25,
+        "h1": 40.0,
+        "h2": 150.0,
+        "h3": 100.0,
+        "dtH": 0.25,
+        "lightDrive": 0.1,
+        "oralDoseMg": 3.0,
+        "nextH1": 35.38179506887702,
+        "nextH2": 3422.798441409624,
+        "nextH3": 9171.516168575912
+      }
+    ]
+  },
+  "sleep_caffeine": {
+    "advance_s": [
+      {
+        "s": 0.55,
+        "asleep": false,
+        "dtH": 0.0,
+        "result": 0.55
+      },
+      {
+        "s": 0.55,
+        "asleep": false,
+        "dtH": 0.05,
+        "result": 0.5512345671258191
+      },
+      {
+        "s": 0.55,
+        "asleep": false,
+        "dtH": 0.15,
+        "result": 0.5536935496297479
+      },
+      {
+        "s": 0.55,
+        "asleep": false,
+        "dtH": 0.25,
+        "result": 0.5561390582907475
+      },
+      {
+        "s": 0.55,
+        "asleep": true,
+        "dtH": 0.0,
+        "result": 0.55
+      },
+      {
+        "s": 0.55,
+        "asleep": true,
+        "dtH": 0.05,
+        "result": 0.5434912006760584
+      },
+      {
+        "s": 0.55,
+        "asleep": true,
+        "dtH": 0.15,
+        "result": 0.5307037694048036
+      },
+      {
+        "s": 0.55,
+        "asleep": true,
+        "dtH": 0.25,
+        "result": 0.5182172048234117
+      }
+    ],
+    "pk_by_phenotype": [
+      {
+        "metabolism": "FAST",
+        "eliminationRatePerH": 0.19804205158855578,
+        "singleDosePeakTimeH": 1.2832835925364103,
+        "singleDosePeakMgL": 1.4772952779794841,
+        "hoursToResidualFraction25": 8.8098042448026,
+        "fr13CutoffH25": 8.8098042448026,
+        "fr13CutoffH80Floor": 6.0,
+        "multiDoseConcentrationAt": [
+          {
+            "atH": 2.0,
+            "result": 1.729955431467652
+          },
+          {
+            "atH": 6.0,
+            "result": 2.189298051391327
+          },
+          {
+            "atH": 10.0,
+            "result": 2.046952469140603
+          },
+          {
+            "atH": 18.0,
+            "result": 0.42575534213603083
+          }
+        ]
+      },
+      {
+        "metabolism": "NORMAL",
+        "eliminationRatePerH": 0.15403270679109896,
+        "singleDosePeakTimeH": 1.3888314854491601,
+        "singleDosePeakMgL": 1.5379210600642668,
+        "hoursToResidualFraction25": 10.909135011662482,
+        "fr13CutoffH25": 10.909135011662482,
+        "fr13CutoffH80Floor": 6.0,
+        "multiDoseConcentrationAt": [
+          {
+            "atH": 2.0,
+            "result": 1.8484349767532389
+          },
+          {
+            "atH": 6.0,
+            "result": 2.5024572886601177
+          },
+          {
+            "atH": 10.0,
+            "result": 2.4808705894384113
+          },
+          {
+            "atH": 18.0,
+            "result": 0.7317729287203989
+          }
+        ]
+      },
+      {
+        "metabolism": "SLOW",
+        "eliminationRatePerH": 0.09902102579427789,
+        "singleDosePeakTimeH": 1.5810644362611783,
+        "singleDosePeakMgL": 1.628726455950713,
+        "hoursToResidualFraction25": 16.093866410323958,
+        "fr13CutoffH25": 16.093866410323958,
+        "fr13CutoffH80Floor": 6.0,
+        "multiDoseConcentrationAt": [
+          {
+            "atH": 2.0,
+            "result": 2.0090393223237797
+          },
+          {
+            "atH": 6.0,
+            "result": 2.9900743687389393
+          },
+          {
+            "atH": 10.0,
+            "result": 3.2422925444428596
+          },
+          {
+            "atH": 18.0,
+            "result": 1.4807825567608954
+          }
+        ]
+      },
+      {
+        "metabolism": "CYP1A2_INHIBITED",
+        "eliminationRatePerH": 0.08664339756999316,
+        "singleDosePeakTimeH": 1.6406255053734962,
+        "singleDosePeakMgL": 1.6523650883368435,
+        "hoursToResidualFraction25": 18.15177925353958,
+        "fr13CutoffH25": 18.15177925353958,
+        "fr13CutoffH80Floor": 6.0,
+        "multiDoseConcentrationAt": [
+          {
+            "atH": 2.0,
+            "result": 2.0472144664768552
+          },
+          {
+            "atH": 6.0,
+            "result": 3.1175878552907434
+          },
+          {
+            "atH": 10.0,
+            "result": 3.4585806411796067
+          },
+          {
+            "atH": 18.0,
+            "result": 1.7429714611867633
+          }
+        ]
+      },
+      {
+        "metabolism": "PREGNANCY",
+        "eliminationRatePerH": 0.057762265046662105,
+        "singleDosePeakTimeH": 1.8249911878139717,
+        "singleDosePeakMgL": 1.7141912442479454,
+        "hoursToResidualFraction25": 26.332353573497365,
+        "fr13CutoffH25": 26.332353573497365,
+        "fr13CutoffH80Floor": 6.195387785437778,
+        "multiDoseConcentrationAt": [
+          {
+            "atH": 2.0,
+            "result": 2.1393660752583235
+          },
+          {
+            "atH": 6.0,
+            "result": 3.4451353642918763
+          },
+          {
+            "atH": 10.0,
+            "result": 4.046538567151656
+          },
+          {
+            "atH": 18.0,
+            "result": 2.5661404007616224
+          }
+        ]
+      }
+    ],
+    "body_weight": [
+      {
+        "bodyWeightKg": 50.0,
+        "volumeOfDistributionL": 30.0,
+        "recommendedDoseMg": 30.0,
+        "recommendedMinDoseMg": 15.0
+      },
+      {
+        "bodyWeightKg": 70.0,
+        "volumeOfDistributionL": 42.0,
+        "recommendedDoseMg": 42.0,
+        "recommendedMinDoseMg": 21.0
+      },
+      {
+        "bodyWeightKg": 95.0,
+        "volumeOfDistributionL": 57.0,
+        "recommendedDoseMg": 57.0,
+        "recommendedMinDoseMg": 28.5
+      }
+    ],
+    "effective_sleep_pressure": [
+      {
+        "s": 0.72,
+        "caffeineMgL": 0.0,
+        "result": 0.72
+      },
+      {
+        "s": 0.72,
+        "caffeineMgL": 1.5,
+        "result": 0.6737142857142857
+      },
+      {
+        "s": 0.72,
+        "caffeineMgL": 12.5,
+        "result": 0.504
+      }
+    ],
+    "advance_s_modulated": [
+      {
+        "s": 0.65,
+        "asleep": false,
+        "dtH": 0.25,
+        "oscX": -0.8,
+        "caffeineMgL": 0.0,
+        "caffeineThreshMgL": 1.0,
+        "result": 0.6547748231150258
+      },
+      {
+        "s": 0.65,
+        "asleep": false,
+        "dtH": 0.25,
+        "oscX": -0.8,
+        "caffeineMgL": 0.5,
+        "caffeineThreshMgL": 1.0,
+        "result": 0.6547748231150258
+      },
+      {
+        "s": 0.65,
+        "asleep": false,
+        "dtH": 0.25,
+        "oscX": -0.8,
+        "caffeineMgL": 2.5,
+        "caffeineThreshMgL": 1.0,
+        "result": 0.6547748231150258
+      },
+      {
+        "s": 0.65,
+        "asleep": true,
+        "dtH": 0.25,
+        "oscX": -0.8,
+        "caffeineMgL": 0.0,
+        "caffeineThreshMgL": 1.0,
+        "result": 0.609529073649967
+      },
+      {
+        "s": 0.65,
+        "asleep": true,
+        "dtH": 0.25,
+        "oscX": -0.8,
+        "caffeineMgL": 0.5,
+        "caffeineThreshMgL": 1.0,
+        "result": 0.609529073649967
+      },
+      {
+        "s": 0.65,
+        "asleep": true,
+        "dtH": 0.25,
+        "oscX": -0.8,
+        "caffeineMgL": 2.5,
+        "caffeineThreshMgL": 1.0,
+        "result": 0.6154351051765977
+      }
+    ],
+    "advance_sleep_inertia": [
+      {
+        "w": 0.2,
+        "asleep": false,
+        "justWokeFromLongSleep": false,
+        "dtH": 0.25,
+        "result": 0.11475068414748656
+      },
+      {
+        "w": 0.2,
+        "asleep": false,
+        "justWokeFromLongSleep": true,
+        "dtH": 0.25,
+        "result": 0.20081369725810144
+      },
+      {
+        "w": 0.2,
+        "asleep": true,
+        "justWokeFromLongSleep": false,
+        "dtH": 0.25,
+        "result": 0.0
+      },
+      {
+        "w": 0.2,
+        "asleep": true,
+        "justWokeFromLongSleep": true,
+        "dtH": 0.25,
+        "result": 0.0
+      }
+    ],
+    "alertness": [
+      {
+        "s": 0.4,
+        "x": 0.5,
+        "xc": -0.4,
+        "h": 0.6,
+        "sleepInertiaW": 0.1,
+        "caffeineMgL": 0.0,
+        "circadianAlertness": 0.14542,
+        "baseAlertness": 0.64542,
+        "effectiveAlertness": 0.64542
+      },
+      {
+        "s": 0.4,
+        "x": 0.5,
+        "xc": -0.4,
+        "h": 0.6,
+        "sleepInertiaW": 0.1,
+        "caffeineMgL": 2.0,
+        "circadianAlertness": 0.14542,
+        "baseAlertness": 0.64542,
+        "effectiveAlertness": 0.674764551724138
+      }
+    ]
+  }
+}
