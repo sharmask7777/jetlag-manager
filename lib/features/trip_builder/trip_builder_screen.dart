@@ -8,6 +8,9 @@ import 'package:jetlag_manager/core/time/tz_resolver.dart';
 import 'package:jetlag_manager/data/db/app_database.dart';
 import 'package:jetlag_manager/data/repositories/trip_repository.dart';
 import 'package:jetlag_manager/features/trip_builder/leg_form.dart';
+import 'package:jetlag_manager/features/trip_builder/ticket_ocr_service.dart';
+import 'package:jetlag_manager/features/trip_builder/ticket_scan_review_sheet.dart';
+import 'package:jetlag_manager/features/trip_builder/ticket_text_parser.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Layover length that splits a trip into distinct segments (FR-05):
@@ -165,6 +168,7 @@ class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
   bool _tripMissing = false;
   bool _loadError = false;
   bool _saving = false;
+  bool _scanning = false;
   bool _showLegForm = false;
   List<_SavedLeg> _savedLegs = const [];
   String? _titleError;
@@ -298,6 +302,118 @@ class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
   void _removeLeg(int index) {
     setState(() {
       _savedLegs = [..._savedLegs]..removeAt(index);
+    });
+  }
+
+  /// Captures a ticket photo, runs on-device OCR, parses candidate legs and
+  /// opens the review sheet. Every failure path lands in [_saveError] without
+  /// touching [_savedLegs]; cancel is a silent no-op.
+  Future<void> _scanTicket() async {
+    if (_scanning) {
+      return;
+    }
+    setState(() {
+      _scanning = true;
+      _saveError = null;
+    });
+    try {
+      final result = await ref.read(ticketOcrServiceProvider).captureAndRecognize();
+      if (!mounted) {
+        return;
+      }
+      switch (result) {
+        case TicketOcrCancelled():
+          return;
+        case TicketOcrPermissionDenied():
+          setState(() {
+            _saveError =
+                'Camera permission is needed to scan a ticket. '
+                'You can still add legs manually.';
+          });
+        case TicketOcrUnavailable(:final reason):
+          setState(() {
+            _saveError = _unavailableScanMessage(reason);
+          });
+        case TicketOcrSuccess(:final rawText):
+          await _openScanReview(rawText);
+      }
+    } on Object {
+      if (mounted) {
+        setState(() {
+          _saveError = 'Ticket scanning failed. Please try again or add the leg manually.';
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _scanning = false);
+      }
+    }
+  }
+
+  String _unavailableScanMessage(String? reason) {
+    final trimmed = reason?.trim();
+    final detail = trimmed == null || trimmed.isEmpty ? '' : ' ($trimmed)';
+    return 'Ticket scanning is unavailable on this device$detail. '
+        'You can still add legs manually.';
+  }
+
+  Future<void> _openScanReview(String rawText) async {
+    final candidates = await parseTicketText(
+      rawText,
+      ref.read(airportRepositoryProvider),
+      DateTime.fromMillisecondsSinceEpoch(ref.read(nowUtcMsProvider)(), isUtc: true),
+    );
+    if (!mounted) {
+      return;
+    }
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => TicketScanReviewSheet(
+        rawText: rawText,
+        initialCandidates: candidates,
+        maxSelectableCount: _maxLegs - _savedLegs.length,
+        onAddLegs: _appendScannedLegs,
+        onEnterManually: _enterManualFromScan,
+      ),
+    );
+  }
+
+  void _appendScannedLegs(List<ScannedLegSelection> selections) {
+    if (!mounted) {
+      return;
+    }
+    final remaining = _maxLegs - _savedLegs.length;
+    if (remaining <= 0) {
+      return;
+    }
+    final additions = [
+      for (final selection in selections.take(remaining))
+        _SavedLeg(
+          resolved: selection.resolved,
+          carrierIata: selection.carrierIata,
+          flightNumber: selection.flightNumber,
+        ),
+    ];
+    if (additions.isEmpty) {
+      return;
+    }
+    setState(() {
+      _savedLegs = [..._savedLegs, ...additions];
+      _saveError = null;
+    });
+  }
+
+  void _enterManualFromScan() {
+    if (!mounted) {
+      return;
+    }
+    if (_showLegForm || _savedLegs.length >= _maxLegs) {
+      return;
+    }
+    setState(() {
+      _showLegForm = true;
+      _saveError = null;
     });
   }
 
@@ -489,6 +605,7 @@ class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
     final labels = _displayLabels();
     final errorStyle = TextStyle(color: Theme.of(context).colorScheme.error);
     final canAddLeg = _savedLegs.length < _maxLegs && !_showLegForm;
+    final canScan = canAddLeg && !_scanning;
     return Scaffold(
       appBar: AppBar(title: Text(widget.tripId == null ? 'New trip' : 'Trip builder')),
       // SingleChildScrollView (not ListView) so every leg card and control
@@ -534,12 +651,28 @@ class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
                 onSaved: _onLegSaved,
                 onCancel: () => setState(() => _showLegForm = false),
               ),
-            Semantics(
-              identifier: 'trip_add_leg',
-              child: FilledButton(
-                onPressed: canAddLeg ? () => setState(() => _showLegForm = true) : null,
-                child: const Text('Add leg'),
-              ),
+            Row(
+              children: [
+                Expanded(
+                  child: Semantics(
+                    identifier: 'trip_add_leg',
+                    child: FilledButton(
+                      onPressed: canAddLeg ? () => setState(() => _showLegForm = true) : null,
+                      child: const Text('Add leg'),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Semantics(
+                    identifier: 'trip_scan_ticket',
+                    child: FilledButton(
+                      onPressed: canScan ? () => unawaited(_scanTicket()) : null,
+                      child: const Text('Scan ticket'),
+                    ),
+                  ),
+                ),
+              ],
             ),
             if (_savedLegs.length >= _maxLegs)
               const Padding(
