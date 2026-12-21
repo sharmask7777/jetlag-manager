@@ -113,6 +113,45 @@ BLR → LHR
       expect(fullMonth.single.depLocalWall, '2026-12-24T09:30');
     });
 
+    test('no-year date followed by compact times on the same line keeps the date', () async {
+      for (final dateText in ['24 Dec', 'Dec 24', '24DEC']) {
+        final result = await parse('''
+BLR → LHR
+$dateText 0930 2145
+''');
+        final leg = result.single;
+        expect(leg.depLocalWall, '2026-12-24T09:30', reason: dateText);
+        expect(leg.arrLocalWall, '2026-12-24T21:45', reason: dateText);
+        expect(leg.inferredFields, {InferredField.depYear}, reason: dateText);
+      }
+    });
+
+    test('no-year date followed by colon times on the same line still works', () async {
+      for (final dateText in ['24 Dec', 'Dec 24', '24DEC']) {
+        final result = await parse('''
+BLR → LHR
+$dateText 09:30 21:45
+''');
+        final leg = result.single;
+        expect(leg.depLocalWall, '2026-12-24T09:30', reason: dateText);
+        expect(leg.arrLocalWall, '2026-12-24T21:45', reason: dateText);
+        expect(leg.inferredFields, {InferredField.depYear}, reason: dateText);
+      }
+    });
+
+    test('explicit year followed by compact times on the same line keeps the date', () async {
+      for (final dateText in ['24 Dec 2026', 'Dec 24, 2026', '24DEC 2026', '24 Dec 26']) {
+        final result = await parse('''
+BLR → LHR
+$dateText 0930 2145
+''');
+        final leg = result.single;
+        expect(leg.depLocalWall, '2026-12-24T09:30', reason: dateText);
+        expect(leg.arrLocalWall, '2026-12-24T21:45', reason: dateText);
+        expect(leg.inferredFields, isEmpty, reason: dateText);
+      }
+    });
+
     test('month-day date without year infers upcoming year', () async {
       final result = await parse('''
 BA118

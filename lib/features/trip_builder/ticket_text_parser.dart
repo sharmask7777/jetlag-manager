@@ -62,22 +62,17 @@ const Set<String> _routeNoiseWords = {
   'ANY',
   'DEP',
   'ARR',
-  'PNR',
-  'BAG',
   'UTC',
   'GMT',
   'MON',
   'TUE',
   'WED',
-  'THU',
   'FRI',
-  'SUN',
   'FLT',
   'TKT',
   'ETK',
   'SEQ',
   'GTE',
-  'TER',
   'VIA',
   'PAX',
   'ECO',
@@ -179,13 +174,14 @@ final RegExp _headerPattern = RegExp(
 final RegExp _isoDatePattern = RegExp(r'(?<!\d)(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)');
 
 final RegExp _dayMonthDatePattern = RegExp(
-  r'(?<![A-Za-z0-9])(\d{1,2})\s?([A-Za-z]{3,9})\.?(?:\s*[,/-]?\s*(\d{2,4})(?![A-Za-z0-9:]))?'
+  r'(?<![A-Za-z0-9])(\d{1,2})\s?([A-Za-z]{3,9})\.?'
+  r'(?:\s*[,/-]?\s*((?:19|20|21)\d{2}|\d{2})(?![A-Za-z0-9:]))?'
   '(?![A-Za-z0-9])',
 );
 
 final RegExp _monthDayDatePattern = RegExp(
   r'(?<![A-Za-z0-9])([A-Za-z]{3,9})\.?\s+(\d{1,2})(?![0-9])'
-  r'(?:\s*,?\s*(\d{4}|\d{2})(?![A-Za-z0-9:]))?(?![A-Za-z0-9])',
+  r'(?:\s*,?\s*((?:19|20|21)\d{2}|\d{2})(?![A-Za-z0-9:]))?(?![A-Za-z0-9])',
 );
 
 final RegExp _iataCandidatePattern = RegExp('(?<![A-Za-z0-9])([A-Za-z]{3})(?![A-Za-z0-9])');
