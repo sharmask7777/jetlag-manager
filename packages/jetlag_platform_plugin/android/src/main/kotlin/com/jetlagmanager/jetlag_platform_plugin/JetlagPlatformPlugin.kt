@@ -19,6 +19,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.activity.ActivityAware
@@ -30,6 +31,7 @@ import io.flutter.plugin.common.PluginRegistry
 import java.io.File
 import java.security.KeyStore
 import java.security.SecureRandom
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -318,11 +320,20 @@ private class TicketOcrHandler(
         channel.setMethodCallHandler(null)
         pendingCaptureFile?.delete()
         pendingCaptureFile = null
+        deleteStaleTempFiles()
         active = false
         activity = null
         val result = pendingResult
         pendingResult = null
         result?.success(unavailablePayload("Plugin detached"))
+    }
+
+    private fun deleteStaleTempFiles() {
+        try {
+            File(appContext.cacheDir, "ocr_tmp").listFiles()?.forEach { it.delete() }
+        } catch (_: Exception) {
+            // Best-effort privacy cleanup only; nothing depends on its result.
+        }
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
@@ -371,7 +382,7 @@ private class TicketOcrHandler(
                 return
             }
             // Clear any leftovers from interrupted earlier scans.
-            tempDir.listFiles()?.forEach { it.delete() }
+            deleteStaleTempFiles()
             val tempFile = File(tempDir, "ticket_${System.currentTimeMillis()}.jpg")
             val uri = FileProvider.getUriForFile(
                 appContext, "${appContext.packageName}.ocr_file_provider", tempFile)
@@ -438,46 +449,60 @@ private class TicketOcrHandler(
     }
 
     private fun runTextRecognition(file: File) {
-        val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-        val inputImage = try {
+        var recognizer: TextRecognizer? = null
+        val cleanedUp = AtomicBoolean(false)
+        // Idempotent cleanup: deletes the temp JPEG and closes the recognizer
+        // at most once, whether the synchronous setup path or the async
+        // completion callback wins the race.
+        fun cleanup() {
+            if (cleanedUp.compareAndSet(false, true)) {
+                // Privacy: the captured photo never outlives OCR processing.
+                runCatching { file.delete() }
+                runCatching { recognizer?.close() }
+            }
+        }
+
+        try {
+            val createdRecognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+            recognizer = createdRecognizer
             val uri = FileProvider.getUriForFile(
                 appContext, "${appContext.packageName}.ocr_file_provider", file)
-            InputImage.fromFilePath(appContext, uri)
-        } catch (e: Exception) {
-            file.delete()
-            recognizer.close()
-            finishUnavailable("Could not read captured photo: ${e.message ?: "unknown error"}")
-            return
-        }
-        recognizer.process(inputImage)
-            .addOnCompleteListener { task ->
-                var payload: Map<String, Any?> = unavailablePayload("Text recognition failed")
-                try {
-                    if (task.isSuccessful) {
-                        val visionText = task.result
-                        val lines = mutableListOf<String>()
-                        visionText.textBlocks.forEach { block ->
-                            block.lines.forEach { line -> lines.add(line.text) }
+            val inputImage = InputImage.fromFilePath(appContext, uri)
+            createdRecognizer.process(inputImage)
+                .addOnCompleteListener { task ->
+                    var payload: Map<String, Any?> = unavailablePayload("Text recognition failed")
+                    try {
+                        if (task.isSuccessful) {
+                            val visionText = task.result
+                            val lines = mutableListOf<String>()
+                            visionText.textBlocks.forEach { block ->
+                                block.lines.forEach { line -> lines.add(line.text) }
+                            }
+                            payload = mapOf(
+                                "status" to "ok",
+                                "text" to visionText.text,
+                                "lines" to lines,
+                            )
+                        } else {
+                            val message = task.exception?.message ?: "unknown error"
+                            payload = unavailablePayload("Text recognition failed: $message")
                         }
-                        payload = mapOf(
-                            "status" to "ok",
-                            "text" to visionText.text,
-                            "lines" to lines,
-                        )
-                    } else {
-                        val message = task.exception?.message ?: "unknown error"
-                        payload = unavailablePayload("Text recognition failed: $message")
+                    } catch (e: Exception) {
+                        payload = unavailablePayload(
+                            "Text recognition failed: ${e.message ?: "unknown error"}")
+                    } finally {
+                        cleanup()
+                        finishOnMain(payload)
                     }
-                } catch (e: Exception) {
-                    payload = unavailablePayload(
-                        "Text recognition failed: ${e.message ?: "unknown error"}")
-                } finally {
-                    // Privacy: the captured photo never outlives this callback.
-                    file.delete()
-                    recognizer.close()
-                    finishOnMain(payload)
                 }
-            }
+        } catch (e: Exception) {
+            // Synchronous failure during ML Kit setup or task registration:
+            // still delete the photo, close the recognizer, clear busy state
+            // and complete the pending result.
+            cleanup()
+            finishOnMain(
+                unavailablePayload("Text recognition failed: ${e.message ?: "unknown error"}"))
+        }
     }
 
     private fun finishOnMain(payload: Map<String, Any?>) {
