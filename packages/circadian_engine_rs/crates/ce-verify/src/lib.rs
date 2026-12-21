@@ -786,6 +786,16 @@ fn validate_overlay_placement(
     {
         return Err(EngineError::InvalidArgument);
     }
+    if block.action_type == ActionType::Nap {
+        let dur_min = block
+            .end_utc_ms
+            .checked_sub(start_ms)
+            .ok_or(EngineError::InvalidArgument)?
+            / (60 * 1000);
+        if (dur_min != 30 && dur_min != 90) || ContextMask::sleep_forbidden(expected_env) {
+            return Err(EngineError::InvalidArgument);
+        }
+    }
     Ok(())
 }
 
@@ -1060,7 +1070,8 @@ const fn is_primary_action(action: ActionType) -> bool {
 const fn is_overlay_action(action: ActionType) -> bool {
     matches!(
         action,
-        ActionType::Melatonin
+        ActionType::Nap
+            | ActionType::Melatonin
             | ActionType::CaffeineOk
             | ActionType::CaffeineCutoff
             | ActionType::PeakFatigue

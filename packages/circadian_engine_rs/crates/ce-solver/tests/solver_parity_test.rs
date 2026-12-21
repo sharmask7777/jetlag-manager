@@ -426,3 +426,163 @@ fn scenario_20_retinal_disease_caps_seek_light_lux_at_500() {
         }
     }
 }
+
+#[test]
+fn scenario_21_melatonin_emitted_when_enabled_with_24h_spacing_and_nonzero_dose() {
+    let mut input = one_way_lhr_jfk(2);
+    input.profile.use_melatonin = true;
+    let res = solve_trip(&input).expect("melatonin-enabled solve must succeed");
+    let mel_blocks: Vec<_> = res
+        .stitched_plan
+        .as_plan()
+        .blocks
+        .iter()
+        .filter(|b| b.action_type == ActionType::Melatonin)
+        .collect();
+    assert!(
+        !mel_blocks.is_empty(),
+        "expected melatonin overlays when use_melatonin is true"
+    );
+    let mut prev_ms: Option<i64> = None;
+    for block in mel_blocks {
+        let dose = block.dose_mg_min.unwrap_or(0.0);
+        assert!(dose > 0.0, "melatonin dose must be non-zero, got {dose}");
+        assert!(block.melatonin_mode.is_some());
+        if let Some(prev) = prev_ms {
+            assert!(
+                block.start_utc_ms - prev >= DAY_MS,
+                "melatonin doses must be spaced >= 24h apart"
+            );
+        }
+        prev_ms = Some(block.start_utc_ms);
+    }
+}
+
+#[test]
+fn scenario_22_melatonin_suppressed_when_disabled_or_contraindicated() {
+    let mut input = one_way_lhr_jfk(2);
+    input.profile.use_melatonin = false;
+    let res = solve_trip(&input).expect("use_melatonin=false solve must succeed");
+    assert!(
+        !res.stitched_plan
+            .as_plan()
+            .blocks
+            .iter()
+            .any(|b| b.action_type == ActionType::Melatonin),
+        "melatonin must not be emitted when use_melatonin=false"
+    );
+
+    let mut contra = one_way_lhr_jfk(2);
+    contra.profile.use_melatonin = true;
+    contra.profile.clinical_screen.melatonin_contraindications = true;
+    let res_contra = solve_trip(&contra).expect("contraindicated melatonin solve must succeed");
+    assert!(
+        !res_contra
+            .stitched_plan
+            .as_plan()
+            .blocks
+            .iter()
+            .any(|b| b.action_type == ActionType::Melatonin),
+        "melatonin must not be emitted when contraindicated"
+    );
+}
+
+fn run_nap_fixture(use_naps: bool, biz_excluded: bool) -> Vec<ce_types::ActionBlock> {
+    use ce_core::clinical_gates::evaluate_clinical_gates;
+    use ce_solver::post_pass::{PostPassInput, build_post_pass_blocks};
+    use ce_types::ContextEnv;
+
+    let slot_ms = 15 * 60 * 1000_i64;
+    let n = 20_usize;
+    let actions = vec![ActionType::Neutral; n];
+    let slot_starts_ms: Vec<i64> = (0..n)
+        .map(|i| {
+            BASE_MS.saturating_add(i64::try_from(i).expect("fits i64").saturating_mul(slot_ms))
+        })
+        .collect();
+    let sleep_pressures = vec![0.9; n];
+    let context_envs = vec![ContextEnv::GroundDay; n];
+    let solar_elevations = vec![20.0; n];
+    let biz = vec![biz_excluded; n];
+    let mut profile = default_profile();
+    profile.use_naps = use_naps;
+    let gates = evaluate_clinical_gates(&profile);
+
+    build_post_pass_blocks(&PostPassInput {
+        actions: &actions,
+        slot_starts_ms: &slot_starts_ms,
+        sleep_pressures: &sleep_pressures,
+        context_envs: &context_envs,
+        solar_elevations_deg: &solar_elevations,
+        business_hours_exclusion: &biz,
+        melatonin_placements: &[],
+        profile: &profile,
+        clinical_gates: &gates,
+    })
+}
+
+#[test]
+fn scenario_23_nap_overlays_respect_use_naps_and_business_hours() {
+    let blocks_on = run_nap_fixture(true, false);
+    let naps_on: Vec<_> = blocks_on
+        .iter()
+        .filter(|b| b.action_type == ActionType::Nap && b.priority == 2)
+        .collect();
+    assert!(
+        !naps_on.is_empty(),
+        "expected NAP overlay when use_naps=true and S > 0.65"
+    );
+    for nap in &naps_on {
+        let dur_min = (nap.end_utc_ms - nap.start_utc_ms) / 60_000;
+        assert!(
+            dur_min == 30 || dur_min == 90,
+            "nap overlay duration must be 30 or 90 min, got {dur_min}"
+        );
+        assert!(nap.nap_tier.is_some());
+    }
+    assert!(
+        !run_nap_fixture(false, false)
+            .iter()
+            .any(|b| b.action_type == ActionType::Nap),
+        "NAP overlay must not be emitted when use_naps=false"
+    );
+    assert!(
+        !run_nap_fixture(true, true)
+            .iter()
+            .any(|b| b.action_type == ActionType::Nap),
+        "NAP overlay must not be emitted during business hours"
+    );
+}
+
+#[test]
+fn scenario_24_dynamic_caffeine_updates_beam_concentration() {
+    let mut with_caf = one_way_lhr_jfk(1);
+    with_caf.profile.use_caffeine = true;
+    let res_on = solve_trip(&with_caf).expect("caffeine-enabled solve succeeds");
+    let max_caf_on = res_on
+        .stitched_plan
+        .as_plan()
+        .checkpoints
+        .iter()
+        .map(|cp| cp.state.caffeine_mg_l)
+        .fold(0.0_f64, f64::max);
+    assert!(
+        max_caf_on > 0.0,
+        "expected dynamic caffeine_mg_l > 0 in checkpoints when use_caffeine=true, got {max_caf_on}"
+    );
+
+    let mut no_caf = one_way_lhr_jfk(1);
+    no_caf.profile.use_caffeine = false;
+    let res_off = solve_trip(&no_caf).expect("caffeine-disabled solve succeeds");
+    let max_caf_off = res_off
+        .stitched_plan
+        .as_plan()
+        .checkpoints
+        .iter()
+        .map(|cp| cp.state.caffeine_mg_l)
+        .fold(0.0_f64, f64::max);
+    assert!(
+        max_caf_off == 0.0,
+        "expected caffeine_mg_l == 0 when use_caffeine=false, got {max_caf_off}"
+    );
+}

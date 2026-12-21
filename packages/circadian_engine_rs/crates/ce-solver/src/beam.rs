@@ -7,7 +7,7 @@ use ce_core::context_mask::ContextMask;
 use ce_core::jfk_oscillator::JfkOscillator;
 use ce_core::melatonin_pk::MelatoninPk;
 use ce_core::phase_estimator::estimate_tau_c;
-use ce_core::sleep_caffeine::SleepCaffeine;
+use ce_core::sleep_caffeine::{CaffeineDose, SleepCaffeine};
 use ce_types::{ActionType, ContextEnv, EngineError, EngineState, SolverInput, StateCheckpoint};
 
 use crate::post_pass::MelatoninDosePlacement;
@@ -21,6 +21,30 @@ const AMPLITUDE_FLOOR_SQ: f64 = 0.45 * 0.45;
 
 /// Step duration in hours (15 minutes).
 const DT_H: f64 = 0.25;
+
+/// Minimum spacing between melatonin doses in slots (24 hours = 96 slots).
+const MELATONIN_MIN_SPACING_SLOTS: usize = 96;
+
+/// Minimum spacing between dynamic caffeine doses in hours.
+const CAFFEINE_MIN_SPACING_H: f64 = 2.0;
+
+/// Sleep-pressure threshold above which a wake slot may trigger a dynamic caffeine dose.
+const CAFFEINE_TRIGGER_S: f64 = 0.45;
+
+/// Phase-shift melatonin dose in milligrams (chronobiotic).
+const MELATONIN_CHRONOBIOTIC_MG: f64 = 0.5;
+
+/// Sleep-aid melatonin dose in milligrams (soporific).
+const MELATONIN_SOPORIFIC_MG: f64 = 3.0;
+
+/// Plasma caffeine threshold (mg/L) above which sleep recovery is penalized.
+const CAFFEINE_SLEEP_THRESH_MG_L: f64 = 2.0;
+
+/// Number of 15-minute slots in a rolling 24-hour sleep-budget window.
+const ROLLING_SLEEP_WINDOW_SLOTS: usize = 96;
+
+/// Hours in a rolling 24-hour caffeine cap window.
+const DAY_H: f64 = 24.0;
 
 /// Output of [`run_beam_search`].
 #[derive(Debug, Clone)]
@@ -52,6 +76,8 @@ struct BeamNode {
     sleep_pressures: Vec<f64>,
     /// Melatonin placements so far.
     melatonin_placements: Vec<MelatoninDosePlacement>,
+    /// Dynamic caffeine doses taken so far.
+    caffeine_doses: Vec<CaffeineDose>,
     /// Checkpoints at each slot.
     checkpoints: Vec<StateCheckpoint>,
     /// Cumulative cost at each slot.
@@ -99,6 +125,22 @@ pub fn wrapped_diff_rad(a: f64, b: f64) -> f64 {
     diff
 }
 
+/// Shared read-only environment for a beam search run.
+struct BeamEnv<'a> {
+    /// JFK oscillator model.
+    osc: JfkOscillator,
+    /// Melatonin PK model.
+    mel: MelatoninPk,
+    /// Clinical gate flags.
+    clinical_gates: &'a ClinicalGateResult,
+    /// Solver input parameters.
+    input: &'a SolverInput,
+    /// Maximum consecutive sleep slots allowed by Stage 0 budget.
+    max_continuous_sleep_slots: usize,
+    /// Maximum rolling 24h sleep slots allowed by Stage 0 budget.
+    max_rolling_24h_sleep_slots: usize,
+}
+
 /// Runs the deterministic beam search over `ctx`.
 ///
 /// # Errors
@@ -117,26 +159,25 @@ pub fn run_beam_search(
         actions: Vec::with_capacity(slot_count),
         sleep_pressures: Vec::with_capacity(slot_count),
         melatonin_placements: Vec::new(),
+        caffeine_doses: Vec::new(),
         checkpoints: Vec::with_capacity(slot_count),
         slot_costs: Vec::with_capacity(slot_count),
     }];
 
     let tau_c = estimate_tau_c(&input.profile);
-    let osc = JfkOscillator::new(tau_c)?;
-    let mel = MelatoninPk;
-    let home_offset_min = input.legs.first().map_or(0, |l| l.dep_tz_offset_min);
+    let env = BeamEnv {
+        osc: JfkOscillator::new(tau_c)?,
+        mel: MelatoninPk,
+        clinical_gates,
+        input,
+        max_continuous_sleep_slots: usize::try_from(ctx.sleep_budget.max_continuous_sleep_slots)
+            .unwrap_or(0),
+        max_rolling_24h_sleep_slots: usize::try_from(ctx.sleep_budget.max_rolling_24h_sleep_slots)
+            .unwrap_or(0),
+    };
 
     for slot_idx in 0..slot_count {
-        beam = step_beam_slot(
-            &beam,
-            slot_idx,
-            ctx,
-            home_offset_min,
-            osc,
-            mel,
-            clinical_gates,
-            input,
-        )?;
+        beam = step_beam_slot(&beam, slot_idx, ctx, &env)?;
     }
 
     let best = beam
@@ -155,16 +196,11 @@ pub fn run_beam_search(
 }
 
 /// Advances the beam by one 15-minute slot and prunes to [`DEFAULT_BEAM_WIDTH`].
-#[allow(clippy::too_many_arguments)]
 fn step_beam_slot(
     beam: &[BeamNode],
     slot_idx: usize,
     ctx: &Stage0Context,
-    _home_offset_min: i32,
-    osc: JfkOscillator,
-    mel: MelatoninPk,
-    clinical_gates: &ClinicalGateResult,
-    input: &SolverInput,
+    benv: &BeamEnv<'_>,
 ) -> Result<Vec<BeamNode>, EngineError> {
     let Some(&slot_ms) = ctx.slot_starts_ms.get(slot_idx) else {
         return Ok(beam.to_vec());
@@ -189,23 +225,21 @@ fn step_beam_slot(
         .copied()
         .unwrap_or(false);
 
+    let sc = StepContext {
+        slot_idx,
+        slot_ms,
+        env,
+        solar_elev,
+        target_phi,
+        biz_excl,
+        in_sleep_opp,
+    };
     let candidates =
-        allowed_actions_for_slot(env, solar_elev, biz_excl, in_sleep_opp, clinical_gates);
+        allowed_actions_for_slot(env, solar_elev, biz_excl, in_sleep_opp, benv.clinical_gates);
     let mut next_beam = Vec::new();
     for node in beam {
         for &action in &candidates {
-            if let Some(child) = expand_node(
-                node,
-                action,
-                slot_ms,
-                solar_elev,
-                target_phi,
-                in_sleep_opp,
-                osc,
-                mel,
-                clinical_gates,
-                input,
-            ) {
+            if let Some(child) = expand_node_ctx(node, action, &sc, benv) {
                 next_beam.push(child);
             }
         }
@@ -309,72 +343,268 @@ fn compute_step_cost(
     step_cost.is_finite().then_some(step_cost)
 }
 
-/// Expands one [`BeamNode`] by one 15-minute slot under `action`.
-#[allow(clippy::too_many_arguments)]
-fn expand_node(
+/// Computes the slot index in hours.
+#[allow(clippy::as_conversions, clippy::cast_precision_loss)]
+fn slot_idx_to_h(slot_idx: usize) -> f64 {
+    (slot_idx as f64) * DT_H
+}
+
+/// Decides whether to place a melatonin dose at `slot_idx` and returns its dose in mg.
+fn maybe_melatonin_dose_mg(
+    node: &BeamNode,
+    slot_idx: usize,
+    action: ActionType,
+    env: ContextEnv,
+    in_sleep_opp: bool,
+    clinical_gates: &ClinicalGateResult,
+) -> f64 {
+    if !clinical_gates.effective_use_melatonin || ContextMask::melatonin_forbidden(env) {
+        return 0.0;
+    }
+    let spacing_ok = node
+        .melatonin_placements
+        .last()
+        .is_none_or(|p| slot_idx.saturating_sub(p.slot_index) >= MELATONIN_MIN_SPACING_SLOTS);
+    if !spacing_ok {
+        return 0.0;
+    }
+    let entering_sleep = action == ActionType::Sleep
+        && in_sleep_opp
+        && node.actions.last().copied() != Some(ActionType::Sleep);
+    if entering_sleep {
+        return MELATONIN_SOPORIFIC_MG;
+    }
+    if !in_sleep_opp && action == ActionType::AvoidLight && node.state.s > 0.55 {
+        return MELATONIN_CHRONOBIOTIC_MG;
+    }
+    0.0
+}
+
+/// Updates dynamic caffeine doses and computes plasma concentration at `sc.slot_idx`.
+fn update_caffeine_state(
     node: &BeamNode,
     action: ActionType,
+    sc: &StepContext,
+    benv: &BeamEnv<'_>,
+) -> (Vec<CaffeineDose>, f64) {
+    let mut doses = node.caffeine_doses.clone();
+    if !benv.input.profile.use_caffeine {
+        return (doses, 0.0);
+    }
+    let at_h = slot_idx_to_h(sc.slot_idx);
+    let can_dose = !sc.biz_excl
+        && !sc.in_sleep_opp
+        && action != ActionType::Sleep
+        && action != ActionType::AvoidLight
+        && node.state.s > CAFFEINE_TRIGGER_S
+        && doses
+            .last()
+            .is_none_or(|d| at_h - d.at_h >= CAFFEINE_MIN_SPACING_H);
+    if can_dose {
+        let dose_mg = (0.6 * benv.input.profile.body_weight_kg).clamp(40.0, 200.0);
+        let rolling = doses
+            .iter()
+            .filter(|d| at_h - d.at_h < DAY_H)
+            .map(|d| d.mg)
+            .sum::<f64>();
+        if rolling + dose_mg <= benv.clinical_gates.daily_caffeine_cap_mg {
+            doses.push(CaffeineDose { at_h, mg: dose_mg });
+        }
+    }
+    let next_h = at_h + DT_H;
+    let mg_l = SleepCaffeine::concentration_at(
+        &doses,
+        next_h,
+        benv.input.profile.caffeine_metabolism,
+        benv.input.profile.body_weight_kg,
+    )
+    .unwrap_or(0.0);
+    (doses, mg_l)
+}
+
+/// Parameters describing one beam expansion step.
+struct StepContext {
+    /// Current slot index.
+    slot_idx: usize,
+    /// Slot start timestamp (UTC ms).
     slot_ms: i64,
+    /// Context environment for this slot.
+    env: ContextEnv,
+    /// Solar elevation in degrees.
     solar_elev: f64,
+    /// Target phase in radians.
     target_phi: f64,
+    /// Whether this slot is in business-hours wake exclusion.
+    biz_excl: bool,
+    /// Whether this slot is in the sleep opportunity window.
     in_sleep_opp: bool,
-    osc: JfkOscillator,
-    mel: MelatoninPk,
-    clinical_gates: &ClinicalGateResult,
-    input: &SolverInput,
-) -> Option<BeamNode> {
-    let lux = gated_lux_for_action(node, action, solar_elev, clinical_gates)?;
+}
+
+/// Result of advancing the coupled engine state by one slot.
+struct StepResult {
+    /// Updated engine state.
+    state: EngineState,
+    /// Melatonin dose placed in this slot (0.0 if none).
+    mel_dose_mg: f64,
+    /// Updated dynamic caffeine dose history.
+    caffeine_doses: Vec<CaffeineDose>,
+}
+
+/// Advances the coupled oscillator, melatonin, sleep, and caffeine state for one slot.
+fn advance_state(
+    node: &BeamNode,
+    action: ActionType,
+    sc: &StepContext,
+    benv: &BeamEnv<'_>,
+) -> Option<StepResult> {
+    let lux = gated_lux_for_action(node, action, sc.solar_elev, benv.clinical_gates)?;
     let is_asleep = action == ActionType::Sleep;
     let light_drive = JfkOscillator::light_drive(&node.state, lux).ok()?;
-
-    let mel_next = mel.step(&node.state, DT_H, light_drive, 0.0).ok()?;
-    let mel_eff = mel.effect(mel_next.melatonin_h2).ok()?;
-    let jfk_next = osc
-        .step(&node.state, lux, mel_eff, DT_H, Some(is_asleep))
+    let mel_dose_mg = maybe_melatonin_dose_mg(
+        node,
+        sc.slot_idx,
+        action,
+        sc.env,
+        sc.in_sleep_opp,
+        benv.clinical_gates,
+    );
+    let mel_next = benv
+        .mel
+        .step(&node.state, DT_H, light_drive, mel_dose_mg)
         .ok()?;
-
+    let mel_eff = benv.mel.effect(mel_next.melatonin_h2).ok()?;
+    let jfk_next = benv
+        .osc
+        .step(&node.state, lux, DT_H, mel_eff, Some(is_asleep))
+        .ok()?;
     let r_sq = jfk_next.x * jfk_next.x + jfk_next.xc * jfk_next.xc;
     if !r_sq.is_finite() || r_sq < AMPLITUDE_FLOOR_SQ {
         return None;
     }
-
-    let s_next = SleepCaffeine::advance_s(node.state.s, is_asleep, DT_H).ok()?;
-    let next_state = EngineState {
+    let (caffeine_doses, caffeine_mg_l) = update_caffeine_state(node, action, sc, benv);
+    let s_next = SleepCaffeine::advance_s_modulated(
+        node.state.s,
+        is_asleep,
+        DT_H,
+        jfk_next.x,
+        caffeine_mg_l,
+        CAFFEINE_SLEEP_THRESH_MG_L,
+    )
+    .ok()?;
+    let state = EngineState {
         x: jfk_next.x,
         xc: jfk_next.xc,
         n: jfk_next.n,
         s: s_next,
-        caffeine_mg_l: node.state.caffeine_mg_l,
+        caffeine_mg_l,
         sleep_inertia_w: node.state.sleep_inertia_w,
         melatonin_h1: mel_next.melatonin_h1,
         melatonin_h2: mel_next.melatonin_h2,
         melatonin_h3: mel_next.melatonin_h3,
         phase_sigma_h: node.state.phase_sigma_h,
     };
-    let step_cost = compute_step_cost(node, action, &next_state, target_phi, in_sleep_opp, input)?;
-    let total_cost = node.cost + step_cost;
+    Some(StepResult {
+        state,
+        mel_dose_mg,
+        caffeine_doses,
+    })
+}
+
+/// Returns `true` if `node` can take another `Sleep` slot without exceeding sleep caps.
+fn can_sleep_within_budget(node: &BeamNode, benv: &BeamEnv<'_>) -> bool {
+    let continuous = node
+        .actions
+        .iter()
+        .rev()
+        .take_while(|a| **a == ActionType::Sleep)
+        .count();
+    if continuous >= benv.max_continuous_sleep_slots {
+        return false;
+    }
+    let window_start = node
+        .actions
+        .len()
+        .saturating_sub(ROLLING_SLEEP_WINDOW_SLOTS.saturating_sub(1));
+    let rolling = node.actions.get(window_start..).map_or(0, |slice| {
+        slice
+            .iter()
+            .filter(|a| **a == ActionType::Sleep || **a == ActionType::Nap)
+            .count()
+    });
+    rolling < benv.max_rolling_24h_sleep_slots
+}
+
+/// Expands one [`BeamNode`] by one 15-minute slot under `action`.
+fn expand_node_ctx(
+    node: &BeamNode,
+    action: ActionType,
+    sc: &StepContext,
+    benv: &BeamEnv<'_>,
+) -> Option<BeamNode> {
+    if action == ActionType::Sleep && !can_sleep_within_budget(node, benv) {
+        return None;
+    }
+    let res = advance_state(node, action, sc, benv)?;
+    let step_cost = compute_step_cost(
+        node,
+        action,
+        &res.state,
+        sc.target_phi,
+        sc.in_sleep_opp,
+        benv.input,
+    )?;
+    Some(build_child_node(
+        node,
+        action,
+        sc,
+        res.state,
+        node.cost + step_cost,
+        res.mel_dose_mg,
+        res.caffeine_doses,
+    ))
+}
+
+/// Appends one transition to `node` and returns the new child [`BeamNode`].
+#[allow(clippy::too_many_arguments)]
+fn build_child_node(
+    node: &BeamNode,
+    action: ActionType,
+    sc: &StepContext,
+    next_state: EngineState,
+    total_cost: f64,
+    mel_dose_mg: f64,
+    caffeine_doses: Vec<CaffeineDose>,
+) -> BeamNode {
     let mut actions = node.actions.clone();
     actions.push(action);
     let mut sleep_pressures = node.sleep_pressures.clone();
     sleep_pressures.push(node.state.s);
+    let mut melatonin_placements = node.melatonin_placements.clone();
+    if mel_dose_mg > 0.0 {
+        melatonin_placements.push(MelatoninDosePlacement {
+            slot_index: sc.slot_idx,
+            dose_mg: mel_dose_mg,
+        });
+    }
     let mut checkpoints = node.checkpoints.clone();
     checkpoints.push(StateCheckpoint {
-        timestamp_utc_ms: slot_ms.saturating_add(SLOT_MS),
+        timestamp_utc_ms: sc.slot_ms.saturating_add(SLOT_MS),
         state: next_state,
         predicted_cbtmin_ms: 0,
     });
     let mut slot_costs = node.slot_costs.clone();
     slot_costs.push(total_cost);
 
-    Some(BeamNode {
+    BeamNode {
         cost: total_cost,
         state: next_state,
         actions,
         sleep_pressures,
-        melatonin_placements: node.melatonin_placements.clone(),
+        melatonin_placements,
+        caffeine_doses,
         checkpoints,
         slot_costs,
-    })
+    }
 }
 
 /// Maps `(action, solar_elev)` to effective illuminance in lux.
