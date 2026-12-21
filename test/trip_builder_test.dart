@@ -354,21 +354,55 @@ void main() {
       expect(legs.last.arrTzOffsetMin, 330);
     });
 
-    testWidgets('trip save validation: title, home timezone, at least one leg', (tester) async {
+    testWidgets('home timezone is a dropdown backed by bundled IANA zones', (tester) async {
       await pumpApp(tester);
 
+      final dropdown = find.byKey(const ValueKey('trip_home_tz'));
+      expect(dropdown, findsOneWidget);
+      expect(tester.widget(dropdown), isA<DropdownButtonFormField<String>>());
+
+      await tester.tap(dropdown);
+      await settle(tester);
+
+      // The menu opens at the current value ('UTC' by default, near the bottom
+      // of the sorted list), so scroll upward to reach 'Asia/Kolkata'.
+      final option = find.text('Asia/Kolkata');
+      await tester.scrollUntilVisible(option, -400, scrollable: find.byType(Scrollable).last);
+      await settle(tester);
+      await tester.tap(option.last);
+      await settle(tester);
+
+      await enterByKey(tester, 'trip_title', 'Dropdown trip');
+      await enterDefaultLeg(tester);
+      await tapId(tester, 'trip_save');
+
+      final trips = await TripRepository(db).listActive();
+      expect(trips.single.homeIanaTz, 'Asia/Kolkata');
+    });
+
+    testWidgets('trip save validation: title, home timezone, at least one leg', (tester) async {
+      final trips = TripRepository(db);
+      final invalid = await trips.createTrip(
+        TripUpsert(
+          profileId: profile.id,
+          title: 'Bad zone trip',
+          status: 'UPCOMING',
+          homeIanaTz: 'Nowhere/Special',
+        ),
+      );
+
+      await pumpApp(tester);
       await tapId(tester, 'trip_save');
       expect(find.text('Enter a trip title'), findsOneWidget);
 
       await enterByKey(tester, 'trip_title', 'Some trip');
-      await enterByKey(tester, 'trip_home_tz', 'Nowhere/Special');
-      await tapId(tester, 'trip_save');
-      expect(find.textContaining('valid IANA timezone'), findsOneWidget);
-
-      await enterByKey(tester, 'trip_home_tz', 'Asia/Kolkata');
       await tapId(tester, 'trip_save');
       expect(find.text('Add at least one flight leg'), findsOneWidget);
-      expect(await TripRepository(db).listActive(), isEmpty);
+      expect(await trips.listActive(), hasLength(1));
+
+      await pumpApp(tester, initialLocation: '/trips/${invalid.id}');
+      await tapId(tester, 'trip_save');
+      expect(find.textContaining('valid IANA timezone'), findsOneWidget);
     });
 
     testWidgets('builder without a profile cannot save', (tester) async {
@@ -428,19 +462,31 @@ void main() {
   });
 
   group('home timezone (UI-10)', () {
+    String? dropdownValue(WidgetTester tester, String key) {
+      return tester.state<FormFieldState<String>>(find.byKey(ValueKey(key))).value;
+    }
+
     testWidgets('first saved leg fills an untouched home timezone', (tester) async {
       await pumpApp(tester);
       await enterDefaultLeg(tester);
 
-      expect(fieldText(tester, 'trip_home_tz'), 'Asia/Kolkata');
+      expect(dropdownValue(tester, 'trip_home_tz'), 'Asia/Kolkata');
     });
 
     testWidgets('a user-edited home timezone is not overwritten', (tester) async {
       await pumpApp(tester);
-      await enterByKey(tester, 'trip_home_tz', 'Europe/Paris');
+      final dropdown = find.byKey(const ValueKey('trip_home_tz'));
+      await tester.tap(dropdown);
+      await settle(tester);
+      final option = find.text('Europe/Paris');
+      await tester.scrollUntilVisible(option, -400, scrollable: find.byType(Scrollable).last);
+      await settle(tester);
+      await tester.tap(option.last);
+      await settle(tester);
+
       await enterDefaultLeg(tester);
 
-      expect(fieldText(tester, 'trip_home_tz'), 'Europe/Paris');
+      expect(dropdownValue(tester, 'trip_home_tz'), 'Europe/Paris');
     });
 
     testWidgets('editing a trip keeps its loaded home timezone when legs change', (tester) async {
@@ -453,16 +499,16 @@ void main() {
         ),
       );
       await pumpApp(tester, initialLocation: '/trips/${seeded.id}');
-      expect(fieldText(tester, 'trip_home_tz'), 'Europe/Paris');
+      expect(dropdownValue(tester, 'trip_home_tz'), 'Europe/Paris');
 
       // Zero-leg edit: the first added leg must not overwrite the loaded zone.
       await enterDefaultLeg(tester);
-      expect(fieldText(tester, 'trip_home_tz'), 'Europe/Paris');
+      expect(dropdownValue(tester, 'trip_home_tz'), 'Europe/Paris');
 
       // Removing the last leg and adding a corrected one must not either.
       await tapId(tester, 'leg_remove_0');
       await enterDefaultLeg(tester);
-      expect(fieldText(tester, 'trip_home_tz'), 'Europe/Paris');
+      expect(dropdownValue(tester, 'trip_home_tz'), 'Europe/Paris');
     });
   });
 
@@ -483,7 +529,12 @@ void main() {
 
       await pumpApp(tester, initialLocation: '/trips/${seeded.id}');
       expect(fieldText(tester, 'trip_title'), 'Old title');
-      expect(fieldText(tester, 'trip_home_tz'), 'Asia/Kolkata');
+      expect(
+        tester
+            .widget<DropdownButtonFormField<String>>(find.byKey(const ValueKey('trip_home_tz')))
+            .initialValue,
+        'Asia/Kolkata',
+      );
 
       await enterByKey(tester, 'trip_title', 'New title');
       await tapId(tester, 'trip_save');
