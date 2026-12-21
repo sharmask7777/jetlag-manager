@@ -21,7 +21,7 @@ EXTERNAL SOURCES:
 SPEC CHECKSUMS:
   Flutter: 71a624a5bc0c04062bf19101d501e466baf2fb47
   flutter_local_notifications: 395056b3175ba4f08480a7c5de30cd36d69827e4
-  jetlag_platform_plugin: bba15650464cddde4009ae7bf2d64af6625f9299
+  jetlag_platform_plugin: 8a9992992a9cd85392e708d92d09492dc5daa8e2
 
 PODFILE CHECKSUM: 8eeaef2a7d4f01aad8e651ea7f6034c32b0a5ffc
 

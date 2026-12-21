@@ -23,6 +23,12 @@ const String jetlagFileProtectionChannel = 'jetlag_manager/file_protection';
 /// `UIApplication.openSettingsURLString`, best-effort).
 const String jetlagNotificationSettingsChannel = 'jetlag_manager/notification_settings';
 
+/// Ticket OCR channel (on-device camera capture + text recognition):
+/// `captureAndScanText` → `{status: ok, text: String, lines: List<String>}`
+/// | `{status: cancelled}` | `{status: denied}`
+/// | `{status: unavailable, reason: String}`.
+const String jetlagTicketOcrChannel = 'jetlag_manager/ticket_ocr';
+
 /// Method name of the monotonic-clock read.
 const String jetlagClockMethod = 'getMonotonic';
 
@@ -35,10 +41,14 @@ const String jetlagFileProtectionMethod = 'protectFile';
 /// Method name of the notification-settings open request.
 const String jetlagNotificationSettingsMethod = 'openNotificationSettings';
 
+/// Method name of the camera capture + on-device OCR request.
+const String jetlagTicketOcrMethod = 'captureAndScanText';
+
 /// Every channel this plugin registers, for diagnostics and tests.
 List<String> jetlagChannelNames() => [
   jetlagClockChannel,
   jetlagDbKeyChannel,
   jetlagFileProtectionChannel,
   jetlagNotificationSettingsChannel,
+  jetlagTicketOcrChannel,
 ];

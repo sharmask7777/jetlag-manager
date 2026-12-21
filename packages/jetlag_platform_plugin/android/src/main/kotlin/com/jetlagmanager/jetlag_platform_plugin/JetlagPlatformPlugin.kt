@@ -1,17 +1,33 @@
 package com.jetlagmanager.jetlag_platform_plugin
 
+import android.Manifest
+import android.app.Activity
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
+import android.provider.MediaStore
 import android.provider.Settings
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import io.flutter.embedding.engine.plugins.FlutterPlugin
+import io.flutter.embedding.engine.plugins.activity.ActivityAware
+import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugin.common.PluginRegistry
+import java.io.File
 import java.security.KeyStore
 import java.security.SecureRandom
 import javax.crypto.Cipher
@@ -29,16 +45,53 @@ import javax.crypto.spec.GCMParameterSpec
  * - db_key: AndroidKeyStore-wrapped SQLCipher passphrase custody (NFR-06).
  * - notification_settings: opens this app's system notification settings
  *   (permission-denied banner remediation).
+ * - ticket_ocr: camera capture to a scoped temp cache file + on-device
+ *   ML Kit text recognition (photo deleted unconditionally after OCR).
  */
-class JetlagPlatformPlugin : FlutterPlugin {
+class JetlagPlatformPlugin : FlutterPlugin, ActivityAware {
+    private var ticketOcrHandler: TicketOcrHandler? = null
+    private var activityBinding: ActivityPluginBinding? = null
+
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
-        ClockHandler(binding.applicationContext, binding.binaryMessenger)
-        DbKeyHandler(binding.applicationContext, binding.binaryMessenger)
-        NotificationSettingsHandler(binding.applicationContext, binding.binaryMessenger)
+        val context = binding.applicationContext
+        val messenger = binding.binaryMessenger
+        ClockHandler(context, messenger)
+        DbKeyHandler(context, messenger)
+        NotificationSettingsHandler(context, messenger)
+        ticketOcrHandler = TicketOcrHandler(context, messenger)
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
-        // MethodChannel handlers are released with the engine; nothing to do.
+        detachActivity()
+        ticketOcrHandler?.dispose()
+        ticketOcrHandler = null
+    }
+
+    override fun onAttachedToActivity(binding: ActivityPluginBinding) {
+        attachActivity(binding)
+    }
+
+    override fun onDetachedFromActivityForConfigChanges() {
+        detachActivity()
+    }
+
+    override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) {
+        attachActivity(binding)
+    }
+
+    override fun onDetachedFromActivity() {
+        detachActivity()
+    }
+
+    private fun attachActivity(binding: ActivityPluginBinding) {
+        activityBinding = binding
+        ticketOcrHandler?.onActivityAttached(binding)
+    }
+
+    private fun detachActivity() {
+        val binding = activityBinding
+        ticketOcrHandler?.onActivityDetached(binding)
+        activityBinding = null
     }
 }
 
@@ -218,5 +271,243 @@ private class NotificationSettingsHandler(context: Context, binaryMessenger: Bin
 
     companion object {
         const val CHANNEL_NAME = "jetlag_manager/notification_settings"
+    }
+}
+
+/**
+ * `jetlag_manager/ticket_ocr`: `captureAndScanText` → launches the system
+ * camera into a single temp JPEG under `cacheDir/ocr_tmp/` exposed only via
+ * this app's FileProvider, runs on-device ML Kit text recognition, deletes
+ * the temp file unconditionally, and returns
+ * `{status: ok, text, lines}` / `{status: cancelled}` / `{status: denied}` /
+ * `{status: unavailable, reason}`. Photos are never added to the gallery or
+ * persisted beyond the temp cache file.
+ */
+private class TicketOcrHandler(
+    context: Context,
+    binaryMessenger: BinaryMessenger,
+) : MethodChannel.MethodCallHandler,
+    PluginRegistry.ActivityResultListener,
+    PluginRegistry.RequestPermissionsResultListener {
+
+    private val appContext = context.applicationContext
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val channel = MethodChannel(binaryMessenger, CHANNEL_NAME)
+    private var activity: Activity? = null
+    private var pendingResult: MethodChannel.Result? = null
+    private var pendingCaptureFile: File? = null
+    private var active = false
+
+    init {
+        channel.setMethodCallHandler(this)
+    }
+
+    fun onActivityAttached(binding: ActivityPluginBinding) {
+        activity = binding.activity
+        binding.addActivityResultListener(this)
+        binding.addRequestPermissionsResultListener(this)
+    }
+
+    fun onActivityDetached(binding: ActivityPluginBinding?) {
+        binding?.removeActivityResultListener(this)
+        binding?.removeRequestPermissionsResultListener(this)
+        activity = null
+    }
+
+    fun dispose() {
+        channel.setMethodCallHandler(null)
+        pendingCaptureFile?.delete()
+        pendingCaptureFile = null
+        active = false
+        activity = null
+        val result = pendingResult
+        pendingResult = null
+        result?.success(unavailablePayload("Plugin detached"))
+    }
+
+    override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            METHOD_CAPTURE -> captureAndScanText(result)
+            else -> result.notImplemented()
+        }
+    }
+
+    private fun captureAndScanText(result: MethodChannel.Result) {
+        if (active) {
+            result.error("OCR_BUSY", "A ticket scan is already in progress", null)
+            return
+        }
+        active = true
+        pendingResult = result
+
+        val currentActivity = activity
+        if (currentActivity == null) {
+            finishUnavailable("No activity available to launch the camera")
+            return
+        }
+        if (!appContext.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) {
+            finishUnavailable("This device has no camera")
+            return
+        }
+        if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.CAMERA) !=
+            PackageManager.PERMISSION_GRANTED) {
+            currentActivity.requestPermissions(
+                arrayOf(Manifest.permission.CAMERA), REQUEST_CAMERA_PERMISSION)
+            return
+        }
+        launchCameraCapture()
+    }
+
+    private fun launchCameraCapture() {
+        val currentActivity = activity
+        if (currentActivity == null) {
+            finishUnavailable("No activity available to launch the camera")
+            return
+        }
+        try {
+            val tempDir = File(appContext.cacheDir, "ocr_tmp")
+            if (!tempDir.exists() && !tempDir.mkdirs()) {
+                finishUnavailable("Could not create temporary photo directory")
+                return
+            }
+            // Clear any leftovers from interrupted earlier scans.
+            tempDir.listFiles()?.forEach { it.delete() }
+            val tempFile = File(tempDir, "ticket_${System.currentTimeMillis()}.jpg")
+            val uri = FileProvider.getUriForFile(
+                appContext, "${appContext.packageName}.ocr_file_provider", tempFile)
+            val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
+                putExtra(MediaStore.EXTRA_OUTPUT, uri)
+                clipData = ClipData.newRawUri("ticket_ocr", uri)
+                addFlags(
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            if (intent.resolveActivity(appContext.packageManager) == null) {
+                finishUnavailable("No camera app available")
+                return
+            }
+            pendingCaptureFile = tempFile
+            currentActivity.startActivityForResult(intent, REQUEST_CAPTURE_IMAGE)
+        } catch (e: Exception) {
+            pendingCaptureFile?.delete()
+            pendingCaptureFile = null
+            finishUnavailable("Could not launch camera: ${e.message ?: "unknown error"}")
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
+        if (requestCode != REQUEST_CAPTURE_IMAGE) {
+            return false
+        }
+        val tempFile = pendingCaptureFile
+        pendingCaptureFile = null
+        if (pendingResult == null) {
+            tempFile?.delete()
+            return true
+        }
+        if (resultCode != Activity.RESULT_OK) {
+            tempFile?.delete()
+            finish(mapOf("status" to "cancelled"))
+            return true
+        }
+        if (tempFile == null || !tempFile.exists() || tempFile.length() == 0L) {
+            tempFile?.delete()
+            finishUnavailable("No photo was captured")
+            return true
+        }
+        runTextRecognition(tempFile)
+        return true
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ): Boolean {
+        if (requestCode != REQUEST_CAMERA_PERMISSION) {
+            return false
+        }
+        val granted = grantResults.isNotEmpty() &&
+            grantResults[0] == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            launchCameraCapture()
+        } else {
+            finish(mapOf("status" to "denied"))
+        }
+        return true
+    }
+
+    private fun runTextRecognition(file: File) {
+        val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        val inputImage = try {
+            val uri = FileProvider.getUriForFile(
+                appContext, "${appContext.packageName}.ocr_file_provider", file)
+            InputImage.fromFilePath(appContext, uri)
+        } catch (e: Exception) {
+            file.delete()
+            recognizer.close()
+            finishUnavailable("Could not read captured photo: ${e.message ?: "unknown error"}")
+            return
+        }
+        recognizer.process(inputImage)
+            .addOnCompleteListener { task ->
+                var payload: Map<String, Any?> = unavailablePayload("Text recognition failed")
+                try {
+                    if (task.isSuccessful) {
+                        val visionText = task.result
+                        val lines = mutableListOf<String>()
+                        visionText.textBlocks.forEach { block ->
+                            block.lines.forEach { line -> lines.add(line.text) }
+                        }
+                        payload = mapOf(
+                            "status" to "ok",
+                            "text" to visionText.text,
+                            "lines" to lines,
+                        )
+                    } else {
+                        val message = task.exception?.message ?: "unknown error"
+                        payload = unavailablePayload("Text recognition failed: $message")
+                    }
+                } catch (e: Exception) {
+                    payload = unavailablePayload(
+                        "Text recognition failed: ${e.message ?: "unknown error"}")
+                } finally {
+                    // Privacy: the captured photo never outlives this callback.
+                    file.delete()
+                    recognizer.close()
+                    finishOnMain(payload)
+                }
+            }
+    }
+
+    private fun finishOnMain(payload: Map<String, Any?>) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            finish(payload)
+        } else {
+            mainHandler.post { finish(payload) }
+        }
+    }
+
+    private fun finishUnavailable(reason: String) {
+        finish(unavailablePayload(reason))
+    }
+
+    private fun finish(payload: Map<String, Any?>) {
+        val result = pendingResult
+        pendingResult = null
+        pendingCaptureFile?.delete()
+        pendingCaptureFile = null
+        active = false
+        result?.success(payload)
+    }
+
+    private fun unavailablePayload(reason: String): Map<String, Any?> =
+        mapOf("status" to "unavailable", "reason" to reason)
+
+    companion object {
+        const val CHANNEL_NAME = "jetlag_manager/ticket_ocr"
+        private const val METHOD_CAPTURE = "captureAndScanText"
+        private const val REQUEST_CAPTURE_IMAGE = 7301
+        private const val REQUEST_CAMERA_PERMISSION = 7302
     }
 }
