@@ -6,7 +6,7 @@ publish.workspace = true
 
 [lib]
 name = "circadian_engine"
-crate-type = ["cdylib", "staticlib"]
+crate-type = ["cdylib", "staticlib", "rlib"]
 
 [dependencies]
 ce-core = { workspace = true }

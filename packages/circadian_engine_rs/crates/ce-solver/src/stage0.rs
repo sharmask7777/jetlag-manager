@@ -107,7 +107,12 @@ pub fn compute_horizon(input: &SolverInput) -> Result<HorizonBounds, EngineError
 
     let departure_ms = first_leg.dep_utc_ms;
     let arrival_ms = last_leg.arr_utc_ms;
-    let pre_travel_ms = i64::from(input.pre_travel_days)
+    let pre_days = if input.profile.use_pre_travel {
+        i64::from(input.pre_travel_days)
+    } else {
+        0
+    };
+    let pre_travel_ms = pre_days
         .checked_mul(DAY_MS)
         .ok_or(EngineError::InvalidArgument)?;
     let raw_start = floor_to_slot(departure_ms.saturating_sub(pre_travel_ms));
@@ -132,6 +137,16 @@ pub fn compute_horizon(input: &SolverInput) -> Result<HorizonBounds, EngineError
 ///
 /// Returns [`EngineError::InvalidArgument`] if `input` has no legs, invalid sleep window,
 /// or missing airport coordinates.
+/// Computes the aligned phase-shift start timestamp respecting `use_pre_travel`.
+fn compute_shift_start_ms(input: &SolverInput, departure_ms: i64) -> i64 {
+    let pre_days = if input.profile.use_pre_travel {
+        i64::from(input.pre_travel_days)
+    } else {
+        0
+    };
+    floor_to_slot(departure_ms.saturating_sub(pre_days.saturating_mul(DAY_MS)))
+}
+
 /// Computes the Stage 0 target phase shift `delta_phi` in radians.
 fn compute_stage0_delta_phi(
     mode: SolverTargetMode,
@@ -157,6 +172,75 @@ fn compute_stage0_delta_phi(
 ///
 /// Returns [`EngineError::InvalidArgument`] if `input` has no legs, invalid sleep window,
 /// or out-of-range coordinates.
+/// Per-slot arrays produced during Stage 0 horizon traversal.
+struct SlotArrays {
+    /// Epoch-aligned start timestamp (UTC ms) of each 15-minute slot.
+    slot_starts_ms: Vec<i64>,
+    /// Hard-constraint context environment for each slot.
+    masks: Vec<ContextEnv>,
+    /// Effective solar elevation (degrees) at each slot's midpoint.
+    solar_elevations_deg: Vec<f64>,
+    /// Target circadian phase `phi_target` (radians) at each slot's start.
+    target_phis: Vec<f64>,
+    /// Whether each slot's midpoint falls in the sleep opportunity window.
+    sleep_opportunities: Vec<bool>,
+    /// Business-hours exclusion flags.
+    business_hours_exclusion: Vec<bool>,
+}
+
+/// Builds per-slot arrays across `[bounds.horizon_start_ms, bounds.horizon_end_ms)`.
+fn build_slot_arrays(
+    input: &SolverInput,
+    mode: SolverTargetMode,
+    bounds: HorizonBounds,
+    delta_phi: f64,
+    turnaround: Option<&TurnaroundShape>,
+    target_sleep_min: i32,
+) -> Result<SlotArrays, EngineError> {
+    let mut out = SlotArrays {
+        slot_starts_ms: Vec::new(),
+        masks: Vec::new(),
+        solar_elevations_deg: Vec::new(),
+        target_phis: Vec::new(),
+        sleep_opportunities: Vec::new(),
+        business_hours_exclusion: Vec::new(),
+    };
+    let home_offset_min = input.legs.first().map_or(0, |l| l.dep_tz_offset_min);
+    let shift_start_ms = compute_shift_start_ms(input, bounds.departure_ms);
+    let mut cur_ms = bounds.horizon_start_ms;
+    while cur_ms < bounds.horizon_end_ms {
+        let mid_ms = cur_ms.saturating_add(SLOT_MS / 2);
+        let (mlat, mlon) = active_lat_lon(input, cur_ms);
+        let (lat, lon) = active_lat_lon(input, mid_ms);
+        out.masks
+            .push(ContextMask::for_slot(cur_ms, &input.legs, mlat, mlon)?);
+        out.solar_elevations_deg
+            .push(solar_elevation_deg(lat, lon, mid_ms)?);
+        out.target_phis.push(target_phase_for_slot(
+            cur_ms, bounds, delta_phi, mode, turnaround,
+        ));
+        let delta_h_verify = verify_delta_h_at(cur_ms, shift_start_ms, bounds, delta_phi, mode);
+        out.sleep_opportunities.push(is_in_sleep_opportunity(
+            mid_ms,
+            home_offset_min,
+            input.profile.sleep_start_min,
+            target_sleep_min,
+            delta_h_verify,
+        ));
+        out.business_hours_exclusion
+            .push(is_business_hours_excluded(mid_ms, mode, turnaround));
+        out.slot_starts_ms.push(cur_ms);
+        cur_ms = cur_ms.saturating_add(SLOT_MS);
+    }
+    Ok(out)
+}
+
+/// Builds the Stage 0 discretized horizon context for `input` and `mode`.
+///
+/// # Errors
+///
+/// Returns [`EngineError::InvalidArgument`] if `input` has no legs, invalid sleep window,
+/// or out-of-range coordinates.
 pub fn build_stage0_context(
     input: &SolverInput,
     mode: SolverTargetMode,
@@ -167,58 +251,29 @@ pub fn build_stage0_context(
 
     let first_leg = input.legs.first().ok_or(EngineError::InvalidArgument)?;
     let last_leg = input.legs.last().ok_or(EngineError::InvalidArgument)?;
-
-    let home_offset_min = first_leg.dep_tz_offset_min;
     let turnaround = describe_turnaround(&input.legs);
     let delta_phi = compute_stage0_delta_phi(
         mode,
-        home_offset_min,
+        first_leg.dep_tz_offset_min,
         last_leg.arr_tz_offset_min,
         turnaround.as_ref(),
     );
-
-    let mut slot_starts_ms = Vec::new();
-    let mut masks = Vec::new();
-    let mut solar_elevations_deg = Vec::new();
-    let mut target_phis = Vec::new();
-    let mut sleep_opportunities = Vec::new();
-    let mut business_hours_exclusion = Vec::new();
-
-    let mut cur_ms = bounds.horizon_start_ms;
-    while cur_ms < bounds.horizon_end_ms {
-        let mid_ms = cur_ms.saturating_add(SLOT_MS / 2);
-        let (lat, lon) = active_lat_lon(input, mid_ms);
-        let mask = ContextMask::for_slot(cur_ms, &input.legs, lat, lon)?;
-        let elev = solar_elevation_deg(lat, lon, mid_ms)?;
-        let phi_target =
-            target_phase_for_slot(cur_ms, bounds, delta_phi, mode, turnaround.as_ref());
-        let delta_h_verify = verify_delta_h_at(cur_ms, bounds, delta_phi, mode);
-        let in_sleep_opp = is_in_sleep_opportunity(
-            mid_ms,
-            home_offset_min,
-            input.profile.sleep_start_min,
-            sleep_budget.target_sleep_min,
-            delta_h_verify,
-        );
-        let biz_excl = is_business_hours_excluded(mid_ms, mode, turnaround.as_ref(), input);
-
-        slot_starts_ms.push(cur_ms);
-        masks.push(mask);
-        solar_elevations_deg.push(elev);
-        target_phis.push(phi_target);
-        sleep_opportunities.push(in_sleep_opp);
-        business_hours_exclusion.push(biz_excl);
-
-        cur_ms = cur_ms.saturating_add(SLOT_MS);
-    }
+    let slots = build_slot_arrays(
+        input,
+        mode,
+        bounds,
+        delta_phi,
+        turnaround.as_ref(),
+        sleep_budget.target_sleep_min,
+    )?;
 
     Ok(Stage0Context {
-        slot_starts_ms,
-        masks,
-        solar_elevations_deg,
-        target_phis,
-        sleep_opportunities,
-        business_hours_exclusion,
+        slot_starts_ms: slots.slot_starts_ms,
+        masks: slots.masks,
+        solar_elevations_deg: slots.solar_elevations_deg,
+        target_phis: slots.target_phis,
+        sleep_opportunities: slots.sleep_opportunities,
+        business_hours_exclusion: slots.business_hours_exclusion,
         sleep_budget,
         horizon_start_ms: bounds.horizon_start_ms,
         horizon_end_ms: bounds.horizon_end_ms,
@@ -278,6 +333,7 @@ fn target_phase_for_slot(
 /// Computes the target phase shift in hours at `slot_ms` matching `ce-verify`.
 fn verify_delta_h_at(
     slot_ms: i64,
+    shift_start_ms: i64,
     bounds: HorizonBounds,
     delta_phi: f64,
     mode: SolverTargetMode,
@@ -292,8 +348,7 @@ fn verify_delta_h_at(
     if slot_ms >= bounds.ramp_end_ms {
         return delta_h;
     }
-    let allowed_pre =
-        cumulative_allowed_shift_h(slot_ms, bounds.horizon_start_ms, bounds.departure_ms);
+    let allowed_pre = cumulative_allowed_shift_h(slot_ms, shift_start_ms, bounds.departure_ms);
     let post_days = if slot_ms <= bounds.departure_ms {
         0.0
     } else {
@@ -356,7 +411,6 @@ fn is_business_hours_excluded(
     mid_ms: i64,
     mode: SolverTargetMode,
     turnaround: Option<&TurnaroundShape>,
-    input: &SolverInput,
 ) -> bool {
     if mode != SolverTargetMode::HomeAnchor {
         return false;
@@ -367,7 +421,7 @@ fn is_business_hours_excluded(
     if mid_ms < shape.final_arrival_ms || mid_ms >= shape.return_departure_ms {
         return false;
     }
-    let dest_offset_min = input.legs.first().map_or(0, |l| l.arr_tz_offset_min);
+    let dest_offset_min = shape.destination_offset_min;
     let local_ms = mid_ms.saturating_add(i64::from(dest_offset_min).saturating_mul(60_000));
     let local_min = i32::try_from(local_ms.div_euclid(60_000).rem_euclid(1440)).unwrap_or(0);
     (BUSINESS_START_MIN..BUSINESS_END_MIN).contains(&local_min)

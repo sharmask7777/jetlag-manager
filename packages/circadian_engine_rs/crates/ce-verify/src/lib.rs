@@ -142,7 +142,7 @@ impl<'a> PlanValidationContext<'a> {
             .checked_add(ramp_ms)
             .ok_or(EngineError::InvalidArgument)?;
         let turnaround = describe_turnaround(&input.legs);
-        let delta_phi = resolve_delta_phi(input, turnaround, mode, solved_delta_phi_rad);
+        let delta_phi = resolve_delta_phi(input, turnaround, mode, solved_delta_phi_rad)?;
         let budget =
             sleep_budget_for_window(input.profile.sleep_start_min, input.profile.sleep_end_min)?;
         Ok(Self {
@@ -189,19 +189,21 @@ fn compute_shift_start_ms(
     Ok(original_shift_start_ms.max(horizon_start_ms))
 }
 
-/// Resolves the target phase shift in radians for `mode`.
+/// Resolves and verifies the target phase shift in radians for `mode`.
 fn resolve_delta_phi(
     input: &SolverInput,
     turnaround: Option<TurnaroundShape>,
     mode: SolverTargetMode,
     solved_delta_phi_rad: Option<f64>,
-) -> f64 {
-    if mode == SolverTargetMode::FinalDestination
-        && let Some(rad) = solved_delta_phi_rad
-    {
-        return rad;
+) -> Result<f64, EngineError> {
+    let expected = delta_phi_for_mode(input, turnaround, mode);
+    if let Some(rad) = solved_delta_phi_rad {
+        if !rad.is_finite() || (rad - expected).abs() > 1e-6 {
+            return Err(EngineError::InvalidArgument);
+        }
+        return Ok(rad);
     }
-    delta_phi_for_mode(input, turnaround, mode)
+    Ok(expected)
 }
 
 /// Checks that oscillator state `(x, xc)` satisfies the hard `0.45` amplitude floor.
@@ -498,9 +500,15 @@ fn collect_slot_actions(
     Ok(slot_actions)
 }
 
-/// Validates the oscillator amplitude floor on every checkpoint.
+/// Validates that checkpoints are non-empty, finite, and satisfy the amplitude floor.
 fn validate_checkpoints(checkpoints: &[StateCheckpoint]) -> Result<(), EngineError> {
+    if checkpoints.is_empty() {
+        return Err(EngineError::InvalidArgument);
+    }
     for cp in checkpoints {
+        if !cp.state.n.is_finite() || !cp.state.s.is_finite() {
+            return Err(EngineError::InvalidArgument);
+        }
         validate_amplitude_floor(cp.state.x, cp.state.xc)?;
     }
     Ok(())
@@ -743,8 +751,8 @@ fn validate_overlays(
     Ok(())
 }
 
-/// Validates overlay alignment, span, and context environment.
-fn validate_overlay_placement(
+/// Validates overlay alignment and duration span.
+fn validate_overlay_span(
     block: &ActionBlock,
     ctx: &PlanValidationContext<'_>,
 ) -> Result<(), EngineError> {
@@ -761,11 +769,51 @@ fn validate_overlay_placement(
     if block.end_utc_ms < start_ms || block.end_utc_ms > ctx.horizon_end_ms {
         return Err(EngineError::InvalidArgument);
     }
-    let expected_env = expected_slot_env(ctx.input, start_ms)?;
+    if block.end_utc_ms > start_ms {
+        let dur_ms = block
+            .end_utc_ms
+            .checked_sub(start_ms)
+            .ok_or(EngineError::InvalidArgument)?;
+        if dur_ms % SLOT_MS != 0 {
+            return Err(EngineError::InvalidArgument);
+        }
+    }
+    Ok(())
+}
+
+/// Validates overlay action type against context-environment restrictions.
+fn validate_overlay_context(
+    block: &ActionBlock,
+    expected_env: ContextEnv,
+) -> Result<(), EngineError> {
     if expected_env != block.context_env {
         return Err(EngineError::InvalidArgument);
     }
+    if block.action_type == ActionType::Melatonin && ContextMask::melatonin_forbidden(expected_env)
+    {
+        return Err(EngineError::InvalidArgument);
+    }
+    if block.action_type == ActionType::Nap {
+        let dur_min = block
+            .end_utc_ms
+            .checked_sub(block.start_utc_ms)
+            .ok_or(EngineError::InvalidArgument)?
+            / (60 * 1000);
+        if (dur_min != 30 && dur_min != 90) || ContextMask::sleep_forbidden(expected_env) {
+            return Err(EngineError::InvalidArgument);
+        }
+    }
     Ok(())
+}
+
+/// Validates overlay alignment, span, and context environment.
+fn validate_overlay_placement(
+    block: &ActionBlock,
+    ctx: &PlanValidationContext<'_>,
+) -> Result<(), EngineError> {
+    validate_overlay_span(block, ctx)?;
+    let expected_env = expected_slot_env(ctx.input, block.start_utc_ms)?;
+    validate_overlay_context(block, expected_env)
 }
 
 /// Validates that a wake overlay (`CAFFEINE_OK` or `PEAK_FATIGUE`) falls on wake slots.
@@ -1039,7 +1087,8 @@ const fn is_primary_action(action: ActionType) -> bool {
 const fn is_overlay_action(action: ActionType) -> bool {
     matches!(
         action,
-        ActionType::Melatonin
+        ActionType::Nap
+            | ActionType::Melatonin
             | ActionType::CaffeineOk
             | ActionType::CaffeineCutoff
             | ActionType::PeakFatigue

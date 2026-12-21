@@ -101,10 +101,84 @@ theorem bisection_reachability_bound :
   have h5 : (1e-105 : ℝ) = (1 : ℝ) / (10 : ℝ) ^ (105 : ℕ) := by norm_num
   linarith
 
-/-- FR-13 caffeine cutoff is at least `6.0 h` (while the `12.0 h` cutoff floor
-    lives in `post_pass` / `hierarchical_solver`). -/
-theorem fr13_cutoff_ge_six (cutoffH : ℝ) (h : 6.0 ≤ cutoffH) :
-    (6.0 : ℝ) ≤ cutoffH := h
+/-- Post-peak strict monotonicity for the asymmetric branch `ka ≠ ke` (`ka > 0`, `ke > 0`):
+    for `t₁ ≥ t_peak` and `t₁ < t₂`, `C(t₂) < C(t₁)`. -/
+theorem caffeine_post_peak_strictly_decreasing_ne {ka ke t₁ t₂ : ℝ}
+    (hka : 0 < ka) (hke : 0 < ke) (hne : ka ≠ ke)
+    (ht₁ : Real.log (ka / ke) / (ka - ke) ≤ t₁) (hlt : t₁ < t₂) :
+    (ka / (ka - ke)) * (Real.exp (-ke * t₂) - Real.exp (-ka * t₂)) <
+    (ka / (ka - ke)) * (Real.exp (-ke * t₁) - Real.exp (-ka * t₁)) := by
+  have hdiff : 0 < t₂ - t₁ := sub_pos.mpr hlt
+  have h_eq : ∀ t : ℝ,
+      (ka / (ka - ke)) * (Real.exp (-ke * t) - Real.exp (-ka * t)) =
+      (ka / (ka - ke)) * Real.exp (-ke * t) * (1 - Real.exp (-(ka - ke) * t)) := by
+    intro t
+    have : Real.exp (-ke * t) * Real.exp (-(ka - ke) * t) = Real.exp (-ka * t) := by
+      rw [← Real.exp_add]; congr 1; ring
+    linarith
+  -- Direct monotonicity via derivative of f(t) = (exp(-ke*t) - exp(-ka*t)) / (ka - ke)
+  -- Wait: for t > t_peak, ka * exp(-ka*t) < ke * exp(-ke*t), i.e. f'(t) < 0.
+  have hf_strict_anti : StrictAntiOn
+      (fun t : ℝ => (ka / (ka - ke)) * (Real.exp (-ke * t) - Real.exp (-ka * t)))
+      (Set.Ici (Real.log (ka / ke) / (ka - ke))) := by
+    apply strictAntiOn_of_deriv_neg (convex_Ici _)
+    · exact (continuous_const.mul ((Real.continuous_exp.comp (continuous_const.mul continuous_id)).sub
+        (Real.continuous_exp.comp (continuous_const.mul continuous_id)))).continuousOn
+    · intro t ht
+      have ht_gt : Real.log (ka / ke) / (ka - ke) < t := by
+        simpa [interior_Ici] using ht
+      have hderiv : deriv
+          (fun x : ℝ => (ka / (ka - ke)) * (Real.exp (-ke * x) - Real.exp (-ka * x))) t =
+          (ka / (ka - ke)) * (-ke * Real.exp (-ke * t) + ka * Real.exp (-ka * t)) := by
+        have h1 : HasDerivAt (fun x : ℝ => Real.exp (-ke * x)) (-ke * Real.exp (-ke * t)) t := by
+          simpa using (Real.hasDerivAt_exp (-ke * t)).comp t
+            ((hasDerivAt_id t).const_mul (-ke))
+        have h2 : HasDerivAt (fun x : ℝ => Real.exp (-ka * x)) (-ka * Real.exp (-ka * t)) t := by
+          simpa using (Real.hasDerivAt_exp (-ka * t)).comp t
+            ((hasDerivAt_id t).const_mul (-ka))
+        simpa using ((h1.sub h2).const_mul (ka / (ka - ke))).deriv
+      rw [hderiv]
+      by_cases hgt : ke < ka
+      · have hpos : 0 < ka - ke := sub_pos.mpr hgt
+        have hlog : Real.log (ka / ke) < (ka - ke) * t := by
+          rwa [div_lt_iff₀ hpos] at ht_gt
+        have hratio : ka / ke < Real.exp ((ka - ke) * t) := by
+          have := Real.exp_lt_exp.mpr hlog
+          rwa [Real.exp_log (div_pos hka hke)] at this
+        have hcmp : ka * Real.exp (-ka * t) < ke * Real.exp (-ke * t) := by
+          rw [div_lt_iff₀ hke] at hratio
+          have := mul_lt_mul_of_pos_right hratio (Real.exp_pos (-ka * t))
+          have hadd : Real.exp ((ka - ke) * t) * Real.exp (-ka * t) = Real.exp (-ke * t) := by
+            rw [← Real.exp_add]; congr 1; ring
+          rw [hadd] at this
+          linarith
+        exact mul_neg_of_pos_of_neg (div_pos hka hpos) (by linarith)
+      · have hlt_ke : ka < ke := lt_of_le_of_ne (not_lt.mp hgt) hne
+        have hneg : ka - ke < 0 := sub_neg.mpr hlt_ke
+        have hlog : (ka - ke) * t < Real.log (ka / ke) := by
+          rwa [div_lt_iff_of_neg hneg] at ht_gt
+        have hratio : Real.exp ((ka - ke) * t) < ka / ke := by
+          have := Real.exp_lt_exp.mpr hlog
+          rwa [Real.exp_log (div_pos hka hke)] at this
+        have hcmp : ke * Real.exp (-ke * t) < ka * Real.exp (-ka * t) := by
+          rw [lt_div_iff₀ hke] at hratio
+          have := mul_lt_mul_of_pos_right hratio (Real.exp_pos (-ka * t))
+          have hadd : Real.exp ((ka - ke) * t) * Real.exp (-ka * t) = Real.exp (-ke * t) := by
+            rw [← Real.exp_add]; congr 1; ring
+          rw [hadd] at this
+          linarith
+        exact mul_neg_of_neg_of_pos (div_neg_of_pos_of_neg hka hneg) (by linarith)
+  exact hf_strict_anti ht₁ (le_trans ht₁ hlt.le) hlt
+
+/-- FR-13 caffeine cutoff floor definition matching `SleepCaffeine::fr13_cutoff_h`:
+    the cutoff is clamped to at least `6.0 h` (while the `12.0 h` CYP1A2/pregnancy
+    floor lives in `post_pass`). -/
+noncomputable def fr13CutoffH (residualTimeH : ℝ) : ℝ :=
+  max 6.0 residualTimeH
+
+theorem fr13_cutoff_ge_six (residualTimeH : ℝ) :
+    (6.0 : ℝ) ≤ fr13CutoffH residualTimeH :=
+  le_max_left _ _
 
 /-- Base alertness clamped to `[0, 1]`. -/
 noncomputable def baseAlertness (raw : ℝ) : ℝ :=
@@ -115,13 +189,12 @@ theorem baseAlertness_mem_Icc (raw : ℝ) :
   unfold baseAlertness
   exact ⟨le_max_left _ _, max_le (by norm_num) (min_le_left _ _)⟩
 
-/-- Effective alertness with caffeine boost `boost ≥ 0` clamped to `[0, 1]`,
-    under explicit precondition `base_alertness ∈ [0, 1]`. -/
+/-- Effective alertness with caffeine boost clamped to `[0, 1]`, matching
+    `SleepCaffeine::effective_alertness`. -/
 noncomputable def effectiveAlertness (baseAlertnessVal boost : ℝ) : ℝ :=
   min 1 (max 0 (baseAlertnessVal + boost))
 
-theorem effectiveAlertness_mem_Icc {baseAlertnessVal boost : ℝ}
-    (_hbase : baseAlertnessVal ∈ Set.Icc (0 : ℝ) 1) :
+theorem effectiveAlertness_mem_Icc (baseAlertnessVal boost : ℝ) :
     effectiveAlertness baseAlertnessVal boost ∈ Set.Icc (0 : ℝ) 1 := by
   unfold effectiveAlertness
   exact ⟨le_min (by norm_num) (le_max_left _ _), min_le_left _ _⟩

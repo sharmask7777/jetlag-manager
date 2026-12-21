@@ -22,8 +22,12 @@ for f in "$SCRIPT_DIR/rk4_error_bound.smt2" "$SCRIPT_DIR/amplitude_floor_check.s
   echo "Running dReal on $(basename "$f")..."
   out="$(run_smt "$f")"
   echo "$out"
-  if ! echo "$out" | grep -q "unsat"; then
-    echo "error: expected unsat for $f" >&2
+  if echo "$out" | grep -Eq '^(delta-)?sat([[:space:]]|$)'; then
+    echo "error: solver returned sat/delta-sat for $f" >&2
+    exit 1
+  fi
+  if ! echo "$out" | grep -Eq '^unsat([[:space:]]|$)'; then
+    echo "error: expected exact 'unsat' line for $f" >&2
     exit 1
   fi
 done

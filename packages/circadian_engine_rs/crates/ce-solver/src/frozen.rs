@@ -34,8 +34,17 @@ pub fn extract_frozen_prefix(input: &SolverInput, horizon_start_ms: i64) -> Froz
     let blocks = prior
         .blocks
         .iter()
-        .filter(|b| b.end_utc_ms <= horizon_start_ms)
-        .cloned()
+        .filter_map(|b| {
+            if b.end_utc_ms <= horizon_start_ms {
+                Some(b.clone())
+            } else if b.priority == 1 && b.start_utc_ms < horizon_start_ms {
+                let mut clipped = b.clone();
+                clipped.end_utc_ms = horizon_start_ms;
+                Some(clipped)
+            } else {
+                None
+            }
+        })
         .collect();
 
     let initial_state = prior
@@ -67,7 +76,24 @@ pub fn merge_with_frozen(
         a.start_utc_ms
             .cmp(&b.start_utc_ms)
             .then_with(|| a.priority.cmp(&b.priority))
+            .then_with(|| action_order_index(a.action_type).cmp(&action_order_index(b.action_type)))
             .then_with(|| a.end_utc_ms.cmp(&b.end_utc_ms))
     });
     merged
+}
+
+/// Deterministic tie-break index matching Dart's `ActionType.index`.
+#[must_use]
+const fn action_order_index(action: ce_types::ActionType) -> u8 {
+    match action {
+        ce_types::ActionType::Sleep => 0,
+        ce_types::ActionType::Nap => 1,
+        ce_types::ActionType::SeekLight => 2,
+        ce_types::ActionType::AvoidLight => 3,
+        ce_types::ActionType::Melatonin => 4,
+        ce_types::ActionType::CaffeineOk => 5,
+        ce_types::ActionType::CaffeineCutoff => 6,
+        ce_types::ActionType::PeakFatigue => 7,
+        ce_types::ActionType::Neutral => 8,
+    }
 }

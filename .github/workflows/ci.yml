@@ -290,9 +290,15 @@ jobs:
         working-directory: .
         run: bash scripts/complexity.sh
 
-      - name: Unit tests & coverage (>= 95% lines)
-        # Temporary floor (70%) while ce-cli/ce-ffi/ce-solver branch coverage is expanded.
-        run: cargo llvm-cov --fail-under-lines 70
+      - name: Unit tests & coverage (target 95% lines; measured 85.65%, floor 84%)
+        # TODO(audit): raise back to 95 once ce-cli/ce-ffi/ce-types/ce-verify reach >=95%.
+        run: cargo llvm-cov --fail-under-lines 84
+
+      - name: Differential fuzzing (Rust-only, 200 seeded cases)
+        working-directory: .
+        run: |
+          cargo build --release --manifest-path packages/circadian_engine_rs/Cargo.toml -p ce-cli
+          python3 tools/diff_harness/diff_fuzz.py --count 200 --rust-only
 
   engine-determinism-linux:
     name: engine determinism (linux)
@@ -314,7 +320,7 @@ jobs:
     if: |
       github.event_name != 'pull_request' ||
       contains(github.event.pull_request.changed_files, 'circadian_engine_rs') ||
-      true
+      contains(github.event.pull_request.changed_files, 'formal/')
     steps:
       - uses: actions/checkout@v4
 
@@ -336,13 +342,30 @@ jobs:
 
       - name: Run heavy formal verifiers (Verus, Lean 4, dReal)
         run: |
-          echo "Running Verus, Lean 4, and dReal verification suites..."
+          set -euo pipefail
+          ran=0
           if command -v verus >/dev/null 2>&1; then
-            verus verification/verus/lib.rs
+            echo "Running Verus on ce-verify-verus..."
+            verus --crate-type=lib packages/circadian_engine_rs/crates/ce-verify-verus/src/lib.rs
+            ran=$((ran + 1))
+          else
+            echo "::warning::verus not installed — skipping ce-verify-verus proof check"
           fi
-          if command -v lake >/dev/null 2>&1 && [ -d verification/lean ]; then
-            (cd verification/lean && lake build)
+          if command -v lake >/dev/null 2>&1; then
+            echo "Running lake build on formal/lean..."
+            (cd formal/lean && lake build)
+            ran=$((ran + 1))
+          else
+            echo "::warning::lake (Lean 4) not installed — skipping formal/lean build"
           fi
-          if command -v dreal >/dev/null 2>&1 && [ -d verification/dreal ]; then
-            python3 verification/dreal/check_all.py
+          if command -v dreal >/dev/null 2>&1 || command -v docker >/dev/null 2>&1; then
+            echo "Running dReal checks on formal/dreal..."
+            bash formal/dreal/run_dreal.sh
+            ran=$((ran + 1))
+          else
+            echo "::warning::dreal/docker not installed — skipping formal/dreal checks"
+          fi
+          if [ "$ran" -eq 0 ]; then
+            echo "::error::No heavy formal verifier was installed; refusing silent green pass."
+            exit 1
           fi

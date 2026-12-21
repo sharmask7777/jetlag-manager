@@ -63,6 +63,7 @@ for dir in "${PACKAGES_DIR}"/*/; do
 
     printf 'package gate: %s — coverage floor\n' "${name}"
     if [[ "${name}" == "circadian_engine" ]]; then
+      # TODO(audit): raise ENGINE_MIN back to 90 (wrapper) / 95 (full engine) once coverage is expanded.
       ENGINE_MIN="${ENGINE_MIN:-20}" LCOV_SCOPE=engine "${ROOT}/scripts/coverage_gate.sh" coverage/lcov.info ||
         fail "coverage in package ${name}"
     else
@@ -83,9 +84,9 @@ if [[ -f "${PACKAGES_DIR}/circadian_engine_rs/Cargo.toml" && -z "${PACKAGE_TEST_
       cargo deny check || fail "cargo deny check in circadian_engine_rs"
     fi
     cargo test --workspace || fail "cargo test --workspace in circadian_engine_rs"
-    # Temporary floor (70%) while ce-cli/ce-ffi/ce-solver branch coverage is expanded.
+    # TODO(audit): target 95% line coverage; measured 85.65%, enforced floor 84%.
     if command -v cargo-llvm-cov >/dev/null 2>&1; then
-      cargo llvm-cov --fail-under-lines 70 || fail "cargo llvm-cov in circadian_engine_rs"
+      cargo llvm-cov --fail-under-lines 84 || fail "cargo llvm-cov in circadian_engine_rs"
     fi
   )
   packages=$((packages + 1))

@@ -130,13 +130,25 @@ impl CircadianOscillator {
     /// Exact closed-form exponential update for photoreceptor state `n(t)`.
     ///
     /// # Errors
-    /// Returns [`EngineError::InvalidArgument`] if `effective_lux` is not finite.
+    /// Returns [`EngineError::InvalidArgument`] if `effective_lux` is not finite or
+    /// `dt_h` is negative or non-finite.
     pub fn advance_photoreceptor_exact(
         n: f64,
         effective_lux: f64,
         dt_h: f64,
     ) -> Result<f64, EngineError> {
+        if !dt_h.is_finite() || dt_h < 0.0 || !n.is_finite() {
+            return Err(EngineError::InvalidArgument);
+        }
         let alpha = Self::activation_rate(effective_lux)?;
+        Self::advance_photoreceptor_with_alpha(n, alpha, dt_h)
+    }
+
+    /// Exact closed-form exponential update using a precomputed activation rate `alpha`.
+    fn advance_photoreceptor_with_alpha(n: f64, alpha: f64, dt_h: f64) -> Result<f64, EngineError> {
+        if !dt_h.is_finite() || dt_h < 0.0 || !n.is_finite() || !alpha.is_finite() {
+            return Err(EngineError::InvalidArgument);
+        }
         let rate = alpha + Self::BETA_PER_MIN;
         if rate <= 0.0 {
             return Ok(n);
@@ -215,27 +227,37 @@ impl CircadianOscillator {
         asleep: Option<bool>,
     ) -> Result<EngineState, EngineError> {
         let alpha = Self::activation_rate(effective_lux)?;
-        let n_mid = Self::advance_photoreceptor_exact(s.n, effective_lux, h / 2.0)?;
-        let next_n = Self::advance_photoreceptor_exact(s.n, effective_lux, h)?;
+        let freq = ce_math::pow(24.0 / (Self::PERIOD_CORRECTION * self.tau_xh), 2.0);
+        let n_mid = Self::advance_photoreceptor_with_alpha(s.n, alpha, h / 2.0)?;
+        let next_n = Self::advance_photoreceptor_with_alpha(s.n, alpha, h)?;
         let b_hat0 = Self::G * alpha * (1.0 - s.n);
         let b_hat_mid = Self::G * alpha * (1.0 - n_mid);
         let b_hat_end = Self::G * alpha * (1.0 - next_n);
-        let k1 = self.derivative(s.x, s.xc, b_hat0, m, asleep);
-        let k2 = self.derivative(
+        let k1 = Self::derivative(s.x, s.xc, b_hat0, m, asleep, freq);
+        let k2 = Self::derivative(
             s.x + h / 2.0 * k1.dx,
             s.xc + h / 2.0 * k1.dxc,
             b_hat_mid,
             m,
             asleep,
+            freq,
         );
-        let k3 = self.derivative(
+        let k3 = Self::derivative(
             s.x + h / 2.0 * k2.dx,
             s.xc + h / 2.0 * k2.dxc,
             b_hat_mid,
             m,
             asleep,
+            freq,
         );
-        let k4 = self.derivative(s.x + h * k3.dx, s.xc + h * k3.dxc, b_hat_end, m, asleep);
+        let k4 = Self::derivative(
+            s.x + h * k3.dx,
+            s.xc + h * k3.dxc,
+            b_hat_end,
+            m,
+            asleep,
+            freq,
+        );
         let mut next = *s;
         next.x = s.x + h / 6.0 * (k1.dx + 2.0 * k2.dx + 2.0 * k3.dx + k4.dx);
         next.xc = s.xc + h / 6.0 * (k1.dxc + 2.0 * k2.dxc + 2.0 * k3.dxc + k4.dxc);
@@ -245,16 +267,15 @@ impl CircadianOscillator {
 
     /// Evaluates the JFK oscillator right-hand side at `(x, xc)`.
     fn derivative(
-        self,
         x: f64,
         xc: f64,
         b_hat: f64,
         m: f64,
         asleep: Option<bool>,
+        freq: f64,
     ) -> OscillatorDerivative {
         let b = b_hat * (1.0 - Self::SENSITIVITY_X * x) * (1.0 - Self::SENSITIVITY_XC * xc);
         let ns = Self::non_photic_drive(xc, asleep);
-        let freq = ce_math::pow(24.0 / (Self::PERIOD_CORRECTION * self.tau_xh), 2.0);
         let x3 = x * x * x;
         let x7 = x3 * x3 * x;
         let dx = (PI / 12.0)

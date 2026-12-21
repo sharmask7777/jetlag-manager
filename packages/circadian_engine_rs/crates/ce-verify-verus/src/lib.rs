@@ -102,7 +102,15 @@ pub exec fn sleep_budget_ok(
         && total_sleep_ms <= max_24h_ms
 }
 
-/// 2. Clinical-gate completeness.
+/// 2. Clinical-gate completeness matching `ce-core::evaluate_clinical_gates_core`.
+///
+/// Bit layout of `mask`:
+/// - bit 0 (`1`): `light_perception` (1 = true)
+/// - bit 1 (`2`): `bipolar_history`
+/// - bit 2 (`4`): `pregnant_or_nursing` (or `CaffeineMetabolism::Pregnancy`)
+/// - bit 3 (`8`): `retinal_disease || photosensitizing_meds`
+/// - bit 4 (`16`): `melatonin_contraindications`
+/// - bit 5 (`32`): `caffeine_sensitive`
 pub exec fn clinical_gate_evaluate(
     mask: u32,
     age_years: u32,
@@ -110,17 +118,26 @@ pub exec fn clinical_gate_evaluate(
     _photic_entrainment_enabled: bool,
 ) -> (res: ClinicalGateResult)
     ensures
+        res.allow_phase_advance_light == ((mask & 2u32) == 0u32),
+        res.max_prescribed_lux == (if (mask & 8u32) != 0u32 { 500u32 } else { 10_000u32 }),
+        res.effective_use_melatonin == (use_melatonin && (mask & 20u32) == 0u32),
+        res.daily_caffeine_cap_ng == (if (mask & 36u32) != 0u32 { 200 * NG_PER_MG } else { 400 * NG_PER_MG }),
         res.photic_duration_multiplier_bps == (if age_years >= 60 { 13_500u32 } else { 10_000u32 }),
 {
     let bipolar = (mask & 2u32) != 0u32;
     let pregnancy = (mask & 4u32) != 0u32;
+    let ocular_cap = (mask & 8u32) != 0u32;
+    let mel_contra = (mask & 16u32) != 0u32;
+    let caf_sens = (mask & 32u32) != 0u32;
     let allow_phase_advance_light = !bipolar;
-    let daily_caffeine_cap_ng: i64 = if pregnancy { 200 * NG_PER_MG } else { 400 * NG_PER_MG };
+    let max_prescribed_lux: u32 = if ocular_cap { 500 } else { 10_000 };
+    let effective_use_melatonin = use_melatonin && !(mel_contra || pregnancy);
+    let daily_caffeine_cap_ng: i64 = if pregnancy || caf_sens { 200 * NG_PER_MG } else { 400 * NG_PER_MG };
     let photic_duration_multiplier_bps: u32 = if age_years >= 60 { 13_500 } else { 10_000 };
     ClinicalGateResult {
-        effective_use_melatonin: use_melatonin,
+        effective_use_melatonin,
         allow_phase_advance_light,
-        max_prescribed_lux: 10_000,
+        max_prescribed_lux,
         daily_caffeine_cap_ng,
         photic_duration_multiplier_bps,
     }
@@ -138,7 +155,10 @@ pub exec fn caffeine_rolling_cap_exceeded_ng(
         cap_ng >= 0,
         cap_ng < i64::MAX - 1,
         forall|i: int, j: int| 0 <= i < j < sorted_doses.len() ==> sorted_doses[i].0 <= sorted_doses[j].0,
-        forall|i: int| 0 <= i < sorted_doses.len() ==> sorted_doses[i].1 >= 0,
+        forall|i: int| 0 <= i < sorted_doses.len() ==> sorted_doses[i].0 >= 0 && sorted_doses[i].1 >= 0,
+    ensures
+        exceeded == (exists|k: int| 0 <= k < sorted_doses.len()
+            && window_sum_ng(sorted_doses@, k, count_zero_duration_markers) > (cap_ng as int) + 1),
 {
     let n = sorted_doses.len();
     let mut i: usize = 0;
@@ -181,6 +201,16 @@ pub exec fn segments_partition_and_monotone(
 ) -> (ok: bool)
     requires
         starts_ms.len() == ends_ms.len(),
+    ensures
+        ok ==> (
+            (starts_ms.len() == 0 ==> horizon_start_ms == horizon_end_ms)
+            && (starts_ms.len() > 0 ==> (
+                starts_ms[0] == horizon_start_ms
+                && ends_ms[starts_ms.len() - 1] == horizon_end_ms
+                && forall|k: int| 0 <= k < starts_ms.len() ==> starts_ms[k] < ends_ms[k]
+                && forall|k: int| 0 <= k + 1 < starts_ms.len() ==> ends_ms[k] == starts_ms[k + 1]
+            ))
+        ),
 {
     let n = starts_ms.len();
     if n == 0 {
@@ -195,6 +225,11 @@ pub exec fn segments_partition_and_monotone(
             0 <= i <= n,
             n == starts_ms.len(),
             n == ends_ms.len(),
+            n > 0,
+            starts_ms[0] == horizon_start_ms,
+            ends_ms[n - 1] == horizon_end_ms,
+            forall|k: int| 0 <= k < i ==> starts_ms[k] < ends_ms[k],
+            forall|k: int| 0 <= k < i && k + 1 < n ==> ends_ms[k] == starts_ms[k + 1],
         decreases n - i
     {
         if starts_ms[i] >= ends_ms[i] {
@@ -219,6 +254,20 @@ pub exec fn primary_tiling_sound(
     requires
         starts_ms.len() == ends_ms.len(),
         slot_ms > 0,
+        horizon_start_ms >= 0,
+        forall|k: int| 0 <= k < starts_ms.len() ==> starts_ms[k] >= horizon_start_ms && ends_ms[k] >= horizon_start_ms,
+    ensures
+        ok ==> (
+            (starts_ms.len() == 0 ==> horizon_start_ms == horizon_end_ms)
+            && (starts_ms.len() > 0 ==> (
+                starts_ms[0] == horizon_start_ms
+                && ends_ms[starts_ms.len() - 1] == horizon_end_ms
+                && forall|k: int| 0 <= k < starts_ms.len() ==> starts_ms[k] < ends_ms[k]
+                && forall|k: int| 0 <= k + 1 < starts_ms.len() ==> ends_ms[k] == starts_ms[k + 1]
+                && forall|k: int| 0 <= k < starts_ms.len() ==> (starts_ms[k] - horizon_start_ms) % slot_ms == 0
+                && forall|k: int| 0 <= k < starts_ms.len() ==> (ends_ms[k] - horizon_start_ms) % slot_ms == 0
+            ))
+        ),
 {
     if !segments_partition_and_monotone(starts_ms, ends_ms, horizon_start_ms, horizon_end_ms) {
         return false;
@@ -231,6 +280,8 @@ pub exec fn primary_tiling_sound(
             n == starts_ms.len(),
             n == ends_ms.len(),
             slot_ms > 0,
+            forall|k: int| 0 <= k < i ==> (starts_ms[k] - horizon_start_ms) % slot_ms == 0,
+            forall|k: int| 0 <= k < i ==> (ends_ms[k] - horizon_start_ms) % slot_ms == 0,
         decreases n - i
     {
         if (starts_ms[i] - horizon_start_ms) % slot_ms != 0
@@ -260,7 +311,7 @@ pub fn sleep_budget_ok(
 }
 
 #[cfg(not(verus_keep_ghost))]
-/// 2. Clinical-gate completeness.
+/// 2. Clinical-gate completeness matching `ce-core::evaluate_clinical_gates_core`.
 pub fn clinical_gate_evaluate(
     mask: u32,
     age_years: u32,
@@ -269,17 +320,22 @@ pub fn clinical_gate_evaluate(
 ) -> ClinicalGateResult {
     let bipolar = (mask & 2u32) != 0u32;
     let pregnancy = (mask & 4u32) != 0u32;
+    let ocular_cap = (mask & 8u32) != 0u32;
+    let mel_contra = (mask & 16u32) != 0u32;
+    let caf_sens = (mask & 32u32) != 0u32;
     let allow_phase_advance_light = !bipolar;
-    let daily_caffeine_cap_ng: i64 = if pregnancy {
+    let max_prescribed_lux: u32 = if ocular_cap { 500 } else { 10_000 };
+    let effective_use_melatonin = use_melatonin && !(mel_contra || pregnancy);
+    let daily_caffeine_cap_ng: i64 = if pregnancy || caf_sens {
         200 * NG_PER_MG
     } else {
         400 * NG_PER_MG
     };
     let photic_duration_multiplier_bps: u32 = if age_years >= 60 { 13_500 } else { 10_000 };
     ClinicalGateResult {
-        effective_use_melatonin: use_melatonin,
+        effective_use_melatonin,
         allow_phase_advance_light,
-        max_prescribed_lux: 10_000,
+        max_prescribed_lux,
         daily_caffeine_cap_ng,
         photic_duration_multiplier_bps,
     }
