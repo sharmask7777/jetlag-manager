@@ -95,6 +95,28 @@ impl MelatoninPk {
                 + ce_math::exp((Self::H_SAT_PMOL_PER_L - h2_pmol_per_l) / Self::SIGMA_PMOL_PER_L)))
     }
 
+    /// Validates arguments and compartment bounds for [`Self::step`].
+    fn validate_step_inputs(
+        state: &EngineState,
+        dt_h: f64,
+        light_drive: f64,
+        oral_dose_mg: f64,
+    ) -> Result<(), EngineError> {
+        let valid_scalars = oral_dose_mg.is_finite()
+            && oral_dose_mg >= 0.0
+            && dt_h.is_finite()
+            && (0.0..=0.25).contains(&dt_h)
+            && light_drive.is_finite();
+        let valid_compartments = [state.melatonin_h1, state.melatonin_h2, state.melatonin_h3]
+            .iter()
+            .all(|v| v.is_finite() && *v >= 0.0);
+        if valid_scalars && valid_compartments {
+            Ok(())
+        } else {
+            Err(EngineError::InvalidArgument)
+        }
+    }
+
     /// Advances the melatonin compartments by `dt_h` hours.
     ///
     /// # Errors
@@ -108,21 +130,7 @@ impl MelatoninPk {
         light_drive: f64,
         oral_dose_mg: f64,
     ) -> Result<EngineState, EngineError> {
-        if oral_dose_mg < 0.0
-            || !oral_dose_mg.is_finite()
-            || !dt_h.is_finite()
-            || dt_h < 0.0
-            || dt_h > 0.25
-            || !light_drive.is_finite()
-            || !state.melatonin_h1.is_finite()
-            || state.melatonin_h1 < 0.0
-            || !state.melatonin_h2.is_finite()
-            || state.melatonin_h2 < 0.0
-            || !state.melatonin_h3.is_finite()
-            || state.melatonin_h3 < 0.0
-        {
-            return Err(EngineError::InvalidArgument);
-        }
+        Self::validate_step_inputs(state, dt_h, light_drive, oral_dose_mg)?;
         if dt_h == 0.0 {
             return Ok(*state);
         }

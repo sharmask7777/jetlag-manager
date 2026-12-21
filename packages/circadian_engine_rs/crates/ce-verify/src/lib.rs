@@ -751,8 +751,8 @@ fn validate_overlays(
     Ok(())
 }
 
-/// Validates overlay alignment, span, and context environment.
-fn validate_overlay_placement(
+/// Validates overlay alignment and duration span.
+fn validate_overlay_span(
     block: &ActionBlock,
     ctx: &PlanValidationContext<'_>,
 ) -> Result<(), EngineError> {
@@ -778,7 +778,14 @@ fn validate_overlay_placement(
             return Err(EngineError::InvalidArgument);
         }
     }
-    let expected_env = expected_slot_env(ctx.input, start_ms)?;
+    Ok(())
+}
+
+/// Validates overlay action type against context-environment restrictions.
+fn validate_overlay_context(
+    block: &ActionBlock,
+    expected_env: ContextEnv,
+) -> Result<(), EngineError> {
     if expected_env != block.context_env {
         return Err(EngineError::InvalidArgument);
     }
@@ -789,7 +796,7 @@ fn validate_overlay_placement(
     if block.action_type == ActionType::Nap {
         let dur_min = block
             .end_utc_ms
-            .checked_sub(start_ms)
+            .checked_sub(block.start_utc_ms)
             .ok_or(EngineError::InvalidArgument)?
             / (60 * 1000);
         if (dur_min != 30 && dur_min != 90) || ContextMask::sleep_forbidden(expected_env) {
@@ -797,6 +804,16 @@ fn validate_overlay_placement(
         }
     }
     Ok(())
+}
+
+/// Validates overlay alignment, span, and context environment.
+fn validate_overlay_placement(
+    block: &ActionBlock,
+    ctx: &PlanValidationContext<'_>,
+) -> Result<(), EngineError> {
+    validate_overlay_span(block, ctx)?;
+    let expected_env = expected_slot_env(ctx.input, block.start_utc_ms)?;
+    validate_overlay_context(block, expected_env)
 }
 
 /// Validates that a wake overlay (`CAFFEINE_OK` or `PEAK_FATIGUE`) falls on wake slots.
