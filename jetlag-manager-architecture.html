@@ -22,6 +22,7 @@
       --font-sans:   'Geist', system-ui, sans-serif;
       --font-serif:  'Instrument Serif', 'Times New Roman', serif;
       --font-mono:   'Geist Mono', ui-monospace, Menlo, monospace;
+      --motion-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
     }
 
     body {
@@ -68,19 +69,17 @@
       max-width: 66ch;
     }
 
-    .note {
-      margin-top: 1.25rem;
-      padding: 0.875rem 1.125rem;
-      background: var(--color-accent-tint);
-      border: 1px solid rgba(191,69,32,0.28);
-      border-radius: 6px;
-      font-size: 0.9rem;
-      color: var(--color-ink);
-      max-width: 78ch;
-    }
-
     .section {
       margin-top: 3rem;
+    }
+
+    .section-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 1rem;
+      flex-wrap: wrap;
+      margin-bottom: 0.5rem;
     }
 
     .section h2 {
@@ -89,7 +88,7 @@
       font-weight: 400;
       letter-spacing: -0.015em;
       color: var(--color-ink);
-      margin-bottom: 0.5rem;
+      margin-bottom: 0.25rem;
     }
 
     .section-lead {
@@ -99,6 +98,28 @@
       margin-bottom: 1.25rem;
     }
 
+    .motion-toggle {
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--color-ink);
+      background: #ffffff;
+      border: 1px solid var(--color-rule-solid);
+      border-radius: 4px;
+      padding: 0.45rem 0.75rem;
+      min-height: 36px;
+      cursor: pointer;
+      transition: border-color 160ms var(--motion-ease), color 160ms var(--motion-ease);
+    }
+
+    .motion-toggle:hover,
+    .motion-toggle:focus-visible {
+      border-color: var(--color-accent);
+      color: var(--color-accent);
+      outline: none;
+    }
+
     .diagram-container {
       background: transparent;
       border: none;
@@ -106,15 +127,48 @@
       overflow-x: auto;
     }
 
-    svg {
+    svg.arch-svg {
       width: 100%;
       min-width: 1000px;
       display: block;
     }
 
+    /* Subtle decorative flow animation over base orthogonal connectors */
+    @keyframes flowDash {
+      from { stroke-dashoffset: 36; }
+      to   { stroke-dashoffset: 0; }
+    }
+
+    .flow-overlay {
+      stroke-dasharray: 6 12;
+      animation: flowDash 3.2s linear infinite;
+      pointer-events: none;
+    }
+
+    .flow-overlay.slow {
+      animation-duration: 4.2s;
+    }
+
+    .is-paused .flow-overlay {
+      animation-play-state: paused;
+    }
+
     @media print {
       .diagram-container { overflow-x: visible; }
-      svg { min-width: 0; }
+      svg.arch-svg { min-width: 0; }
+      .flow-overlay,
+      .motion-toggle,
+      .calc-controls button { display: none !important; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .flow-overlay {
+        display: none !important;
+        animation: none !important;
+      }
+      .motion-toggle {
+        display: none !important;
+      }
     }
 
     .cards {
@@ -167,6 +221,173 @@
       font-size: 0.875rem;
       color: var(--color-muted);
       line-height: 1.55;
+    }
+
+    /* Interactive math calculators */
+    .calc-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 1.25rem;
+    }
+
+    .calc-card {
+      background: #ffffff;
+      border: 1px solid var(--color-rule);
+      border-radius: 6px;
+      padding: 1.25rem 1.5rem 1.5rem;
+    }
+
+    .calc-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 1rem;
+      flex-wrap: wrap;
+      margin-bottom: 0.85rem;
+    }
+
+    .calc-title {
+      font-family: var(--font-sans);
+      font-size: 1rem;
+      font-weight: 600;
+      color: var(--color-ink);
+    }
+
+    .calc-badge {
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      letter-spacing: 0.06em;
+      padding: 0.2rem 0.5rem;
+      border-radius: 4px;
+      border: 1px solid rgba(45,49,66,0.18);
+      color: var(--color-muted);
+      background: var(--color-paper);
+      white-space: nowrap;
+    }
+
+    .calc-badge.ok {
+      border-color: rgba(45,49,66,0.35);
+      color: var(--color-ink);
+      background: var(--color-paper-2);
+    }
+
+    .calc-badge.warn {
+      border-color: rgba(191,69,32,0.5);
+      color: var(--color-accent);
+      background: var(--color-accent-tint);
+    }
+
+    .formula-box {
+      font-family: var(--font-mono);
+      font-size: 0.8rem;
+      line-height: 1.7;
+      background: var(--color-paper);
+      border: 1px solid var(--color-rule);
+      border-radius: 4px;
+      padding: 0.65rem 0.9rem;
+      color: var(--color-ink);
+      margin-bottom: 1rem;
+      overflow-x: auto;
+    }
+
+    .calc-body {
+      display: grid;
+      grid-template-columns: 280px 1fr;
+      gap: 1.5rem;
+      align-items: center;
+    }
+
+    @media (max-width: 780px) {
+      .calc-body {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .calc-controls {
+      display: flex;
+      flex-direction: column;
+      gap: 0.85rem;
+    }
+
+    .control-row {
+      display: flex;
+      flex-direction: column;
+      gap: 0.25rem;
+    }
+
+    .control-label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.8rem;
+      color: var(--color-muted);
+    }
+
+    .control-label span.val {
+      font-family: var(--font-mono);
+      color: var(--color-ink);
+      font-size: 0.78rem;
+    }
+
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--color-accent);
+      cursor: pointer;
+    }
+
+    select {
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      color: var(--color-ink);
+      background: var(--color-paper);
+      border: 1px solid var(--color-rule-solid);
+      border-radius: 4px;
+      padding: 0.4rem 0.55rem;
+    }
+
+    .btn-row {
+      display: flex;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+    }
+
+    .small-btn {
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      color: var(--color-ink);
+      background: var(--color-paper);
+      border: 1px solid var(--color-rule-solid);
+      border-radius: 4px;
+      padding: 0.35rem 0.6rem;
+      cursor: pointer;
+    }
+
+    .small-btn.active {
+      background: var(--color-accent-tint);
+      border-color: var(--color-accent);
+      color: var(--color-accent);
+    }
+
+    .readout {
+      font-family: var(--font-mono);
+      font-size: 0.76rem;
+      color: var(--color-muted);
+      line-height: 1.5;
+      padding-top: 0.35rem;
+      border-top: 1px solid rgba(45,49,66,0.08);
+    }
+
+    .plot-wrap {
+      width: 100%;
+      background: var(--color-paper);
+      border: 1px solid var(--color-rule);
+      border-radius: 4px;
+      padding: 0.5rem;
+    }
+
+    svg.plot-svg {
+      width: 100%;
+      height: auto;
+      display: block;
     }
 
     .prose {
@@ -247,16 +468,18 @@
     <div class="header">
       <p class="header-eyebrow">Architecture · Jetlag Manager</p>
       <h1>Jetlag Manager</h1>
-      <p class="subtitle">An offline-first mobile app that plans light, sleep, melatonin, and caffeine schedules for long flights. The Flutter interface handles screens, storage, and alerts; the math engine computes and checks every plan.</p>
-      <p class="note">Branch note: this worktree sits on <code>v1.2.2</code> (commit <code>c70a68c</code>), where the engine is pure Dart under <code>packages/circadian_engine</code>. The Rust engine (<code>packages/circadian_engine_rs</code>), Lean 4 proofs (<code>formal/lean/</code>), and Kani harnesses (<code>kani_proofs.rs</code>) live on the <code>v1.3.0</code> branch (<code>sharmask7777/audit-lean-kani-repo</code>, commit <code>18ca5ea</code>).</p>
+      <p class="subtitle">An offline-first mobile app that plans light, sleep, melatonin, and caffeine schedules for long flights. The Flutter interface handles screens, storage, and alerts; the Rust engine computes and checks every plan.</p>
     </div>
 
-    <div class="section">
-      <h2>How the app and engine fit together</h2>
+    <div class="section" id="sec-app">
+      <div class="section-head">
+        <h2>How the app and engine fit together</h2>
+        <button type="button" class="motion-toggle" id="toggle-flow-app" aria-pressed="true">Pause flow</button>
+      </div>
       <p class="section-lead">Screens never do circadian math directly. They pass trips and profile flags to a single controller, which saves encrypted data on the phone and calls across a thin bridge into the solver and plan certifier.</p>
 
-      <div class="diagram-container">
-        <svg viewBox="0 0 1000 468" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="app-architecture-title app-architecture-desc">
+      <div class="diagram-container" id="diagram-app-wrap">
+        <svg class="arch-svg" viewBox="0 0 1000 468" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="app-architecture-title app-architecture-desc">
           <title id="app-architecture-title">Jetlag Manager app and Rust engine architecture</title>
           <desc id="app-architecture-desc">Two-tier diagram showing the Flutter app screens, controller, encrypted local storage, and notifications calling across a JSON FFI bridge into the Rust circadian solver and plan certifier.</desc>
           <defs>
@@ -277,55 +500,52 @@
           <text x="116" y="41" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.14em">FLUTTER APP · DART</text>
 
           <rect x="528" y="28" width="440" height="364" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
-          <rect x="544" y="32" width="184" height="12" rx="2" fill="#f5f5f5"/>
-          <text x="636" y="41" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.14em">RUST ENGINE · v1.3.0 BRANCH</text>
+          <rect x="544" y="32" width="144" height="12" rx="2" fill="#f5f5f5"/>
+          <text x="616" y="41" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.14em">CIRCADIAN ENGINE · RUST</text>
 
           <!-- Arrows (drawn before nodes) -->
-          <!-- Screens -> Plan Controller -->
           <line x1="232" y1="116" x2="272" y2="116" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow-app)"/>
 
-          <!-- Plan Controller -> Local Storage -->
           <path d="M 328,152 V 176 Q 328,184 320,184 H 152 Q 144,184 144,192 V 216"
                 fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow-app)"/>
           <rect x="200" y="164" width="72" height="12" rx="2" fill="#f5f5f5"/>
           <text x="236" y="173" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">SAVE PLAN</text>
 
-          <!-- Plan Controller -> Notifications -->
           <line x1="392" y1="152" x2="392" y2="216" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow-app)"/>
-
-          <!-- External Sync -> Local Storage -->
           <line x1="144" y1="312" x2="144" y2="288" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow-app)"/>
 
-          <!-- Plan Controller -> Dart FFI Bridge (accent headline path) -->
           <line x1="448" y1="104" x2="552" y2="104" stroke="#bf4520" stroke-width="1.2" marker-end="url(#arrow-app-accent)"/>
           <rect x="464" y="84" width="72" height="12" rx="2" fill="#f5f5f5"/>
           <text x="500" y="93" fill="#bf4520" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">JSON / FFI</text>
 
-          <!-- Dart FFI Bridge -> Circadian Solver (accent) -->
           <line x1="728" y1="116" x2="768" y2="116" stroke="#bf4520" stroke-width="1.2" marker-end="url(#arrow-app-accent)"/>
 
-          <!-- Circadian Solver -> Plan Certifier (accent) -->
           <line x1="856" y1="152" x2="856" y2="216" stroke="#bf4520" stroke-width="1.2" marker-end="url(#arrow-app-accent)"/>
           <rect x="864" y="178" width="44" height="12" rx="2" fill="#f5f5f5"/>
           <text x="886" y="187" fill="#bf4520" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">CHECK</text>
 
-          <!-- Pure-Rust Math -> Circadian Solver -->
           <path d="M 640,216 V 192 Q 640,184 648,184 H 792 Q 800,184 800,176 V 152"
                 fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow-app)"/>
           <rect x="700" y="164" width="40" height="12" rx="2" fill="#f5f5f5"/>
           <text x="720" y="173" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">LIBM</text>
 
-          <!-- Pure-Rust Math -> Plan Certifier -->
           <line x1="728" y1="252" x2="768" y2="252" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow-app)"/>
 
-          <!-- Plan Certifier -> Dart FFI Bridge (dashed return path) -->
           <path d="M 856,288 V 328 Q 856,336 848,336 H 508 Q 500,336 500,328 V 136 Q 500,128 508,128 H 552"
                 fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow-app)"/>
           <rect x="644" y="316" width="68" height="12" rx="2" fill="#f5f5f5"/>
           <text x="678" y="325" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">CERTIFIED</text>
 
+          <!-- Decorative animated overlays on primary flow -->
+          <g aria-hidden="true" focusable="false">
+            <line class="flow-overlay" x1="448" y1="104" x2="544" y2="104" stroke="#f5f5f5" stroke-width="1.8"/>
+            <line class="flow-overlay" x1="728" y1="116" x2="760" y2="116" stroke="#f5f5f5" stroke-width="1.8"/>
+            <line class="flow-overlay" x1="856" y1="152" x2="856" y2="208" stroke="#f5f5f5" stroke-width="1.8"/>
+            <path class="flow-overlay slow" d="M 856,288 V 328 Q 856,336 848,336 H 508 Q 500,336 500,328 V 136 Q 500,128 508,128 H 544"
+                  fill="none" stroke="#bf4520" stroke-width="1.2"/>
+          </g>
+
           <!-- Zone 1 Nodes -->
-          <!-- Screens & UI -->
           <rect x="56" y="80" width="176" height="72" rx="6" fill="#f5f5f5"/>
           <rect x="56" y="80" width="176" height="72" rx="6" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
           <rect x="64" y="86" width="28" height="12" rx="2" fill="transparent" stroke="rgba(90,101,128,0.45)" stroke-width="0.8"/>
@@ -333,7 +553,6 @@
           <text x="144" y="116" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Screens &amp; UI</text>
           <text x="144" y="132" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">lib/features/*</text>
 
-          <!-- Plan Controller -->
           <rect x="272" y="80" width="176" height="72" rx="6" fill="#f5f5f5"/>
           <rect x="272" y="80" width="176" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
           <rect x="280" y="86" width="36" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
@@ -341,7 +560,6 @@
           <text x="360" y="116" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Plan Controller</text>
           <text x="360" y="132" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">plan_controller.dart</text>
 
-          <!-- Local Storage -->
           <rect x="56" y="216" width="176" height="72" rx="6" fill="#f5f5f5"/>
           <rect x="56" y="216" width="176" height="72" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
           <rect x="64" y="222" width="28" height="12" rx="2" fill="transparent" stroke="rgba(79,93,117,0.50)" stroke-width="0.8"/>
@@ -349,7 +567,6 @@
           <text x="144" y="252" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Local Storage</text>
           <text x="144" y="268" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Drift + SQLCipher</text>
 
-          <!-- Notifications -->
           <rect x="272" y="216" width="176" height="72" rx="6" fill="#f5f5f5"/>
           <rect x="272" y="216" width="176" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
           <rect x="280" y="222" width="40" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
@@ -357,7 +574,6 @@
           <text x="360" y="252" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Notifications</text>
           <text x="360" y="268" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">rolling_scheduler.dart</text>
 
-          <!-- External Sync -->
           <rect x="56" y="312" width="176" height="64" rx="6" fill="#f5f5f5"/>
           <rect x="56" y="312" width="176" height="64" rx="6" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
           <rect x="64" y="318" width="32" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.25)" stroke-width="0.8"/>
@@ -366,7 +582,6 @@
           <text x="144" y="360" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">airports_ref.sqlite</text>
 
           <!-- Zone 2 Nodes -->
-          <!-- Dart FFI Bridge -->
           <rect x="552" y="80" width="176" height="72" rx="6" fill="#f5f5f5"/>
           <rect x="552" y="80" width="176" height="72" rx="6" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
           <rect x="560" y="86" width="28" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.25)" stroke-width="0.8"/>
@@ -374,7 +589,6 @@
           <text x="640" y="116" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Dart FFI Bridge</text>
           <text x="640" y="132" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">ce-ffi · hook/build.dart</text>
 
-          <!-- Circadian Solver (FOCAL 1) -->
           <rect x="768" y="80" width="176" height="72" rx="6" fill="#f5f5f5"/>
           <rect x="768" y="80" width="176" height="72" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
           <rect x="776" y="86" width="44" height="12" rx="2" fill="transparent" stroke="rgba(191,69,32,0.50)" stroke-width="0.8"/>
@@ -382,7 +596,6 @@
           <text x="856" y="116" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Circadian Solver</text>
           <text x="856" y="132" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">ce-solver · ce-core</text>
 
-          <!-- Pure-Rust Math -->
           <rect x="552" y="216" width="176" height="72" rx="6" fill="#f5f5f5"/>
           <rect x="552" y="216" width="176" height="72" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
           <rect x="560" y="222" width="36" height="12" rx="2" fill="transparent" stroke="rgba(79,93,117,0.50)" stroke-width="0.8"/>
@@ -390,7 +603,6 @@
           <text x="640" y="252" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Pure-Rust Math</text>
           <text x="640" y="268" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">ce-math · libm =0.2.16</text>
 
-          <!-- Plan Certifier (FOCAL 2) -->
           <rect x="768" y="216" width="176" height="72" rx="6" fill="#f5f5f5"/>
           <rect x="768" y="216" width="176" height="72" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
           <rect x="776" y="222" width="44" height="12" rx="2" fill="transparent" stroke="rgba(191,69,32,0.50)" stroke-width="0.8"/>
@@ -444,12 +656,15 @@
       </div>
     </div>
 
-    <div class="section">
-      <h2>How Lean 4 and Kani check the engine</h2>
+    <div class="section" id="sec-proof">
+      <div class="section-head">
+        <h2>How Lean 4 and Kani check the engine</h2>
+        <button type="button" class="motion-toggle" id="toggle-flow-proof" aria-pressed="true">Pause flow</button>
+      </div>
       <p class="section-lead">Neither Lean 4 nor Kani runs on your phone. They run during development and CI to prove rules before the Rust library ships.</p>
 
-      <div class="diagram-container">
-        <svg viewBox="0 0 1000 392" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="proof-architecture-title proof-architecture-desc">
+      <div class="diagram-container" id="diagram-proof-wrap">
+        <svg class="arch-svg" viewBox="0 0 1000 392" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="proof-architecture-title proof-architecture-desc">
           <title id="proof-architecture-title">Lean 4 and Kani verification pipeline</title>
           <desc id="proof-architecture-desc">Diagram showing Lean 4 proving continuous math properties and Kani exhaustively checking discrete Rust rules before those modules feed into the plan certifier.</desc>
           <defs>
@@ -461,10 +676,8 @@
             </marker>
           </defs>
 
-          <!-- Background -->
           <rect width="100%" height="100%" fill="#f5f5f5"/>
 
-          <!-- Zones -->
           <rect x="32" y="28" width="440" height="288" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
           <rect x="48" y="32" width="168" height="12" rx="2" fill="#f5f5f5"/>
           <text x="132" y="41" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.14em">BUILD-TIME PROOFS · CI ONLY</text>
@@ -473,32 +686,27 @@
           <rect x="544" y="32" width="176" height="12" rx="2" fill="#f5f5f5"/>
           <text x="632" y="41" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.14em">SHIPPED RUST ENGINE · PHONE</text>
 
-          <!-- Arrows -->
-          <!-- Lean 4 Models -> Lean 4 Checker -->
           <line x1="232" y1="116" x2="272" y2="116" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow-proof)"/>
-
-          <!-- Kani Harnesses -> Kani Checker -->
           <line x1="232" y1="252" x2="272" y2="252" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow-proof)"/>
 
-          <!-- Lean 4 Checker -> Continuous Math (dashed coral proof edge) -->
           <line x1="448" y1="116" x2="552" y2="116" stroke="#bf4520" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow-proof-accent)"/>
           <rect x="460" y="96" width="80" height="12" rx="2" fill="#f5f5f5"/>
           <text x="500" y="105" fill="#bf4520" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">PROVES MATH</text>
 
-          <!-- Kani Checker -> Discrete Rules (dashed coral proof edge) -->
           <line x1="448" y1="252" x2="552" y2="252" stroke="#bf4520" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow-proof-accent)"/>
           <rect x="460" y="232" width="80" height="12" rx="2" fill="#f5f5f5"/>
           <text x="500" y="241" fill="#bf4520" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">PROVES CODE</text>
 
-          <!-- Continuous Math -> Plan Certifier -->
           <path d="M 728,116 H 848 Q 856,116 856,124 V 148"
                 fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow-proof)"/>
-
-          <!-- Discrete Rules -> Plan Certifier -->
           <path d="M 728,252 H 848 Q 856,252 856,244 V 220"
                 fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow-proof)"/>
 
-          <!-- Zone 1 Nodes -->
+          <g aria-hidden="true" focusable="false">
+            <line class="flow-overlay slow" x1="448" y1="116" x2="544" y2="116" stroke="#bf4520" stroke-width="1.4"/>
+            <line class="flow-overlay slow" x1="448" y1="252" x2="544" y2="252" stroke="#bf4520" stroke-width="1.4"/>
+          </g>
+
           <rect x="56" y="80" width="176" height="72" rx="6" fill="#f5f5f5"/>
           <rect x="56" y="80" width="176" height="72" rx="6" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
           <rect x="64" y="86" width="32" height="12" rx="2" fill="transparent" stroke="rgba(90,101,128,0.45)" stroke-width="0.8"/>
@@ -527,7 +735,6 @@
           <text x="360" y="252" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Kani Checker</text>
           <text x="360" y="268" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">#[cfg(kani)] · CBMC</text>
 
-          <!-- Zone 2 Nodes -->
           <rect x="552" y="80" width="176" height="72" rx="6" fill="#f5f5f5"/>
           <rect x="552" y="80" width="176" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
           <rect x="560" y="86" width="32" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
@@ -549,7 +756,6 @@
           <text x="856" y="184" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Plan Certifier</text>
           <text x="856" y="200" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">validate_plan_result</text>
 
-          <!-- Legend -->
           <line x1="32" y1="340" x2="968" y2="340" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
           <text x="32" y="362" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">LEGEND</text>
 
@@ -572,9 +778,137 @@
     </div>
 
     <div class="section">
+      <h2>Interactive math behind the proofs</h2>
+      <p class="section-lead">Adjust the sliders below to see the exact equations from <code>MelatoninPk.lean</code>, <code>SleepCaffeine.lean</code>, and <code>kani_proofs.rs</code> behave in real time.</p>
+
+      <div class="calc-grid">
+        <!-- Calculator 1: Melatonin 3-compartment RK4 -->
+        <div class="calc-card">
+          <div class="calc-top">
+            <div class="calc-title">1. Melatonin 3-compartment RK4 (Lean 4 bound)</div>
+            <span class="calc-badge ok" id="mel-badge">Within Lean proof: h ≤ 0.05 hr</span>
+          </div>
+          <div class="formula-box">
+            dh₁/dt = −kₐ·h₁ &nbsp;&nbsp; dh₂/dt = kₐ·h₁ − kₑ·h₂ + kₚ·h₃ &nbsp;&nbsp; dh₃/dt = −kₚ·h₃ &nbsp;&nbsp; (kₐ = 1.72, kₑ = 0.78, kₚ = 0.25 hr⁻¹)
+          </div>
+          <div class="calc-body">
+            <div class="calc-controls">
+              <div class="control-row">
+                <label class="control-label" for="mel-dose">Oral dose (h₁ at t = 0) <span class="val" id="mel-dose-val">0.5 mg</span></label>
+                <input type="range" id="mel-dose" min="0.5" max="5.0" step="0.25" value="0.5">
+              </div>
+              <div class="control-row">
+                <label class="control-label" for="mel-step">RK4 step size h <span class="val" id="mel-step-val">0.05 hr</span></label>
+                <input type="range" id="mel-step" min="0.01" max="0.80" step="0.01" value="0.05">
+              </div>
+              <div class="btn-row">
+                <button type="button" class="small-btn" id="mel-play">Animate sweep</button>
+                <button type="button" class="small-btn" id="mel-reset">Reset to proven h</button>
+              </div>
+              <div class="readout" id="mel-readout">
+                Peak plasma h₂: 0.23 mg · Min value across steps: 0.000 mg
+              </div>
+            </div>
+            <div class="plot-wrap">
+              <svg class="plot-svg" id="mel-plot" viewBox="0 0 600 210" role="img" aria-labelledby="mel-plot-title mel-plot-desc">
+                <title id="mel-plot-title">Melatonin 3-compartment concentration curve</title>
+                <desc id="mel-plot-desc">Live RK4 plot of gut, plasma, and pineal melatonin over 8 hours for the chosen dose and step size.</desc>
+              </svg>
+            </div>
+          </div>
+        </div>
+
+        <!-- Calculator 2: Caffeine decay & 24h rolling cap -->
+        <div class="calc-card">
+          <div class="calc-top">
+            <div class="calc-title">2. Caffeine decay and 24-hour rolling cap (Lean 4 + Kani)</div>
+            <span class="calc-badge warn" id="caf-badge">Over cap: 300 mg &gt; 200 mg</span>
+          </div>
+          <div class="formula-box">
+            C(t) = (D / Vd) · (kₐ / (kₐ − kₑ)) · (e^(−kₑ·t) − e^(−kₐ·t)) &nbsp;&nbsp; (when kₐ = kₑ: (D / Vd) · kₐ · t · e^(−kₐ·t))
+          </div>
+          <div class="calc-body">
+            <div class="calc-controls">
+              <div class="control-row">
+                <label class="control-label" for="caf-met">Metabolism preset</label>
+                <select id="caf-met">
+                  <option value="normal">NORMAL (t½ = 5 h, cap 400 mg)</option>
+                  <option value="slow">SLOW (t½ = 8 h, cap 400 mg)</option>
+                  <option value="cyp1a2">CYP1A2_INHIBITED (t½ = 12 h, cap 400 mg)</option>
+                  <option value="pregnancy" selected>PREGNANCY (t½ = 15 h, cap 200 mg)</option>
+                </select>
+              </div>
+              <div class="control-row">
+                <label class="control-label" for="caf-d1">Dose 1 (at t = 0 h) <span class="val" id="caf-d1-val">150 mg</span></label>
+                <input type="range" id="caf-d1" min="50" max="250" step="10" value="150">
+              </div>
+              <div class="control-row">
+                <label class="control-label" for="caf-d2">Dose 2 <span class="val" id="caf-d2-val">150 mg</span></label>
+                <input type="range" id="caf-d2" min="50" max="250" step="10" value="150">
+              </div>
+              <div class="control-row">
+                <label class="control-label" for="caf-gap">Gap between doses <span class="val" id="caf-gap-val">23.99 h</span></label>
+                <input type="range" id="caf-gap" min="2" max="28" step="0.25" value="23.75">
+              </div>
+              <div class="btn-row">
+                <button type="button" class="small-btn" id="caf-snap-before">23h 59m 59.999s</button>
+                <button type="button" class="small-btn" id="caf-snap-exact">Exact 24h</button>
+              </div>
+              <div class="readout" id="caf-readout">
+                Rolling 24h sum: 300 mg · Cap: 200 mg · Both doses inside window.
+              </div>
+            </div>
+            <div class="plot-wrap">
+              <svg class="plot-svg" id="caf-plot" viewBox="0 0 600 210" role="img" aria-labelledby="caf-plot-title caf-plot-desc">
+                <title id="caf-plot-title">Caffeine decay and 24-hour rolling cap</title>
+                <desc id="caf-plot-desc">Live plot of plasma caffeine across 36 hours for two doses and the selected metabolism preset.</desc>
+              </svg>
+            </div>
+          </div>
+        </div>
+
+        <!-- Calculator 3: Sleep pressure Process S -->
+        <div class="calc-card">
+          <div class="calc-top">
+            <div class="calc-title">3. Sleep pressure Process S (stays inside [0, 1])</div>
+            <span class="calc-badge ok" id="slp-badge">S(t) ∈ [0, 1]</span>
+          </div>
+          <div class="formula-box">
+            Awake: S(t) = 1 − (1 − S₀)·e^(−dt / τ_w) &nbsp;&nbsp; | &nbsp;&nbsp; Asleep: S(t) = S₀·e^(−dt / τ_s) &nbsp;&nbsp; (τ_w = 18.2 h, τ_s = 4.2 h)
+          </div>
+          <div class="calc-body">
+            <div class="calc-controls">
+              <div class="btn-row">
+                <button type="button" class="small-btn active" id="slp-awake">Awake</button>
+                <button type="button" class="small-btn" id="slp-asleep">Asleep</button>
+              </div>
+              <div class="control-row">
+                <label class="control-label" for="slp-s0">Starting pressure S₀ <span class="val" id="slp-s0-val">0.20</span></label>
+                <input type="range" id="slp-s0" min="0" max="1" step="0.05" value="0.20">
+              </div>
+              <div class="control-row">
+                <label class="control-label" for="slp-dt">Elapsed time dt <span class="val" id="slp-dt-val">16.0 h</span></label>
+                <input type="range" id="slp-dt" min="0.5" max="24" step="0.5" value="16">
+              </div>
+              <div class="readout" id="slp-readout">
+                S(16.0 h) = 0.668 · Clamped naturally by exponential decay.
+              </div>
+            </div>
+            <div class="plot-wrap">
+              <svg class="plot-svg" id="slp-plot" viewBox="0 0 600 210" role="img" aria-labelledby="slp-plot-title slp-plot-desc">
+                <title id="slp-plot-title">Sleep pressure Process S curve</title>
+                <desc id="slp-plot-desc">Live plot showing sleep pressure staying between 0 and 1 while awake or asleep over 24 hours.</desc>
+              </svg>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="section">
       <h2>What Lean 4 does, in plain words</h2>
       <div class="prose">
-        <p>Think of a normal unit test like checking a bridge with one truck. It tells you the bridge held up for that truck. Lean 4 is like checking the math blueprint on a chalkboard so the rule holds for every real number at once, even numbers you never typed into a test.</p>
+        <p>Think of a normal unit test like checking a bridge with one truck. It tells you the bridge held up for that truck. Lean 4 checks the math blueprint on a chalkboard so the rule holds for every real number at once, even numbers you never typed into a test.</p>
         <p>In Jetlag Manager, Lean 4 checks the continuous biology math inside <code>formal/lean/CircadianProofs/</code>. The proofs run against Lean <code>v4.14.0</code> and Mathlib.</p>
       </div>
       <table class="proof-table">
@@ -657,8 +991,8 @@
     <div class="section">
       <h2>Why the project uses both</h2>
       <div class="prose">
-        <p>Tests only catch the cases a person remembered to write down. On top of that, this repo had two practical problems in its pure-Dart version: Apple and Linux math libraries rounded one floating-point step differently (shifting a plan block by an hour on CI), and Dart had no native formal verifier. Caffeine and contraindication checks also lived in two places, risking silent drift between the engine and the app.</p>
-        <p>Moving the engine to Rust fixed all three problems and split the proof work by what each tool is good at. Lean 4 handles real-number curves and differential equations where values are continuous. Kani handles discrete rules, branches, <code>NaN</code>, and integer boundaries directly on the shipped Rust functions. A small heuristic solver then proposes a plan, and the verified <code>ce-verify</code> gate refuses to let an unsafe plan reach the user.</p>
+        <p>Tests only catch the cases a person remembered to write down. On top of that, the pure-Dart version had two practical problems: Apple and Linux math libraries rounded one floating-point step differently (shifting a plan block by an hour on CI), and Dart had no native formal verifier. Caffeine and contraindication checks also lived in two places, risking silent drift between the engine and the app.</p>
+        <p>Moving the engine to Rust fixed those problems and split the proof work by what each tool can finish. Lean 4 checks exact real numbers and differential equations where values are continuous. Kani checks discrete rules, branches, <code>NaN</code>, and integer boundaries directly on the compiled Rust functions. The solver then proposes a plan, and <code>ce-verify</code> refuses to let an unsafe plan reach the user.</p>
       </div>
     </div>
 
@@ -667,5 +1001,380 @@
       <span>Self-contained HTML · diagram-design</span>
     </div>
   </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      var INK = '#2d3142';
+      var MUTED = '#4f5d75';
+      var SOFT = '#5a6580';
+      var ACCENT = '#bf4520';
+      var LINK = '#2e5aa8';
+      var GRID = 'rgba(45,49,66,0.10)';
+
+      function bindFlowToggle(btnId, wrapId) {
+        var btn = document.getElementById(btnId);
+        var wrap = document.getElementById(wrapId);
+        if (!btn || !wrap) return;
+        btn.addEventListener('click', function () {
+          var paused = wrap.classList.toggle('is-paused');
+          btn.setAttribute('aria-pressed', paused ? 'false' : 'true');
+          btn.textContent = paused ? 'Play flow' : 'Pause flow';
+        });
+      }
+      bindFlowToggle('toggle-flow-app', 'diagram-app-wrap');
+      bindFlowToggle('toggle-flow-proof', 'diagram-proof-wrap');
+
+      function svgEl(tag, attrs, text) {
+        var el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+        if (attrs) {
+          Object.keys(attrs).forEach(function (k) {
+            el.setAttribute(k, String(attrs[k]));
+          });
+        }
+        if (text !== undefined) el.textContent = text;
+        return el;
+      }
+
+      function clearNode(node) {
+        var keep = [];
+        for (var i = 0; i < node.childNodes.length; i++) {
+          var ch = node.childNodes[i];
+          if (ch.nodeType === 1 && (ch.tagName.toLowerCase() === 'title' || ch.tagName.toLowerCase() === 'desc')) {
+            keep.push(ch);
+          }
+        }
+        while (node.firstChild) node.removeChild(node.firstChild);
+        keep.forEach(function (el) { node.appendChild(el); });
+      }
+
+      function drawAxes(svg, x0, y0, w, h, xMax, xTicks, yMax, yTicks, xLabel, yLabel) {
+        var i, t, px, py;
+        for (i = 0; i <= yTicks; i++) {
+          t = i / yTicks;
+          py = y0 + h - t * h;
+          svg.appendChild(svgEl('line', { x1: x0, y1: py, x2: x0 + w, y2: py, stroke: GRID, 'stroke-width': 1 }));
+          svg.appendChild(svgEl('text', {
+            x: x0 - 6, y: py + 3, fill: SOFT, 'font-size': 9,
+            'font-family': 'Geist Mono, ui-monospace, monospace', 'text-anchor': 'end'
+          }, (t * yMax).toFixed(yMax <= 2 ? 1 : 0)));
+        }
+        for (i = 0; i <= xTicks; i++) {
+          t = i / xTicks;
+          px = x0 + t * w;
+          svg.appendChild(svgEl('line', { x1: px, y1: y0, x2: px, y2: y0 + h, stroke: GRID, 'stroke-width': 1 }));
+          svg.appendChild(svgEl('text', {
+            x: px, y: y0 + h + 14, fill: SOFT, 'font-size': 9,
+            'font-family': 'Geist Mono, ui-monospace, monospace', 'text-anchor': 'middle'
+          }, Math.round(t * xMax) + 'h'));
+        }
+        svg.appendChild(svgEl('line', { x1: x0, y1: y0, x2: x0, y2: y0 + h, stroke: MUTED, 'stroke-width': 1 }));
+        svg.appendChild(svgEl('line', { x1: x0, y1: y0 + h, x2: x0 + w, y2: y0 + h, stroke: MUTED, 'stroke-width': 1 }));
+        svg.appendChild(svgEl('text', {
+          x: x0 + w / 2, y: y0 + h + 30, fill: MUTED, 'font-size': 9,
+          'font-family': 'Geist Mono, ui-monospace, monospace', 'text-anchor': 'middle'
+        }, xLabel));
+        svg.appendChild(svgEl('text', {
+          x: x0, y: y0 - 8, fill: MUTED, 'font-size': 9,
+          'font-family': 'Geist Mono, ui-monospace, monospace', 'text-anchor': 'start'
+        }, yLabel));
+      }
+
+      /* ── 1. Melatonin RK4 calculator ── */
+      var melDose = document.getElementById('mel-dose');
+      var melStep = document.getElementById('mel-step');
+      var melDoseVal = document.getElementById('mel-dose-val');
+      var melStepVal = document.getElementById('mel-step-val');
+      var melBadge = document.getElementById('mel-badge');
+      var melReadout = document.getElementById('mel-readout');
+      var melPlot = document.getElementById('mel-plot');
+      var melPlayBtn = document.getElementById('mel-play');
+      var melResetBtn = document.getElementById('mel-reset');
+      var melTimer = null;
+      var melSweepT = null;
+
+      function melRhs(y) {
+        var ka = 1.72, ke = 0.78, kp = 0.25;
+        return [
+          -ka * y[0],
+          ka * y[0] - ke * y[1] + kp * y[2],
+          -kp * y[2]
+        ];
+      }
+
+      function addScaled(a, b, s) {
+        return [a[0] + b[0] * s, a[1] + b[1] * s, a[2] + b[2] * s];
+      }
+
+      function runMelatonin(dose, h) {
+        var t = 0, tEnd = 8;
+        var y = [dose, 0, 0.05];
+        var pts = [{ t: 0, h1: y[0], h2: y[1], h3: y[2] }];
+        var minVal = Math.min(y[0], y[1], y[2]);
+        var peakH2 = y[1];
+        var guard = 0;
+        while (t < tEnd - 1e-9 && guard < 2000) {
+          var step = Math.min(h, tEnd - t);
+          var k1 = melRhs(y);
+          var y1 = addScaled(y, k1, step / 2);
+          var k2 = melRhs(y1);
+          var y2 = addScaled(y, k2, step / 2);
+          var k3 = melRhs(y2);
+          var y3 = addScaled(y, k3, step);
+          var k4 = melRhs(y3);
+          y = [
+            y[0] + (step / 6) * (k1[0] + 2 * k2[0] + 2 * k3[0] + k4[0]),
+            y[1] + (step / 6) * (k1[1] + 2 * k2[1] + 2 * k3[1] + k4[1]),
+            y[2] + (step / 6) * (k1[2] + 2 * k2[2] + 2 * k3[2] + k4[2])
+          ];
+          t += step;
+          minVal = Math.min(minVal, y[0], y[1], y[2], y1[0], y1[1], y1[2], y2[0], y2[1], y2[2], y3[0], y3[1], y3[2]);
+          if (y[1] > peakH2) peakH2 = y[1];
+          pts.push({ t: t, h1: y[0], h2: y[1], h3: y[2] });
+          guard++;
+        }
+        return { pts: pts, minVal: minVal, peakH2: peakH2 };
+      }
+
+      function renderMelatonin() {
+        var dose = parseFloat(melDose.value);
+        var h = parseFloat(melStep.value);
+        melDoseVal.textContent = dose.toFixed(2) + ' mg';
+        melStepVal.textContent = h.toFixed(2) + ' hr';
+
+        var res = runMelatonin(dose, h);
+        var inProof = h <= 0.05;
+        melBadge.className = 'calc-badge ' + (inProof ? 'ok' : 'warn');
+        melBadge.textContent = inProof ? 'Within Lean proof: h ≤ 0.05 hr' : 'Outside Lean proof bound (h > 0.05)';
+        melReadout.textContent = 'Peak plasma h₂: ' + res.peakH2.toFixed(2) + ' mg · Min stage value: ' + res.minVal.toFixed(3) + ' mg';
+
+        clearNode(melPlot);
+        var x0 = 44, y0 = 24, w = 532, hPx = 148, yMax = Math.max(dose, 0.5);
+        drawAxes(melPlot, x0, y0, w, hPx, 8, 4, yMax, 4, 'Time since dose (hours)', 'mg (h₁ gut, h₂ plasma, h₃ pineal)');
+
+        function pathFor(key) {
+          return res.pts.map(function (p, idx) {
+            var px = x0 + (p.t / 8) * w;
+            var py = y0 + hPx - (Math.max(0, Math.min(yMax, p[key])) / yMax) * hPx;
+            return (idx === 0 ? 'M ' : 'L ') + px.toFixed(1) + ',' + py.toFixed(1);
+          }).join(' ');
+        }
+
+        melPlot.appendChild(svgEl('path', { d: pathFor('h1'), fill: 'none', stroke: MUTED, 'stroke-width': 1.5, 'stroke-dasharray': '4,3' }));
+        melPlot.appendChild(svgEl('path', { d: pathFor('h3'), fill: 'none', stroke: LINK, 'stroke-width': 1.5 }));
+        melPlot.appendChild(svgEl('path', { d: pathFor('h2'), fill: 'none', stroke: ACCENT, 'stroke-width': 2.2 }));
+
+        if (melSweepT !== null) {
+          var best = res.pts[0];
+          for (var i = 0; i < res.pts.length; i++) {
+            if (Math.abs(res.pts[i].t - melSweepT) < Math.abs(best.t - melSweepT)) best = res.pts[i];
+          }
+          var sx = x0 + (best.t / 8) * w;
+          var sy = y0 + hPx - (Math.max(0, Math.min(yMax, best.h2)) / yMax) * hPx;
+          melPlot.appendChild(svgEl('line', { x1: sx, y1: y0, x2: sx, y2: y0 + hPx, stroke: ACCENT, 'stroke-width': 0.8, 'stroke-dasharray': '3,3' }));
+          melPlot.appendChild(svgEl('circle', { cx: sx, cy: sy, r: 4.5, fill: ACCENT, stroke: '#f5f5f5', 'stroke-width': 1.5 }));
+        }
+      }
+
+      melDose.addEventListener('input', renderMelatonin);
+      melStep.addEventListener('input', renderMelatonin);
+      melResetBtn.addEventListener('click', function () {
+        melStep.value = '0.05';
+        renderMelatonin();
+      });
+      melPlayBtn.addEventListener('click', function () {
+        if (melTimer) {
+          clearInterval(melTimer);
+          melTimer = null;
+          melSweepT = null;
+          melPlayBtn.textContent = 'Animate sweep';
+          renderMelatonin();
+          return;
+        }
+        melSweepT = 0;
+        melPlayBtn.textContent = 'Stop sweep';
+        melTimer = setInterval(function () {
+          melSweepT += 0.2;
+          if (melSweepT > 8) {
+            clearInterval(melTimer);
+            melTimer = null;
+            melSweepT = null;
+            melPlayBtn.textContent = 'Animate sweep';
+          }
+          renderMelatonin();
+        }, 60);
+      });
+      renderMelatonin();
+
+      /* ── 2. Caffeine decay & 24h rolling cap ── */
+      var cafMet = document.getElementById('caf-met');
+      var cafD1 = document.getElementById('caf-d1');
+      var cafD2 = document.getElementById('caf-d2');
+      var cafGap = document.getElementById('caf-gap');
+      var cafD1Val = document.getElementById('caf-d1-val');
+      var cafD2Val = document.getElementById('caf-d2-val');
+      var cafGapVal = document.getElementById('caf-gap-val');
+      var cafBadge = document.getElementById('caf-badge');
+      var cafReadout = document.getElementById('caf-readout');
+      var cafPlot = document.getElementById('caf-plot');
+      var cafExactGapMs = null;
+
+      var DAY_MS = 86400000;
+      var presets = {
+        normal:    { halfLife: 5,  cap: 400 },
+        slow:      { halfLife: 8,  cap: 400 },
+        cyp1a2:    { halfLife: 12, cap: 400 },
+        pregnancy: { halfLife: 15, cap: 200 }
+      };
+
+      function cafConc(dose, ka, ke, t) {
+        if (t <= 0) return 0;
+        var vd = 42; // nominal 70 kg * 0.6 L/kg for display
+        if (Math.abs(ka - ke) < 1e-6) {
+          return (dose / vd) * ka * t * Math.exp(-ka * t);
+        }
+        return (dose / vd) * (ka / (ka - ke)) * (Math.exp(-ke * t) - Math.exp(-ka * t));
+      }
+
+      function renderCaffeine() {
+        var preset = presets[cafMet.value];
+        var d1 = parseFloat(cafD1.value);
+        var d2 = parseFloat(cafD2.value);
+        var gapMs = cafExactGapMs !== null ? cafExactGapMs : Math.round(parseFloat(cafGap.value) * 3600000);
+        var gapH = gapMs / 3600000;
+
+        cafD1Val.textContent = d1 + ' mg';
+        cafD2Val.textContent = d2 + ' mg';
+        cafGapVal.textContent = gapMs === DAY_MS - 1 ? '23h 59m 59.999s' : (gapMs === DAY_MS ? '24h 00m 00s' : gapH.toFixed(2) + ' h');
+
+        var inside24h = gapMs < DAY_MS;
+        var rollingSum = inside24h ? d1 + d2 : Math.max(d1, d2);
+        var exceeded = rollingSum > preset.cap;
+
+        cafBadge.className = 'calc-badge ' + (exceeded ? 'warn' : 'ok');
+        cafBadge.textContent = exceeded
+          ? 'Over cap: ' + rollingSum + ' mg > ' + preset.cap + ' mg'
+          : (inside24h ? 'Within cap: ' + rollingSum + ' mg ≤ ' + preset.cap + ' mg' : 'Dose 1 expired at 24h');
+        cafReadout.textContent = 'Rolling 24h sum: ' + rollingSum + ' mg · Cap: ' + preset.cap + ' mg · ' +
+          (inside24h ? 'gap < DAY_MS (both doses counted).' : 'gap ≥ DAY_MS (Dose 1 expired).');
+
+        clearNode(cafPlot);
+        var x0 = 44, y0 = 24, w = 532, hPx = 148, tMax = 36;
+        var ka = 2.0;
+        var ke = Math.LN2 / preset.halfLife;
+        var pts = [], maxC = 1;
+        for (var i = 0; i <= 144; i++) {
+          var t = (i / 144) * tMax;
+          var c1 = cafConc(d1, ka, ke, t);
+          var c2 = cafConc(d2, ka, ke, t - gapH);
+          var tot = c1 + c2;
+          if (tot > maxC) maxC = tot;
+          pts.push({ t: t, c1: c1, tot: tot });
+        }
+        var yMax = Math.ceil(maxC * 1.15);
+        drawAxes(cafPlot, x0, y0, w, hPx, tMax, 6, yMax, 4, 'Time (hours)', 'Plasma caffeine (mg/L)');
+
+        var wx = x0 + (24 / tMax) * w;
+        cafPlot.appendChild(svgEl('rect', { x: x0, y: y0, width: wx - x0, height: hPx, fill: 'rgba(191,69,32,0.05)' }));
+        cafPlot.appendChild(svgEl('line', { x1: wx, y1: y0, x2: wx, y2: y0 + hPx, stroke: ACCENT, 'stroke-width': 1, 'stroke-dasharray': '4,3' }));
+        cafPlot.appendChild(svgEl('text', {
+          x: wx - 4, y: y0 + 12, fill: ACCENT, 'font-size': 8,
+          'font-family': 'Geist Mono, ui-monospace, monospace', 'text-anchor': 'end'
+        }, '24h (DAY_MS)'));
+
+        var dSingle = pts.map(function (p, idx) {
+          var px = x0 + (p.t / tMax) * w;
+          var py = y0 + hPx - (p.c1 / yMax) * hPx;
+          return (idx === 0 ? 'M ' : 'L ') + px.toFixed(1) + ',' + py.toFixed(1);
+        }).join(' ');
+        var dTotal = pts.map(function (p, idx) {
+          var px = x0 + (p.t / tMax) * w;
+          var py = y0 + hPx - (p.tot / yMax) * hPx;
+          return (idx === 0 ? 'M ' : 'L ') + px.toFixed(1) + ',' + py.toFixed(1);
+        }).join(' ');
+
+        cafPlot.appendChild(svgEl('path', { d: dSingle, fill: 'none', stroke: MUTED, 'stroke-width': 1.3, 'stroke-dasharray': '4,3' }));
+        cafPlot.appendChild(svgEl('path', { d: dTotal, fill: 'none', stroke: exceeded ? ACCENT : INK, 'stroke-width': 2.2 }));
+      }
+
+      [cafMet, cafD1, cafD2].forEach(function (el) { el.addEventListener('input', renderCaffeine); });
+      cafGap.addEventListener('input', function () {
+        cafExactGapMs = null;
+        renderCaffeine();
+      });
+      document.getElementById('caf-snap-before').addEventListener('click', function () {
+        cafExactGapMs = DAY_MS - 1;
+        cafGap.value = '24';
+        renderCaffeine();
+      });
+      document.getElementById('caf-snap-exact').addEventListener('click', function () {
+        cafExactGapMs = DAY_MS;
+        cafGap.value = '24';
+        renderCaffeine();
+      });
+      renderCaffeine();
+
+      /* ── 3. Sleep pressure Process S ── */
+      var slpAwakeBtn = document.getElementById('slp-awake');
+      var slpAsleepBtn = document.getElementById('slp-asleep');
+      var slpS0 = document.getElementById('slp-s0');
+      var slpDt = document.getElementById('slp-dt');
+      var slpS0Val = document.getElementById('slp-s0-val');
+      var slpDtVal = document.getElementById('slp-dt-val');
+      var slpReadout = document.getElementById('slp-readout');
+      var slpPlot = document.getElementById('slp-plot');
+      var isAsleep = false;
+
+      function advanceS(s0, dt, asleep) {
+        var tau = asleep ? 4.2 : 18.2;
+        return asleep ? s0 * Math.exp(-dt / tau) : 1 - (1 - s0) * Math.exp(-dt / tau);
+      }
+
+      function renderSleep() {
+        var s0 = parseFloat(slpS0.value);
+        var dt = parseFloat(slpDt.value);
+        slpS0Val.textContent = s0.toFixed(2);
+        slpDtVal.textContent = dt.toFixed(1) + ' h';
+        var sEnd = advanceS(s0, dt, isAsleep);
+        slpReadout.textContent = 'S(' + dt.toFixed(1) + ' h) = ' + sEnd.toFixed(3) + ' · Bounded inside [0, 1] for every dt ≥ 0.';
+
+        clearNode(slpPlot);
+        var x0 = 44, y0 = 24, w = 532, hPx = 148;
+        drawAxes(slpPlot, x0, y0, w, hPx, 24, 6, 1.0, 4, 'Elapsed hours', 'Sleep pressure S');
+
+        var d = '';
+        for (var i = 0; i <= 96; i++) {
+          var t = (i / 96) * 24;
+          var s = advanceS(s0, t, isAsleep);
+          var px = x0 + (t / 24) * w;
+          var py = y0 + hPx - s * hPx;
+          d += (i === 0 ? 'M ' : 'L ') + px.toFixed(1) + ',' + py.toFixed(1) + ' ';
+        }
+        slpPlot.appendChild(svgEl('path', { d: d.trim(), fill: 'none', stroke: isAsleep ? LINK : ACCENT, 'stroke-width': 2.2 }));
+
+        var mx = x0 + (dt / 24) * w;
+        var my = y0 + hPx - sEnd * hPx;
+        slpPlot.appendChild(svgEl('line', { x1: mx, y1: y0, x2: mx, y2: y0 + hPx, stroke: MUTED, 'stroke-width': 0.8, 'stroke-dasharray': '3,3' }));
+        slpPlot.appendChild(svgEl('circle', { cx: mx, cy: my, r: 4.5, fill: isAsleep ? LINK : ACCENT, stroke: '#f5f5f5', 'stroke-width': 1.5 }));
+      }
+
+      slpAwakeBtn.addEventListener('click', function () {
+        isAsleep = false;
+        slpAwakeBtn.classList.add('active');
+        slpAsleepBtn.classList.remove('active');
+        renderSleep();
+      });
+      slpAsleepBtn.addEventListener('click', function () {
+        isAsleep = true;
+        slpAsleepBtn.classList.add('active');
+        slpAwakeBtn.classList.remove('active');
+        renderSleep();
+      });
+      slpS0.addEventListener('input', renderSleep);
+      slpDt.addEventListener('input', renderSleep);
+      renderSleep();
+    })();
+  </script>
 </body>
 </html>
