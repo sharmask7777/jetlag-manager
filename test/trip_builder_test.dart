@@ -582,6 +582,84 @@ void main() {
       expect(byId('saved_leg_0'), findsOneWidget);
     });
 
+    testWidgets('scan uses the local calendar for year inference near New Year', (tester) async {
+      final ocr = FakeTicketOcrService(
+        result: const TicketOcrSuccess(
+          rawText: 'AI 101\nBLR → LHR\n01 Jan 09:30 14:00',
+          lines: ['AI 101', 'BLR → LHR', '01 Jan 09:30 14:00'],
+        ),
+      );
+      final nowMs = DateTime(2026, 1, 1, 0, 30).toUtc().millisecondsSinceEpoch;
+      await pumpApp(
+        tester,
+        extraOverrides: [
+          ticketOcrServiceProvider.overrideWithValue(ocr),
+          nowUtcMsProvider.overrideWithValue(() => nowMs),
+        ],
+      );
+
+      await tapId(tester, 'trip_scan_ticket');
+      expect(byId('scan_review_leg_0'), findsOneWidget);
+      await tapId(tester, 'scan_review_edit_0');
+
+      final depWall = fieldText(tester, 'leg_dep_wall');
+      expect(depWall, startsWith('2026-01-01'));
+      expect(depWall, isNot(contains('2027')));
+      expect(depWall, '2026-01-01T09:30');
+    });
+
+    testWidgets('scan respects remaining capacity and appends only one leg from eleven', (
+      tester,
+    ) async {
+      final ocr = FakeTicketOcrService(
+        result: const TicketOcrSuccess(rawText: _twoLegOcrText, lines: _twoLegOcrLines),
+      );
+      final seeded = await TripRepository(db).createTrip(
+        TripUpsert(
+          profileId: profile.id,
+          title: 'Near full trip',
+          status: 'UPCOMING',
+          homeIanaTz: 'Asia/Kolkata',
+        ),
+        legs: [for (var i = 0; i < 11; i++) LegUpsert(legOrder: i, resolved: mustLeg())],
+      );
+      await pumpApp(
+        tester,
+        initialLocation: '/trips/${seeded.id}',
+        extraOverrides: scanOverrides(ocr),
+      );
+      expect(byId('saved_leg_10'), findsOneWidget);
+
+      await tapId(tester, 'trip_scan_ticket');
+      expect(byId('scan_review_leg_0'), findsOneWidget);
+      expect(byId('scan_review_leg_1'), findsOneWidget);
+      await tapId(tester, 'scan_review_add');
+
+      expect(byId('scan_review_add'), findsNothing);
+      expect(byId('saved_leg_11'), findsOneWidget);
+      expect(byId('saved_leg_12'), findsNothing);
+      expect(find.text('BLR → LHR'), findsOneWidget);
+      expect(find.text('LHR → JFK'), findsNothing);
+    });
+
+    testWidgets('unexpected scan exception shows inline error and keeps legs', (tester) async {
+      final ocr = FakeTicketOcrService(error: StateError('boom'));
+      await pumpApp(tester, extraOverrides: scanOverrides(ocr));
+      await enterDefaultLeg(tester);
+
+      await tapId(tester, 'trip_scan_ticket');
+      expect(byId('scan_review_leg_0'), findsNothing);
+      expect(byId('trip_save_error'), findsOneWidget);
+      final message = saveErrorText(tester).toLowerCase();
+      expect(message, contains('failed'));
+      expect(message, contains('manual'));
+      expect(byId('saved_leg_0'), findsOneWidget);
+      final scanButton = tester.widget<FilledButton>(
+        find.descendant(of: byId('trip_scan_ticket'), matching: find.byType(FilledButton)),
+      );
+      expect(scanButton.onPressed, isNotNull);
+    });
+
     testWidgets('scan button is disabled while the leg form is open', (tester) async {
       final ocr = FakeTicketOcrService();
       await pumpApp(tester, extraOverrides: scanOverrides(ocr));

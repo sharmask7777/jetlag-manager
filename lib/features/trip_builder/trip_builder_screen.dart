@@ -407,10 +407,12 @@ class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
   }
 
   Future<void> _openScanReview(String rawText) async {
+    // The parser reads year/month/day as local calendar fields, so resolve
+    // the injected UTC instant to the device's local calendar here.
     final candidates = await parseTicketText(
       rawText,
       ref.read(airportRepositoryProvider),
-      DateTime.fromMillisecondsSinceEpoch(ref.read(nowUtcMsProvider)(), isUtc: true),
+      DateTime.fromMillisecondsSinceEpoch(ref.read(nowUtcMsProvider)()).toLocal(),
     );
     if (!mounted) {
       return;
