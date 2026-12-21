@@ -63,6 +63,25 @@ pub struct BeamSearchOutput {
     pub final_state: EngineState,
 }
 
+/// Compact arena entry storing one transition with a parent backpointer.
+#[derive(Debug, Clone)]
+struct HistoryEntry {
+    /// Index of the parent entry in the arena (`None` for slot 0).
+    parent: Option<usize>,
+    /// Slot index of this transition.
+    slot_idx: usize,
+    /// Chosen primary action for this slot.
+    action: ActionType,
+    /// Sleep pressure `S` at slot start.
+    sleep_pressure: f64,
+    /// Melatonin dose placed at this slot (`0.0` if none).
+    mel_dose_mg: f64,
+    /// Checkpoint at slot end.
+    checkpoint: StateCheckpoint,
+    /// Cumulative cost at slot end.
+    total_cost: f64,
+}
+
 /// One beam candidate state at a given slot.
 #[derive(Debug, Clone)]
 struct BeamNode {
@@ -70,18 +89,16 @@ struct BeamNode {
     cost: f64,
     /// Current engine state.
     state: EngineState,
-    /// Chosen primary actions so far.
-    actions: Vec<ActionType>,
-    /// Recorded sleep pressure at each slot.
-    sleep_pressures: Vec<f64>,
-    /// Melatonin placements so far.
-    melatonin_placements: Vec<MelatoninDosePlacement>,
-    /// Dynamic caffeine doses taken so far.
+    /// Last chosen primary action (for switch penalty and tie-breaking).
+    last_action: Option<ActionType>,
+    /// Slot index of the most recent melatonin dose.
+    last_melatonin_slot: Option<usize>,
+    /// Consecutive `Sleep` slots ending at the previous slot.
+    continuous_sleep: usize,
+    /// Dynamic caffeine doses taken within the active rolling window.
     caffeine_doses: Vec<CaffeineDose>,
-    /// Checkpoints at each slot.
-    checkpoints: Vec<StateCheckpoint>,
-    /// Cumulative cost at each slot.
-    slot_costs: Vec<f64>,
+    /// Head index into the shared [`HistoryEntry`] arena.
+    history_idx: Option<usize>,
 }
 
 /// Deterministic rank for [`ActionType`] used as a secondary tie-break key.
@@ -105,8 +122,8 @@ fn cmp_beam_nodes(a: &BeamNode, b: &BeamNode) -> Ordering {
     a.cost
         .total_cmp(&b.cost)
         .then_with(|| {
-            let a_last = a.actions.last().copied().map_or(0, action_tie_rank);
-            let b_last = b.actions.last().copied().map_or(0, action_tie_rank);
+            let a_last = a.last_action.map_or(0, action_tie_rank);
+            let b_last = b.last_action.map_or(0, action_tie_rank);
             a_last.cmp(&b_last)
         })
         .then_with(|| a.state.x.total_cmp(&b.state.x))
@@ -153,15 +170,15 @@ pub fn run_beam_search(
     clinical_gates: &ClinicalGateResult,
 ) -> Result<BeamSearchOutput, EngineError> {
     let slot_count = ctx.slot_starts_ms.len();
+    let mut arena = Vec::with_capacity(slot_count.saturating_mul(DEFAULT_BEAM_WIDTH * 2));
     let mut beam = vec![BeamNode {
         cost: 0.0,
         state: initial_state,
-        actions: Vec::with_capacity(slot_count),
-        sleep_pressures: Vec::with_capacity(slot_count),
-        melatonin_placements: Vec::new(),
+        last_action: None,
+        last_melatonin_slot: None,
+        continuous_sleep: 0,
         caffeine_doses: Vec::new(),
-        checkpoints: Vec::with_capacity(slot_count),
-        slot_costs: Vec::with_capacity(slot_count),
+        history_idx: None,
     }];
 
     let tau_c = estimate_tau_c(&input.profile);
@@ -177,7 +194,7 @@ pub fn run_beam_search(
     };
 
     for slot_idx in 0..slot_count {
-        beam = step_beam_slot(&beam, slot_idx, ctx, &env)?;
+        beam = step_beam_slot(&beam, slot_idx, ctx, &env, &mut arena)?;
     }
 
     let best = beam
@@ -185,14 +202,53 @@ pub fn run_beam_search(
         .min_by(cmp_beam_nodes)
         .ok_or(EngineError::InvalidArgument)?;
 
-    Ok(BeamSearchOutput {
-        actions: best.actions,
-        sleep_pressures: best.sleep_pressures,
-        melatonin_placements: best.melatonin_placements,
-        checkpoints: best.checkpoints,
-        slot_costs: best.slot_costs,
+    Ok(reconstruct_output(&best, &arena, slot_count))
+}
+
+/// Reconstructs the full [`BeamSearchOutput`] once from the winning arena head.
+fn reconstruct_output(
+    best: &BeamNode,
+    arena: &[HistoryEntry],
+    slot_count: usize,
+) -> BeamSearchOutput {
+    let mut actions = Vec::with_capacity(slot_count);
+    let mut sleep_pressures = Vec::with_capacity(slot_count);
+    let mut melatonin_placements = Vec::new();
+    let mut checkpoints = Vec::with_capacity(slot_count);
+    let mut slot_costs = Vec::with_capacity(slot_count);
+
+    let mut cursor = best.history_idx;
+    while let Some(idx) = cursor {
+        let Some(entry) = arena.get(idx) else {
+            break;
+        };
+        actions.push(entry.action);
+        sleep_pressures.push(entry.sleep_pressure);
+        if entry.mel_dose_mg > 0.0 {
+            melatonin_placements.push(MelatoninDosePlacement {
+                slot_index: entry.slot_idx,
+                dose_mg: entry.mel_dose_mg,
+            });
+        }
+        checkpoints.push(entry.checkpoint.clone());
+        slot_costs.push(entry.total_cost);
+        cursor = entry.parent;
+    }
+
+    actions.reverse();
+    sleep_pressures.reverse();
+    melatonin_placements.reverse();
+    checkpoints.reverse();
+    slot_costs.reverse();
+
+    BeamSearchOutput {
+        actions,
+        sleep_pressures,
+        melatonin_placements,
+        checkpoints,
+        slot_costs,
         final_state: best.state,
-    })
+    }
 }
 
 /// Advances the beam by one 15-minute slot and prunes to [`DEFAULT_BEAM_WIDTH`].
@@ -201,6 +257,7 @@ fn step_beam_slot(
     slot_idx: usize,
     ctx: &Stage0Context,
     benv: &BeamEnv<'_>,
+    arena: &mut Vec<HistoryEntry>,
 ) -> Result<Vec<BeamNode>, EngineError> {
     let Some(&slot_ms) = ctx.slot_starts_ms.get(slot_idx) else {
         return Ok(beam.to_vec());
@@ -208,38 +265,38 @@ fn step_beam_slot(
     let Some(&env) = ctx.masks.get(slot_idx) else {
         return Ok(beam.to_vec());
     };
-    let solar_elev = ctx
-        .solar_elevations_deg
-        .get(slot_idx)
-        .copied()
-        .unwrap_or(0.0);
-    let target_phi = ctx.target_phis.get(slot_idx).copied().unwrap_or(0.0);
-    let biz_excl = ctx
-        .business_hours_exclusion
-        .get(slot_idx)
-        .copied()
-        .unwrap_or(false);
-    let in_sleep_opp = ctx
-        .sleep_opportunities
-        .get(slot_idx)
-        .copied()
-        .unwrap_or(false);
-
     let sc = StepContext {
         slot_idx,
         slot_ms,
         env,
-        solar_elev,
-        target_phi,
-        biz_excl,
-        in_sleep_opp,
+        solar_elev: ctx
+            .solar_elevations_deg
+            .get(slot_idx)
+            .copied()
+            .unwrap_or(0.0),
+        target_phi: ctx.target_phis.get(slot_idx).copied().unwrap_or(0.0),
+        biz_excl: ctx
+            .business_hours_exclusion
+            .get(slot_idx)
+            .copied()
+            .unwrap_or(false),
+        in_sleep_opp: ctx
+            .sleep_opportunities
+            .get(slot_idx)
+            .copied()
+            .unwrap_or(false),
     };
-    let candidates =
-        allowed_actions_for_slot(env, solar_elev, biz_excl, in_sleep_opp, benv.clinical_gates);
-    let mut next_beam = Vec::new();
+    let candidates = allowed_actions_for_slot(
+        sc.env,
+        sc.solar_elev,
+        sc.biz_excl,
+        sc.in_sleep_opp,
+        benv.clinical_gates,
+    );
+    let mut next_beam = Vec::with_capacity(beam.len().saturating_mul(candidates.len()));
     for node in beam {
         for &action in &candidates {
-            if let Some(child) = expand_node_ctx(node, action, &sc, benv) {
+            if let Some(child) = expand_node_ctx(node, action, &sc, benv, arena) {
                 next_beam.push(child);
             }
         }
@@ -332,7 +389,7 @@ fn compute_step_cost(
     } else {
         2.0
     };
-    let switch_penalty = match node.actions.last().copied() {
+    let switch_penalty = match node.last_action {
         Some(prev) if prev != action => input.weights.switch_penalty,
         _ => 0.0,
     };
@@ -362,15 +419,13 @@ fn maybe_melatonin_dose_mg(
         return 0.0;
     }
     let spacing_ok = node
-        .melatonin_placements
-        .last()
-        .is_none_or(|p| slot_idx.saturating_sub(p.slot_index) >= MELATONIN_MIN_SPACING_SLOTS);
+        .last_melatonin_slot
+        .is_none_or(|prev| slot_idx.saturating_sub(prev) >= MELATONIN_MIN_SPACING_SLOTS);
     if !spacing_ok {
         return 0.0;
     }
-    let entering_sleep = action == ActionType::Sleep
-        && in_sleep_opp
-        && node.actions.last().copied() != Some(ActionType::Sleep);
+    let entering_sleep =
+        action == ActionType::Sleep && in_sleep_opp && node.last_action != Some(ActionType::Sleep);
     if entering_sleep {
         return MELATONIN_SOPORIFIC_MG;
     }
@@ -387,11 +442,17 @@ fn update_caffeine_state(
     sc: &StepContext,
     benv: &BeamEnv<'_>,
 ) -> (Vec<CaffeineDose>, f64) {
-    let mut doses = node.caffeine_doses.clone();
     if !benv.input.profile.use_caffeine {
-        return (doses, 0.0);
+        return (Vec::new(), 0.0);
     }
     let at_h = slot_idx_to_h(sc.slot_idx);
+    // Keep only doses within the last 48h to keep cloning tiny and bounded.
+    let mut doses: Vec<CaffeineDose> = node
+        .caffeine_doses
+        .iter()
+        .copied()
+        .filter(|d| at_h - d.at_h < 2.0 * DAY_H)
+        .collect();
     let can_dose = !sc.biz_excl
         && !sc.in_sleep_opp
         && action != ActionType::Sleep
@@ -411,10 +472,9 @@ fn update_caffeine_state(
             doses.push(CaffeineDose { at_h, mg: dose_mg });
         }
     }
-    let next_h = at_h + DT_H;
     let mg_l = SleepCaffeine::concentration_at(
         &doses,
-        next_h,
+        at_h + DT_H,
         benv.input.profile.caffeine_metabolism,
         benv.input.profile.body_weight_kg,
     )
@@ -511,26 +571,25 @@ fn advance_state(
 }
 
 /// Returns `true` if `node` can take another `Sleep` slot without exceeding sleep caps.
-fn can_sleep_within_budget(node: &BeamNode, benv: &BeamEnv<'_>) -> bool {
-    let continuous = node
-        .actions
-        .iter()
-        .rev()
-        .take_while(|a| **a == ActionType::Sleep)
-        .count();
-    if continuous >= benv.max_continuous_sleep_slots {
+fn can_sleep_within_budget(node: &BeamNode, benv: &BeamEnv<'_>, arena: &[HistoryEntry]) -> bool {
+    if node.continuous_sleep >= benv.max_continuous_sleep_slots {
         return false;
     }
-    let window_start = node
-        .actions
-        .len()
-        .saturating_sub(ROLLING_SLEEP_WINDOW_SLOTS.saturating_sub(1));
-    let rolling = node.actions.get(window_start..).map_or(0, |slice| {
-        slice
-            .iter()
-            .filter(|a| **a == ActionType::Sleep || **a == ActionType::Nap)
-            .count()
-    });
+    let mut rolling = 0_usize;
+    let mut remaining = ROLLING_SLEEP_WINDOW_SLOTS.saturating_sub(1);
+    let mut cursor = node.history_idx;
+    while remaining > 0
+        && let Some(idx) = cursor
+    {
+        let Some(entry) = arena.get(idx) else {
+            break;
+        };
+        if entry.action == ActionType::Sleep || entry.action == ActionType::Nap {
+            rolling = rolling.saturating_add(1);
+        }
+        cursor = entry.parent;
+        remaining = remaining.saturating_sub(1);
+    }
     rolling < benv.max_rolling_24h_sleep_slots
 }
 
@@ -540,8 +599,9 @@ fn expand_node_ctx(
     action: ActionType,
     sc: &StepContext,
     benv: &BeamEnv<'_>,
+    arena: &mut Vec<HistoryEntry>,
 ) -> Option<BeamNode> {
-    if action == ActionType::Sleep && !can_sleep_within_budget(node, benv) {
+    if action == ActionType::Sleep && !can_sleep_within_budget(node, benv, arena) {
         return None;
     }
     let res = advance_state(node, action, sc, benv)?;
@@ -553,58 +613,38 @@ fn expand_node_ctx(
         sc.in_sleep_opp,
         benv.input,
     )?;
-    Some(build_child_node(
-        node,
+    let total_cost = node.cost + step_cost;
+    let entry_idx = arena.len();
+    arena.push(HistoryEntry {
+        parent: node.history_idx,
+        slot_idx: sc.slot_idx,
         action,
-        sc,
-        res.state,
-        node.cost + step_cost,
-        res.mel_dose_mg,
-        res.caffeine_doses,
-    ))
-}
-
-/// Appends one transition to `node` and returns the new child [`BeamNode`].
-#[allow(clippy::too_many_arguments)]
-fn build_child_node(
-    node: &BeamNode,
-    action: ActionType,
-    sc: &StepContext,
-    next_state: EngineState,
-    total_cost: f64,
-    mel_dose_mg: f64,
-    caffeine_doses: Vec<CaffeineDose>,
-) -> BeamNode {
-    let mut actions = node.actions.clone();
-    actions.push(action);
-    let mut sleep_pressures = node.sleep_pressures.clone();
-    sleep_pressures.push(node.state.s);
-    let mut melatonin_placements = node.melatonin_placements.clone();
-    if mel_dose_mg > 0.0 {
-        melatonin_placements.push(MelatoninDosePlacement {
-            slot_index: sc.slot_idx,
-            dose_mg: mel_dose_mg,
-        });
-    }
-    let mut checkpoints = node.checkpoints.clone();
-    checkpoints.push(StateCheckpoint {
-        timestamp_utc_ms: sc.slot_ms.saturating_add(SLOT_MS),
-        state: next_state,
-        predicted_cbtmin_ms: 0,
+        sleep_pressure: node.state.s,
+        mel_dose_mg: res.mel_dose_mg,
+        checkpoint: StateCheckpoint {
+            timestamp_utc_ms: sc.slot_ms.saturating_add(SLOT_MS),
+            state: res.state,
+            predicted_cbtmin_ms: 0,
+        },
+        total_cost,
     });
-    let mut slot_costs = node.slot_costs.clone();
-    slot_costs.push(total_cost);
-
-    BeamNode {
+    Some(BeamNode {
         cost: total_cost,
-        state: next_state,
-        actions,
-        sleep_pressures,
-        melatonin_placements,
-        caffeine_doses,
-        checkpoints,
-        slot_costs,
-    }
+        state: res.state,
+        last_action: Some(action),
+        last_melatonin_slot: if res.mel_dose_mg > 0.0 {
+            Some(sc.slot_idx)
+        } else {
+            node.last_melatonin_slot
+        },
+        continuous_sleep: if action == ActionType::Sleep {
+            node.continuous_sleep.saturating_add(1)
+        } else {
+            0
+        },
+        caffeine_doses: res.caffeine_doses,
+        history_idx: Some(entry_idx),
+    })
 }
 
 /// Maps `(action, solar_elev)` to effective illuminance in lux.

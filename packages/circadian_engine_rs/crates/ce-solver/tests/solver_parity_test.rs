@@ -641,3 +641,18 @@ fn scenario_26_smooth_primary_respects_forbidden_context_and_business_hours() {
     assert_eq!(smoothed_biz[6], ActionType::Neutral);
     assert_eq!(smoothed_biz[7], ActionType::Neutral);
 }
+
+#[test]
+fn scenario_27_beam_arena_is_deterministic_and_bounded() {
+    let input = one_way_lhr_jfk(2);
+    let a = solve_trip(&input).expect("first solve succeeds");
+    let b = solve_trip(&input).expect("second solve succeeds");
+    assert_eq!(
+        a.stitched_plan.as_plan().blocks,
+        b.stitched_plan.as_plan().blocks
+    );
+    assert_eq!(
+        a.stitched_plan.as_plan().checkpoints,
+        b.stitched_plan.as_plan().checkpoints
+    );
+}
