@@ -12,25 +12,26 @@ namespace CircadianProofs.Photoreceptor
 
 open Real
 
-/-- Activation rate `α(I_eff) = α₀ * (I_eff / I₀)^p / (1 + (I_eff / I₀)^p)`
-    with `α₀ > 0`, `I₀ > 0`, `p > 0`. -/
-noncomputable def activationRate (α₀ I₀ p I_eff : ℝ) : ℝ :=
+/-- Activation rate matching shipped Rust `jfk_oscillator.rs::activation_rate`:
+    `α(I_eff) = α₀ * (I_eff / I₀)^p * (I_eff / (I_eff + I₁))`
+    with `α₀ ≥ 0`, `I₀ > 0`, `I₁ > 0`, `p > 0`. -/
+noncomputable def activationRate (α₀ I₀ I₁ p I_eff : ℝ) : ℝ :=
   if I_eff ≤ 0 then 0
   else
-    let r := (I_eff / I₀) ^ p
-    α₀ * r / (1 + r)
+    α₀ * ((I_eff / I₀) ^ p) * (I_eff / (I_eff + I₁))
 
-theorem activationRate_nonneg {α₀ I₀ p I_eff : ℝ}
-    (hα : 0 ≤ α₀) (hI₀ : 0 < I₀) :
-    0 ≤ activationRate α₀ I₀ p I_eff := by
+theorem activationRate_nonneg {α₀ I₀ I₁ p I_eff : ℝ}
+    (hα : 0 ≤ α₀) (hI₀ : 0 < I₀) (hI₁ : 0 < I₁) :
+    0 ≤ activationRate α₀ I₀ I₁ p I_eff := by
   unfold activationRate
   split_ifs with h
   · exact le_refl 0
   · have hI : 0 < I_eff := lt_of_not_ge h
-    have hr : 0 ≤ (I_eff / I₀) ^ p := by
-      apply Real.rpow_nonneg
-      exact div_nonneg hI.le hI₀.le
-    exact div_nonneg (mul_nonneg hα hr) (by linarith)
+    have hr : 0 ≤ (I_eff / I₀) ^ p :=
+      Real.rpow_nonneg (div_nonneg hI.le hI₀.le) p
+    have hs : 0 ≤ I_eff / (I_eff + I₁) :=
+      div_nonneg hI.le (by linarith)
+    exact mul_nonneg (mul_nonneg hα hr) hs
 
 /-- Exact exponential integration of `dn/dt = 60 * (α * (1 - n) - β * n)`
     over `dt ≥ 0`:

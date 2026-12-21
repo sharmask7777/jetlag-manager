@@ -2,10 +2,14 @@ import Mathlib.Data.Real.Basic
 import Mathlib.Order.Interval.Set.Basic
 
 /-!
-# Phase Estimator Bounds
+# Phase Estimator Clamping Bounds
 
-Proves `tauC ∈ [23.85, 24.45]` and `etaAge ∈ [0.35, 1.0]` for clamped
-chronotype / age-attenuation parameters.
+Proves `clampTauC ∈ [23.85, 24.45]` and `clampEtaAge ∈ [0.35, 1.0]` for the
+clamping step applied by `estimate_tau_c` and `estimate_eta_age` in
+`packages/circadian_engine_rs/crates/ce-core/src/phase_estimator.rs`.
+
+Scope note: This module proves the range-safety of the final clamps only; it
+does not formalize the full MEQ/MCTQ linear regression or `15:00` branch cut.
 -/
 
 namespace CircadianProofs.PhaseEstimator

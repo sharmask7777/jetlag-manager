@@ -1,10 +1,14 @@
 import Mathlib.Analysis.SpecialFunctions.Trigonometric.Basic
 
 /-!
-# Solar Ephemeris Bounds
+# Solar Ephemeris Clamping Bounds
 
-Proves that `sin_elevation` clamped to `[-1, 1]` before `Real.arcsin`
-always lies in `Set.Icc (-1) 1` across `lat ∈ [-90, 90]`, `lon ∈ [-180, 180]`.
+Proves that clamping `sin_elevation` to `[-1, 1]` before `Real.arcsin` (never
+`arccos`) guarantees a valid `arcsin` domain across all latitudes/longitudes
+in `packages/circadian_engine_rs/crates/ce-core/src/solar_ephemeris.rs`.
+
+Scope note: This module proves domain safety of the clamp only; it does not
+formalize the NOAA solar declination / hour-angle trigonometry.
 -/
 
 namespace CircadianProofs.SolarEphemeris
