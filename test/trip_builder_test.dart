@@ -494,6 +494,35 @@ void main() {
       expect(legs.last.flightNumber, '118');
     });
 
+    testWidgets('scan-first fills an untouched home timezone from the first scanned leg', (
+      tester,
+    ) async {
+      final ocr = FakeTicketOcrService(
+        result: const TicketOcrSuccess(rawText: _twoLegOcrText, lines: _twoLegOcrLines),
+      );
+      await pumpApp(tester, extraOverrides: scanOverrides(ocr));
+
+      await tapId(tester, 'trip_scan_ticket');
+      await tapId(tester, 'scan_review_add');
+
+      expect(byId('saved_leg_0'), findsOneWidget);
+      expect(fieldText(tester, 'trip_home_tz'), 'Asia/Kolkata');
+    });
+
+    testWidgets('a user-edited home timezone is not overwritten by a scanned leg', (tester) async {
+      final ocr = FakeTicketOcrService(
+        result: const TicketOcrSuccess(rawText: _twoLegOcrText, lines: _twoLegOcrLines),
+      );
+      await pumpApp(tester, extraOverrides: scanOverrides(ocr));
+      await enterByKey(tester, 'trip_home_tz', 'Europe/Paris');
+
+      await tapId(tester, 'trip_scan_ticket');
+      await tapId(tester, 'scan_review_add');
+
+      expect(byId('saved_leg_0'), findsOneWidget);
+      expect(fieldText(tester, 'trip_home_tz'), 'Europe/Paris');
+    });
+
     testWidgets('scan cancel leaves existing legs untouched and shows no error', (tester) async {
       final ocr = FakeTicketOcrService();
       await pumpApp(tester, extraOverrides: scanOverrides(ocr));

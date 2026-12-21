@@ -447,10 +447,17 @@ class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
     if (additions.isEmpty) {
       return;
     }
+    // UI-10: mirror manual leg entry — the first saved leg on a new trip
+    // supplies the home timezone while the field is still untouched.
+    final fillHomeTz = widget.tripId == null && _savedLegs.isEmpty && !_homeTzTouched;
+    final firstOrigin = additions.first.resolved.originIata;
     setState(() {
       _savedLegs = [..._savedLegs, ...additions];
       _saveError = null;
     });
+    if (fillHomeTz) {
+      unawaited(_fillHomeTzFromOrigin(firstOrigin));
+    }
   }
 
   void _enterManualFromScan() {
