@@ -84,9 +84,9 @@ if [[ -f "${PACKAGES_DIR}/circadian_engine_rs/Cargo.toml" && -z "${PACKAGE_TEST_
       cargo deny check || fail "cargo deny check in circadian_engine_rs"
     fi
     cargo test --workspace || fail "cargo test --workspace in circadian_engine_rs"
-    # TODO(audit): target 95% line coverage; temporary floor (70%) while ce-cli/ce-ffi/ce-solver coverage is expanded.
+    # TODO(audit): target 95% line coverage; measured 85.65%, enforced floor 84%.
     if command -v cargo-llvm-cov >/dev/null 2>&1; then
-      cargo llvm-cov --fail-under-lines 70 || fail "cargo llvm-cov in circadian_engine_rs"
+      cargo llvm-cov --fail-under-lines 84 || fail "cargo llvm-cov in circadian_engine_rs"
     fi
   )
   packages=$((packages + 1))
