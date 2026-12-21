@@ -61,18 +61,15 @@ Future<void> tapId(WidgetTester tester, String id) async {
   await settle(tester);
 }
 
-/// Taps a block row's title (the row now also carries adherence controls,
-/// so tapping the row Semantics' center can land on those instead).
-Future<void> tapBlockTitle(WidgetTester tester, int index, String actionType) async {
+/// Taps a block row's friendly title (the row now also carries adherence
+/// controls, so tapping the row Semantics' center can land on those instead).
+Future<void> tapBlockTitle(WidgetTester tester, int index, String title) async {
   // Visual is the default body since Task 3; list-only tests switch first.
   if (byId('plan_view_toggle_list').evaluate().isNotEmpty) {
     await tester.tap(byId('plan_view_toggle_list'));
     await settle(tester);
   }
-  final finder = find.descendant(
-    of: byId('timeline_block_$index'),
-    matching: find.text(actionType),
-  );
+  final finder = find.descendant(of: byId('timeline_block_$index'), matching: find.text(title));
   await ensureVisibleSlow(tester, finder);
   await tester.tap(finder);
   await settle(tester);
@@ -305,11 +302,11 @@ void main() {
       expect(plan.segmentType, 'OUTBOUND');
       // UPCOMING trip: snapshot is stored immutable, settings not locked.
       expect(plan.settingsLocked, 0);
-      expect(planEngineVersion, 'circadian_engine-0.3.0');
-      expect(plan.engineVersion, 'circadian_engine-0.3.0');
+      expect(planEngineVersion, 'circadian_engine-0.4.0');
+      expect(plan.engineVersion, 'circadian_engine-0.4.0');
 
       final snapshot = jsonDecode(plan.profileSnapshotJson) as Map<String, dynamic>;
-      expect(snapshot['engine_version'], 'circadian_engine-0.3.0');
+      expect(snapshot['engine_version'], 'circadian_engine-0.4.0');
       expect(snapshot['tzdata_version'], bundledTzdataVersion);
       expect(snapshot['generated_at_utc_ms'], preTripMs);
       final toggles = snapshot['toggles'] as Map<String, dynamic>;
@@ -649,10 +646,10 @@ void main() {
         expect(inputs, hasLength(1));
         expect(inputs.single.priorPlan, isNull);
         expect(inputs.single.replanFromNow, isFalse);
-        expect(outcome.plans.single.engineVersion, 'circadian_engine-0.3.0');
+        expect(outcome.plans.single.engineVersion, 'circadian_engine-0.4.0');
         final snapshot =
             jsonDecode(outcome.plans.single.profileSnapshotJson) as Map<String, dynamic>;
-        expect(snapshot['engine_version'], 'circadian_engine-0.3.0');
+        expect(snapshot['engine_version'], 'circadian_engine-0.4.0');
         currents = await PlanRepository(db).getCurrentPlans(trip.id);
         expect(currents.single.id, outcome.plans.single.id);
         expect((await PlanRepository(db).getPlan(legacy.id))!.isCurrent, 0);
@@ -675,13 +672,13 @@ void main() {
       );
 
       final first = await controller.generate(trip.id);
-      expect(first.plans.single.engineVersion, 'circadian_engine-0.3.0');
+      expect(first.plans.single.engineVersion, 'circadian_engine-0.4.0');
       expect(inputs, hasLength(1));
       expect(inputs[0].priorPlan, isNull);
       expect(inputs[0].replanFromNow, isFalse);
 
       final second = await controller.generate(trip.id);
-      expect(second.plans.single.engineVersion, 'circadian_engine-0.3.0');
+      expect(second.plans.single.engineVersion, 'circadian_engine-0.4.0');
       expect(inputs, hasLength(2));
       expect(inputs[1].priorPlan, isNotNull);
       expect(inputs[1].priorPlan!.blocks, isNotEmpty);
@@ -770,6 +767,51 @@ void main() {
       currents = await PlanRepository(db).getCurrentPlans(trip.id);
       expect(currents.single.id, outcome.plans.single.id);
     });
+
+    test(
+      'legacy circadian_engine-0.3.0 persisted plan triggers fresh regeneration on 0.4.0',
+      () async {
+        final trip = await makeTrip(legs: [mustLeg()]);
+        final clockMs = depMs + 2 * hourMs;
+        final seeded = await seedPlan(
+          trip.id,
+          engineVersion: 'circadian_engine-0.3.0',
+          blocks: [blk(depMs, depMs + hourMs, 'SEEK_LIGHT', 'GROUND_DAY', 'seek_light')],
+        );
+        final seen = <eng.SolverInput>[];
+        final controller = PlanController(
+          tripRepository: TripRepository(db),
+          profileRepository: ProfileRepository(db),
+          planRepository: PlanRepository(db),
+          airportRepository: AirportRepository(airportDb),
+          nowUtcMs: () => clockMs,
+          solve: (input) async {
+            seen.add(input);
+            return await fakeSolver(input);
+          },
+        );
+
+        await expectLater(
+          controller.generate(trip.id, confirmRegenerate: true),
+          throwsA(isA<eng.PriorPlanMismatchError>()),
+        );
+        expect(seen, isEmpty);
+        var currents = await PlanRepository(db).getCurrentPlans(trip.id);
+        expect(currents.single.id, seeded.id);
+
+        final outcome = await controller.generate(
+          trip.id,
+          confirmRegenerate: true,
+          freshSolveOnMismatch: true,
+        );
+        expect(seen, hasLength(1));
+        expect(seen.single.priorPlan, isNull);
+        expect(seen.single.replanFromNow, isFalse);
+        expect(outcome.plans, hasLength(1));
+        currents = await PlanRepository(db).getCurrentPlans(trip.id);
+        expect(currents.single.id, outcome.plans.single.id);
+      },
+    );
 
     test('segment shrink on regeneration demotes ghost segments', () async {
       final trip = await makeTrip(legs: [mustLeg(), returnLeg()]);
@@ -1117,18 +1159,57 @@ void main() {
       expect(
         find.descendant(
           of: byId('now_current_action'),
-          matching: find.textContaining('SEEK_LIGHT'),
+          matching: find.textContaining('Seek light'),
         ),
         findsWidgets,
       );
       expect(
-        find.descendant(of: byId('now_next_action'), matching: find.textContaining('SLEEP')),
+        find.descendant(of: byId('now_next_action'), matching: find.textContaining('Sleep')),
         findsWidgets,
       );
       expect(byId('plan_visual_grid'), findsOneWidget);
       await tapId(tester, 'plan_view_toggle_list');
       expect(byId('timeline_list'), findsOneWidget);
       expect(byId('tz_toggle'), findsOneWidget);
+    });
+
+    testWidgets('list tile uses friendly copy and a single instant for point blocks', (
+      tester,
+    ) async {
+      clockMs = depMs - hourMs;
+      final trip = await makeTrip();
+      await seedPlan(
+        trip.id,
+        blocks: [blk(depMs, depMs, 'CAFFEINE_CUTOFF', 'GROUND_NIGHT', 'caffeine_cutoff')],
+      );
+      await pumpPlan(tester, trip);
+      await tapId(tester, 'plan_view_toggle_list');
+
+      expect(find.text('Caffeine cutoff'), findsWidgets);
+      expect(find.textContaining('GROUND_NIGHT'), findsNothing);
+      expect(find.textContaining('→'), findsNothing);
+      expect(
+        find.descendant(of: byId('timeline_block_0'), matching: find.textContaining('·')),
+        findsWidgets,
+      );
+    });
+
+    testWidgets('list tile keeps the range for interval blocks and humanizes context', (
+      tester,
+    ) async {
+      clockMs = depMs - hourMs;
+      final trip = await makeTrip();
+      await seedPlan(
+        trip.id,
+        blocks: [blk(depMs, depMs + 2 * hourMs, 'SLEEP', 'GROUND_NIGHT', 'sleep_dark_fallback')],
+      );
+      await pumpPlan(tester, trip);
+      await tapId(tester, 'plan_view_toggle_list');
+
+      expect(find.text('Sleep'), findsWidgets);
+      expect(find.textContaining('→'), findsWidgets);
+      expect(find.textContaining('On the ground · night'), findsWidgets);
+      expect(find.textContaining('GROUND_NIGHT'), findsNothing);
     });
 
     testWidgets('finished plan shows completion state', (tester) async {
@@ -1181,7 +1262,7 @@ void main() {
       );
 
       await pumpPlan(tester, trip);
-      await tapBlockTitle(tester, 0, 'SLEEP');
+      await tapBlockTitle(tester, 0, 'Sleep');
       await pumpUntilFound(tester, find.textContaining('Sleep now in a dark, cool room'));
 
       expect(byId('block_detail_sheet'), findsOneWidget);
@@ -1200,7 +1281,7 @@ void main() {
       );
 
       await pumpPlan(tester, trip);
-      await tapBlockTitle(tester, 0, 'SLEEP');
+      await tapBlockTitle(tester, 0, 'Sleep');
       await pumpUntilFound(tester, find.textContaining('Guidance unavailable'));
 
       expect(byId('block_detail_sheet'), findsOneWidget);
@@ -1227,7 +1308,7 @@ void main() {
       );
 
       await pumpPlan(tester, trip);
-      await tapBlockTitle(tester, 0, 'SLEEP');
+      await tapBlockTitle(tester, 0, 'Sleep');
       await pumpUntilFound(tester, find.textContaining('Sleep now in a dark, cool room'));
 
       expect(byId('sleep_duration_line'), findsOneWidget);
@@ -1278,6 +1359,57 @@ void main() {
       );
       expect(line.data, startsWith('Scheduled sleep · 2 h · ends '));
       expect(RegExp(r'ends \d{2}:\d{2}$').hasMatch(line.data!), isTrue);
+    });
+
+    testWidgets('detail sheet states its range, context and zone', (tester) async {
+      final block = ActionBlock(
+        id: 'ctx',
+        planId: 'p1',
+        startUtcMs: depMs,
+        endUtcMs: depMs + hourMs,
+        actionType: 'SLEEP',
+        priority: 1,
+        contextEnv: 'GROUND_NIGHT',
+        guidanceCode: 'sleep_dark_fallback',
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            home: Scaffold(
+              body: BlockDetailSheet(block: block, whenLabel: '22:00 → 23:00', zoneLabel: 'Auto'),
+            ),
+          ),
+        ),
+      );
+      await pumpUntilFound(tester, find.textContaining('Sleep now in a dark'));
+      expect(byId('block_detail_context'), findsOneWidget);
+      expect(find.textContaining('On the ground · night · 22:00 → 23:00 · Auto'), findsOneWidget);
+      expect(find.text('Sleep'), findsWidgets);
+      expect(find.text('SLEEP'), findsNothing);
+    });
+
+    testWidgets('point block detail shows one instant', (tester) async {
+      final block = ActionBlock(
+        id: 'pt',
+        planId: 'p1',
+        startUtcMs: depMs,
+        endUtcMs: depMs,
+        actionType: 'CAFFEINE_CUTOFF',
+        priority: 2,
+        contextEnv: 'GROUND_DAY',
+        guidanceCode: 'caffeine_cutoff',
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            home: Scaffold(
+              body: BlockDetailSheet(block: block, whenLabel: '18:30'),
+            ),
+          ),
+        ),
+      );
+      await pumpUntilFound(tester, find.textContaining('Caffeine cutoff'));
+      expect(find.textContaining('→'), findsNothing);
     });
 
     testWidgets('clinical warning codes render as actionable clinical guidance', (tester) async {
@@ -1340,7 +1472,7 @@ void main() {
       expect(byId('melatonin_safety_override_banner'), findsOneWidget);
       expect(find.textContaining('Melatonin withdrawn from this plan'), findsOneWidget);
       await tapId(tester, 'plan_view_toggle_list');
-      expect(find.text('MELATONIN'), findsNothing);
+      expect(find.text('Melatonin'), findsNothing);
     });
 
     testWidgets('existing plan downgrades seek-light and warns after bipolar profile edit', (
@@ -1367,7 +1499,7 @@ void main() {
       expect(byId('light_safety_override_banner'), findsOneWidget);
       expect(find.textContaining('Bipolar spectrum history'), findsOneWidget);
       await tapId(tester, 'plan_view_toggle_list');
-      expect(find.text('SEEK_LIGHT'), findsNothing);
+      expect(find.text('Seek light'), findsNothing);
     });
 
     testWidgets(
@@ -1394,7 +1526,7 @@ void main() {
         expect(byId('light_safety_override_banner'), findsOneWidget);
         expect(find.textContaining('sleep specialist'), findsOneWidget);
         await tapId(tester, 'plan_view_toggle_list');
-        expect(find.text('SEEK_LIGHT'), findsNothing);
+        expect(find.text('Seek light'), findsNothing);
       },
     );
 
@@ -1548,6 +1680,8 @@ void main() {
         ),
       );
       await pumpUntilFound(tester, find.textContaining('Do not seek outdoor daylight'));
+      expect(find.text('Capped light only'), findsOneWidget);
+      expect(find.text('Seek light'), findsNothing);
       expect(find.textContaining('UV-protective eyewear'), findsWidgets);
       expect(find.textContaining('Leave sunglasses off'), findsNothing);
     });
@@ -1611,7 +1745,7 @@ void main() {
       );
 
       await pumpPlan(tester, trip);
-      await tapBlockTitle(tester, 0, 'SEEK_LIGHT');
+      await tapBlockTitle(tester, 0, 'Seek light');
       await pumpUntilFound(tester, find.textContaining('Get outside into daylight'));
 
       expect(byId('sleep_duration_line'), findsNothing);
@@ -1904,7 +2038,7 @@ void main() {
       await tapId(tester, 'disruption_regenerate_fresh');
       currents = await PlanRepository(db).getCurrentPlans(trip.id);
       expect(currents.single.id, isNot(seeded.id));
-      expect(currents.single.engineVersion, 'circadian_engine-0.3.0');
+      expect(currents.single.engineVersion, 'circadian_engine-0.4.0');
     });
 
     testWidgets('ACTIVE status alone triggers the regenerate dialog (I1)', (tester) async {

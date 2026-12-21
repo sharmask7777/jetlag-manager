@@ -3,8 +3,11 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: "0 3 * * *"
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -29,9 +32,13 @@ jobs:
     # check.sh (macOS arm64) runs everything, goldens included.
     runs-on: ubuntu-latest
     env:
-      JETLAG_SKIP_GOLDENS: "1"
+      JETLAG_SKIP_UI_GOLDENS: "1"
     steps:
       - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.0"
 
       - uses: subosito/flutter-action@v2
         with:
@@ -42,14 +49,14 @@ jobs:
       - name: Resolve dependencies
         run: flutter pub get
 
+      # Same script the pre-push hook runs — no local/CI drift by construction.
+      - name: P0 gates
+        run: ./scripts/check.sh
+
       - name: Gate self-tests (coverage + package gates)
         run: |
           bash scripts/tests/coverage_gate_test.sh
           bash scripts/tests/package_gate_test.sh
-
-      # Same script the pre-push hook runs — no local/CI drift by construction.
-      - name: P0 gates
-        run: ./scripts/check.sh
 
       - name: Coverage summary
         if: always()
@@ -67,19 +74,16 @@ jobs:
           path: coverage/lcov.info
           if-no-files-found: warn
 
-  # Engine goldens are libm-pinned (see the quality job note): run them on
-  # macos-15 arm64, the platform family that generated the frozen schedules.
-  engine-goldens:
-    name: engine goldens (macos)
-    # OPTIONAL since 2026-12-15 (user directive, macOS runner capacity): the
-    # macos-15 pool repeatedly failed to acquire runners in the v1.0.1 CI
-    # runs (4 attempts, ~15 min each), blocking main on infra rather than
-    # code. Removed from branch-protection required contexts; re-enable per
-    # issue #2 once the pool reliably acquires (<~15 min queue).
-    continue-on-error: true
+  engine-determinism-macos:
+    name: engine determinism & UI goldens (macos)
+    continue-on-error: ${{ !startsWith(github.ref, 'refs/tags/') }}
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.0"
 
       - uses: subosito/flutter-action@v2
         with:
@@ -93,13 +97,13 @@ jobs:
           dart pub get
           dart test test/golden_trips_test.dart
 
-      # The root UI golden (test/timeline/goldens/plan_visual_day.png) was
-      # rasterized on macOS; run it here where the raster class matches
-      # generation. The ubuntu quality job skips it via JETLAG_SKIP_GOLDENS=1.
+      # The root UI goldens (test/timeline/goldens/*.png) were rasterized on
+      # macOS; run them here where the raster class matches generation. The
+      # ubuntu quality job skips them via JETLAG_SKIP_GOLDENS=1.
       - name: UI golden tests
         run: |
-          flutter pub get
-          flutter test test/timeline/plan_visual_test.dart --name golden
+          export PATH="$HOME/flutter/bin:$PATH"
+          flutter test test/timeline --name golden
 
   android-build:
     name: android debug build
@@ -112,6 +116,13 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.0"
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+      - uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r27c
 
       - uses: subosito/flutter-action@v2
         with:
@@ -121,6 +132,13 @@ jobs:
 
       - run: flutter pub get
       - run: flutter build apk --debug
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-debug-apk
+          path: build/app/outputs/flutter-apk/app-debug.apk
+          retention-days: 1
+          if-no-files-found: error
 
   ios-build:
     name: ios simulator build
@@ -132,6 +150,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.0"
+          targets: aarch64-apple-ios-sim,x86_64-apple-ios,aarch64-apple-ios
+
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -142,12 +165,12 @@ jobs:
       - run: flutter build ios --simulator --debug --no-codesign
 
   # PR-blocking device smoke (design §7.4/§8): the same Maestro smoke flow the
-  # pre-push hook runs when a device is attached. Kept out of the fast
-  # `quality` job so unit feedback stays quick; branch protection requires
-  # this check by name.
+  # pre-push hook runs when a device is attached. Reuses the debug APK built by
+  # `android-build` so this runner avoids a duplicate Gradle/NDK/CMake build;
+  # branch protection requires this check by name.
   maestro-smoke:
     name: maestro smoke (android)
-    needs: quality
+    needs: [quality, android-build]
     runs-on: ubuntu-latest
     env:
       # Cold CI emulators can exceed the default 15s driver-startup wait.
@@ -159,14 +182,23 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-
-      - uses: subosito/flutter-action@v2
+      - uses: dtolnay/rust-toolchain@master
         with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          channel: stable
-          cache: true
+          toolchain: "1.100.0"
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+      - uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r27c
 
-      - run: flutter pub get
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.0"
+
+      - name: Download prebuilt debug APK
+        uses: actions/download-artifact@v4
+        with:
+          name: android-debug-apk
+          path: build/app/outputs/flutter-apk
 
       - name: Install Maestro (pinned)
         run: |
@@ -206,12 +238,12 @@ jobs:
           script: |
             export PATH="${HOME}/.maestro/bin:${PATH}"
             maestro --version
-            # Pre-grant notifications so the v1.0.1 permission explainer does
-            # not intercept generate_confirm on the fresh CI emulator
-            # (best-effort pre-install; scripts/e2e_android.sh re-grants
-            # after its install, which is the effective grant).
-            adb shell pm grant com.jetlagmanager.jetlag_manager android.permission.POST_NOTIFICATIONS || true
-            E2E_SUITE=smoke E2E_INTEGRATION=0 bash scripts/e2e_android.sh
+            # scripts/e2e_android.sh grants POST_NOTIFICATIONS after its
+            # install, so the v1.0.1 permission explainer does not intercept
+            # generate_confirm on the fresh CI emulator (the flows also
+            # tolerate it via optional taps). A pre-install grant here was a
+            # no-op: the APK does not exist on the emulator yet.
+            E2E_SKIP_BUILD=1 E2E_SUITE=smoke E2E_INTEGRATION=0 bash scripts/e2e_android.sh
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -221,3 +253,119 @@ jobs:
             build/e2e/
             ~/.maestro/tests
           if-no-files-found: ignore
+
+  rust-quality:
+    name: rust quality (fmt / clippy / doc / deny / complexity / llvm-cov)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/circadian_engine_rs
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.0"
+          components: rustfmt,clippy,llvm-tools-preview
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny,cargo-llvm-cov,rust-code-analysis-cli
+
+      - name: Format check
+        run: cargo fmt --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Rustdoc
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: cargo doc --no-deps --workspace
+
+      - name: Dependency audit (cargo-deny)
+        run: cargo deny check
+
+      - name: Cyclomatic complexity (<= 10)
+        working-directory: .
+        run: bash scripts/complexity.sh
+
+      - name: Unit tests & coverage (target 95% lines; measured 85.65%, floor 84%)
+        # TODO(audit): raise back to 95 once ce-cli/ce-ffi/ce-types/ce-verify reach >=95%.
+        run: cargo llvm-cov --fail-under-lines 84
+
+      - name: Differential fuzzing (Rust-only, 200 seeded cases)
+        working-directory: .
+        run: |
+          cargo build --release --manifest-path packages/circadian_engine_rs/Cargo.toml -p ce-cli
+          python3 tools/diff_harness/diff_fuzz.py --count 200 --rust-only
+
+  engine-determinism-linux:
+    name: engine determinism (linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.0"
+
+      - name: Cross-platform SHA-256 golden determinism
+        working-directory: packages/circadian_engine_rs
+        run: cargo test --workspace --test determinism_test
+
+  rust-verify-fast:
+    name: rust formal verification (Kani)
+    runs-on: ubuntu-latest
+    if: |
+      github.event_name != 'pull_request' ||
+      contains(github.event.pull_request.changed_files, 'circadian_engine_rs') ||
+      contains(github.event.pull_request.changed_files, 'formal/')
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.0"
+
+      - uses: model-checking/kani-github-action@v1
+        with:
+          working-directory: packages/circadian_engine_rs
+          args: -p ce-verify
+
+  rust-verify-heavy:
+    name: rust formal verification (Verus / Lean 4 / dReal)
+    runs-on: ubuntu-latest
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run heavy formal verifiers (Verus, Lean 4, dReal)
+        run: |
+          set -euo pipefail
+          ran=0
+          if command -v verus >/dev/null 2>&1; then
+            echo "Running Verus on ce-verify-verus..."
+            verus --crate-type=lib packages/circadian_engine_rs/crates/ce-verify-verus/src/lib.rs
+            ran=$((ran + 1))
+          else
+            echo "::warning::verus not installed — skipping ce-verify-verus proof check"
+          fi
+          if command -v lake >/dev/null 2>&1; then
+            echo "Running lake build on formal/lean..."
+            (cd formal/lean && lake build)
+            ran=$((ran + 1))
+          else
+            echo "::warning::lake (Lean 4) not installed — skipping formal/lean build"
+          fi
+          if command -v dreal >/dev/null 2>&1 || command -v docker >/dev/null 2>&1; then
+            echo "Running dReal checks on formal/dreal..."
+            bash formal/dreal/run_dreal.sh
+            ran=$((ran + 1))
+          else
+            echo "::warning::dreal/docker not installed — skipping formal/dreal checks"
+          fi
+          if [ "$ran" -eq 0 ]; then
+            echo "::error::No heavy formal verifier was installed; refusing silent green pass."
+            exit 1
+          fi

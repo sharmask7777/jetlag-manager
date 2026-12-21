@@ -1,0 +1,86 @@
+# Workspace-wide Clippy configuration for the circadian engine.
+#
+# Determinism contract: every transcendental goes through `ce_math::*` (pinned
+# software libm). Calling the platform libm (`f64::exp` and friends) directly is
+# the exact source of the Apple-vs-Linux golden drift this workspace removes.
+
+cognitive-complexity-threshold = 10
+too-many-lines-threshold = 60
+too-many-arguments-threshold = 6
+type-complexity-threshold = 150
+
+# Relaxations that apply to `#[test]` code only. Production code must keep using
+# `Result`-based error handling, checked indexing and checked arithmetic.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-dbg-in-tests = true
+allow-print-in-tests = true
+
+# The 26 raw transcendentals plus `mul_add`, on both float types. `mul_add` is
+# listed because it is the only way plain `a * b + c` ever becomes a fused
+# multiply-add, which changes rounding relative to the Dart reference.
+disallowed-methods = [
+    { path = "f64::exp", reason = "platform libm: use ce_math::exp" },
+    { path = "f64::exp_m1", reason = "platform libm: use ce_math::exp" },
+    { path = "f64::exp2", reason = "platform libm: use ce_math::pow" },
+    { path = "f64::ln", reason = "platform libm: use ce_math::ln" },
+    { path = "f64::ln_1p", reason = "platform libm: use ce_math::ln" },
+    { path = "f64::log2", reason = "platform libm: use ce_math::ln" },
+    { path = "f64::log10", reason = "platform libm: use ce_math::ln" },
+    { path = "f64::powf", reason = "platform libm: use ce_math::pow" },
+    { path = "f64::powi", reason = "platform libm: use ce_math::pow" },
+    { path = "f64::sin", reason = "platform libm: use ce_math::sin" },
+    { path = "f64::cos", reason = "platform libm: use ce_math::cos" },
+    { path = "f64::sin_cos", reason = "platform libm: use ce_math::sin and ce_math::cos" },
+    { path = "f64::tan", reason = "platform libm: use ce_math::tan" },
+    { path = "f64::asin", reason = "platform libm: use ce_math::asin" },
+    { path = "f64::acos", reason = "not used by the engine; add a ce_math wrapper before ever needing it" },
+    { path = "f64::atan", reason = "platform libm: use ce_math::atan2" },
+    { path = "f64::atan2", reason = "platform libm: use ce_math::atan2" },
+    { path = "f64::sinh", reason = "platform libm: route through ce_math" },
+    { path = "f64::cosh", reason = "platform libm: route through ce_math" },
+    { path = "f64::tanh", reason = "platform libm: route through ce_math" },
+    { path = "f64::asinh", reason = "platform libm: route through ce_math" },
+    { path = "f64::acosh", reason = "platform libm: route through ce_math" },
+    { path = "f64::atanh", reason = "platform libm: route through ce_math" },
+    { path = "f64::sqrt", reason = "correctly rounded, but banned so every float kernel has one entry point" },
+    { path = "f64::cbrt", reason = "platform libm: route through ce_math" },
+    { path = "f64::hypot", reason = "platform libm: use ce_math::sqrt(x * x + y * y)" },
+    { path = "f64::mul_add", reason = "fused multiply-add changes rounding vs the Dart reference" },
+    { path = "f32::exp", reason = "platform libm: the engine computes in f64; use ce_math" },
+    { path = "f32::exp_m1", reason = "platform libm: the engine computes in f64; use ce_math" },
+    { path = "f32::exp2", reason = "platform libm: the engine computes in f64; use ce_math" },
+    { path = "f32::ln", reason = "platform libm: the engine computes in f64; use ce_math" },
+    { path = "f32::ln_1p", reason = "platform libm: the engine computes in f64; use ce_math" },
+    { path = "f32::log2", reason = "platform libm: the engine computes in f64; use ce_math" },
+    { path = "f32::log10", reason = "platform libm: the engine computes in f64; use ce_math" },
+    { path = "f32::powf", reason = "platform libm: the engine computes in f64; use ce_math" },
+    { path = "f32::powi", reason = "platform libm: the engine computes in f64; use ce_math" },
+    { path = "f32::sin", reason = "platform libm: the engine computes in f64; use ce_math" },
+    { path = "f32::cos", reason = "platform libm: the engine computes in f64; use ce_math" },
+    { path = "f32::sin_cos", reason = "platform libm: the engine computes in f64; use ce_math" },
+    { path = "f32::tan", reason = "platform libm: the engine computes in f64; use ce_math" },
+    { path = "f32::asin", reason = "platform libm: the engine computes in f64; use ce_math" },
+    { path = "f32::acos", reason = "platform libm: the engine computes in f64; use ce_math" },
+    { path = "f32::atan", reason = "platform libm: the engine computes in f64; use ce_math" },
+    { path = "f32::atan2", reason = "platform libm: the engine computes in f64; use ce_math" },
+    { path = "f32::sinh", reason = "platform libm: the engine computes in f64; use ce_math" },
+    { path = "f32::cosh", reason = "platform libm: the engine computes in f64; use ce_math" },
+    { path = "f32::tanh", reason = "platform libm: the engine computes in f64; use ce_math" },
+    { path = "f32::asinh", reason = "platform libm: the engine computes in f64; use ce_math" },
+    { path = "f32::acosh", reason = "platform libm: the engine computes in f64; use ce_math" },
+    { path = "f32::atanh", reason = "platform libm: the engine computes in f64; use ce_math" },
+    { path = "f32::sqrt", reason = "the engine computes in f64; use ce_math" },
+    { path = "f32::cbrt", reason = "platform libm: the engine computes in f64; use ce_math" },
+    { path = "f32::hypot", reason = "platform libm: the engine computes in f64; use ce_math" },
+    { path = "f32::mul_add", reason = "fused multiply-add changes rounding vs the Dart reference" },
+]
+
+# Hash-based containers iterate in an address-dependent order. Every ordering in
+# the engine must be a total, explicit one (BTreeMap, BTreeSet, or a sorted Vec).
+disallowed-types = [
+    { path = "std::collections::HashMap", reason = "hash iteration order is not deterministic: use BTreeMap" },
+    { path = "std::collections::HashSet", reason = "hash iteration order is not deterministic: use BTreeSet" },
+]

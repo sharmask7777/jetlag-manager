@@ -1,0 +1,14 @@
+name: circadian_engine_dart_ref
+description: >-
+  Pure-Dart circadian engine: JFK (1999) limit-cycle oscillator, Borbely
+  Process S with caffeine PK/PD, and St. Hilaire/Breslow melatonin PK/PD.
+publish_to: "none"
+version: 0.3.0
+
+environment:
+  sdk: ^3.14.3
+
+dev_dependencies:
+  coverage: ^1.15.0
+  test: ^1.25.0
+  very_good_analysis: ^11.1.0

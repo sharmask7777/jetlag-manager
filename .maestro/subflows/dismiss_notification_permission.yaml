@@ -1,0 +1,17 @@
+# Notification-permission handling after generate_confirm, shared by every
+# flow that generates a plan. On a fresh install the in-app explainer
+# intercepts generation (v1.0.1); allowing it raises the OS prompt on iOS
+# (Android is usually pre-granted by scripts/e2e_android.sh, so this is a
+# no-op there). Both taps are optional: generation must never block on a
+# permission that is already granted or cannot be granted.
+#
+# The appId below is ignored when this runs via runFlow; it is kept so the
+# file is also valid when run standalone by maestro.
+appId: com.jetlagmanager.jetlag_manager
+---
+- tapOn:
+    id: "notification_explainer_allow"
+    optional: true
+- tapOn:
+    text: "Allow"
+    optional: true

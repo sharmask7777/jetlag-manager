@@ -1,0 +1,8 @@
+# Determinism guard, scoped to x86 and x86_64 only.
+#
+# `-C target-feature=-fma` is rejected by rustc on aarch64 ("unknown and unstable
+# feature"), so these flags must never be set globally. On aarch64, plain `a * b + c`
+# is never contracted into an FMA (only an explicit `mul_add` is, and that method is
+# banned by clippy.toml).
+[target.'cfg(any(target_arch = "x86", target_arch = "x86_64"))']
+rustflags = ["-C", "target-feature=-fma,-fma4,+sse2"]

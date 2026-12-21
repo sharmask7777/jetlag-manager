@@ -1,0 +1,11 @@
+name: diff_harness
+description: Differential test vector exporter for circadian_engine_dart_ref vs ce-core/ce-solver.
+publish_to: "none"
+version: 0.1.0
+
+environment:
+  sdk: ^3.14.3
+
+dependencies:
+  circadian_engine_dart_ref:
+    path: ./dart_ref
