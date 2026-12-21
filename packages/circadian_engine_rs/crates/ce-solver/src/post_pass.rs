@@ -3,6 +3,7 @@
 use ce_core::clinical_gates::ClinicalGateResult;
 use ce_core::context_mask::ContextMask;
 use ce_core::sleep_caffeine::SleepCaffeine;
+use ce_core::sleep_policy::SleepBudget;
 use ce_types::{
     ActionBlock, ActionType, CaffeineMetabolism, ContextEnv, MelatoninMode, NapTier,
     ProfileSnapshot,
@@ -42,6 +43,153 @@ pub const RECOVERY_NAP_SLOTS: usize = 5;
 
 /// Minimum pre-sleep caffeine cutoff floor in hours.
 pub const CAFFEINE_CUTOFF_FLOOR_H: f64 = 12.0;
+
+/// Minimum duration of a primary action run (60 minutes = 4 slots).
+pub const MIN_PRIMARY_RUN_SLOTS: usize = 4;
+
+/// Number of 15-minute slots in a rolling 24-hour sleep budget window.
+const ROLLING_SLEEP_WINDOW_SLOTS: usize = 96;
+
+/// Policy context for [`smooth_primary_actions`].
+struct SmoothCtx<'a> {
+    /// Per-slot context environments.
+    contexts: &'a [ContextEnv],
+    /// Per-slot sleep-opportunity flags.
+    in_sleep_opportunity: &'a [bool],
+    /// Per-slot business-hours exclusion flags.
+    business_hours_exclusion: &'a [bool],
+    /// Continuous sleep slot cap.
+    max_cont: usize,
+    /// Rolling 24h sleep slot cap.
+    max_roll: usize,
+}
+
+/// Checks whether `actions` satisfies continuous and rolling 24h sleep caps.
+fn sleep_caps_satisfied(actions: &[ActionType], max_cont: usize, max_roll: usize) -> bool {
+    let mut cont = 0_usize;
+    for (idx, &action) in actions.iter().enumerate() {
+        if action == ActionType::Sleep {
+            cont = cont.saturating_add(1);
+        } else {
+            cont = 0;
+        }
+        if cont > max_cont {
+            return false;
+        }
+        let start = idx.saturating_sub(ROLLING_SLEEP_WINDOW_SLOTS.saturating_sub(1));
+        let roll = actions
+            .get(start..=idx)
+            .map_or(0, |s| s.iter().filter(|a| **a == ActionType::Sleep).count());
+        if roll > max_roll {
+            return false;
+        }
+    }
+    true
+}
+
+/// Checks whether assigning `target` to `[start, end)` is allowed under policy.
+fn can_assign_run(
+    actions: &[ActionType],
+    start: usize,
+    end: usize,
+    target: ActionType,
+    ctx: &SmoothCtx<'_>,
+) -> bool {
+    if target == ActionType::Sleep {
+        for idx in start..end {
+            let env = ctx
+                .contexts
+                .get(idx)
+                .copied()
+                .unwrap_or(ContextEnv::GroundDay);
+            let in_opp = ctx.in_sleep_opportunity.get(idx).copied().unwrap_or(false);
+            let biz = ctx
+                .business_hours_exclusion
+                .get(idx)
+                .copied()
+                .unwrap_or(false);
+            if biz || ContextMask::sleep_forbidden(env) || (!in_opp && env != ContextEnv::InFlight)
+            {
+                return false;
+            }
+        }
+        let mut trial = actions.to_vec();
+        if let Some(slice) = trial.get_mut(start..end) {
+            for slot in slice {
+                *slot = ActionType::Sleep;
+            }
+        }
+        return sleep_caps_satisfied(&trial, ctx.max_cont, ctx.max_roll);
+    }
+    true
+}
+
+/// Finds the end index (exclusive) of the constant-action run starting at `start`.
+fn run_end(actions: &[ActionType], start: usize) -> usize {
+    let Some(&head) = actions.get(start) else {
+        return start;
+    };
+    let mut end = start.saturating_add(1);
+    while actions.get(end).copied() == Some(head) {
+        end = end.saturating_add(1);
+    }
+    end
+}
+
+/// Attempts one smoothing pass merging the first `< 4`-slot fragment that has a legal neighbor.
+fn smooth_one_pass(actions: &mut [ActionType], ctx: &SmoothCtx<'_>) -> bool {
+    let mut start = 0_usize;
+    while start < actions.len() {
+        let end = run_end(actions, start);
+        let len = end.saturating_sub(start);
+        if len < MIN_PRIMARY_RUN_SLOTS {
+            let prev = start.checked_sub(1).and_then(|i| actions.get(i).copied());
+            let next = actions.get(end).copied();
+            let choice = [prev, next]
+                .into_iter()
+                .flatten()
+                .find(|&cand| can_assign_run(actions, start, end, cand, ctx));
+            if let Some(target) = choice
+                && let Some(slice) = actions.get_mut(start..end)
+            {
+                for slot in slice {
+                    *slot = target;
+                }
+                return true;
+            }
+        }
+        start = end;
+    }
+    false
+}
+
+/// Merges primary action fragments shorter than 60 minutes (4 slots).
+///
+/// Neighbor flips respect sleep opportunity, forbidden-context, business-hours,
+/// and sleep-budget invariants.
+#[must_use]
+pub fn smooth_primary_actions(
+    actions: &[ActionType],
+    contexts: &[ContextEnv],
+    in_sleep_opportunity: &[bool],
+    business_hours_exclusion: &[bool],
+    sleep_budget: SleepBudget,
+) -> Vec<ActionType> {
+    let mut result = actions.to_vec();
+    let ctx = SmoothCtx {
+        contexts,
+        in_sleep_opportunity,
+        business_hours_exclusion,
+        max_cont: usize::try_from(sleep_budget.max_continuous_sleep_slots).unwrap_or(0),
+        max_roll: usize::try_from(sleep_budget.max_rolling_24h_sleep_slots).unwrap_or(0),
+    };
+    for _ in 0..result.len() {
+        if !smooth_one_pass(&mut result, &ctx) {
+            break;
+        }
+    }
+    result
+}
 
 /// Maximal run of consecutive `SLEEP` slots of at least 3 hours.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -586,3 +586,58 @@ fn scenario_24_dynamic_caffeine_updates_beam_concentration() {
         "expected caffeine_mg_l == 0 when use_caffeine=false, got {max_caf_off}"
     );
 }
+
+#[test]
+fn scenario_25_smooth_primary_merges_short_fragments_safely() {
+    use ce_core::sleep_policy::sleep_budget_for_window;
+    use ce_solver::post_pass::smooth_primary_actions;
+    use ce_types::ContextEnv;
+
+    let mut actions = vec![ActionType::Neutral; 6];
+    actions.extend(vec![ActionType::AvoidLight; 2]); // < 4-slot fragment
+    actions.extend(vec![ActionType::Neutral; 6]);
+    let n = actions.len();
+    let contexts = vec![ContextEnv::GroundDay; n];
+    let in_sleep_opp = vec![false; n];
+    let biz_excl = vec![false; n];
+    let budget = sleep_budget_for_window(1380, 420).expect("valid budget");
+
+    let smoothed = smooth_primary_actions(&actions, &contexts, &in_sleep_opp, &biz_excl, budget);
+    assert_eq!(smoothed.len(), n);
+    assert!(
+        smoothed.iter().all(|a| *a == ActionType::Neutral),
+        "expected 2-slot AvoidLight fragment to merge into Neutral, got {smoothed:?}"
+    );
+}
+
+#[test]
+fn scenario_26_smooth_primary_respects_forbidden_context_and_business_hours() {
+    use ce_core::sleep_policy::sleep_budget_for_window;
+    use ce_solver::post_pass::smooth_primary_actions;
+    use ce_types::ContextEnv;
+
+    // Short wake fragment inside TakeoffLanding between two Sleep runs must NOT flip to Sleep.
+    let mut actions = vec![ActionType::Sleep; 6];
+    actions.extend(vec![ActionType::Neutral; 2]);
+    actions.extend(vec![ActionType::Sleep; 6]);
+    let n = actions.len();
+    let mut contexts = vec![ContextEnv::GroundNight; n];
+    contexts[6] = ContextEnv::TakeoffLanding;
+    contexts[7] = ContextEnv::TakeoffLanding;
+    let in_sleep_opp = vec![true; n];
+    let biz_none = vec![false; n];
+    let budget = sleep_budget_for_window(1380, 420).expect("valid budget");
+
+    let smoothed = smooth_primary_actions(&actions, &contexts, &in_sleep_opp, &biz_none, budget);
+    assert_eq!(smoothed[6], ActionType::Neutral);
+    assert_eq!(smoothed[7], ActionType::Neutral);
+
+    // Same fragment in business hours must also NOT flip to Sleep.
+    let contexts_ok = vec![ContextEnv::GroundNight; n];
+    let mut biz = vec![false; n];
+    biz[6] = true;
+    biz[7] = true;
+    let smoothed_biz = smooth_primary_actions(&actions, &contexts_ok, &in_sleep_opp, &biz, budget);
+    assert_eq!(smoothed_biz[6], ActionType::Neutral);
+    assert_eq!(smoothed_biz[7], ActionType::Neutral);
+}

@@ -7,7 +7,7 @@ use ce_verify::{CertifiedPlan, validate_plan_result};
 
 use crate::beam::{BeamSearchOutput, run_beam_search};
 use crate::frozen::{extract_frozen_prefix, merge_with_frozen};
-use crate::post_pass::{PostPassInput, build_post_pass_blocks};
+use crate::post_pass::{PostPassInput, build_post_pass_blocks, smooth_primary_actions};
 use crate::stage0::{Stage0Context, build_stage0_context};
 
 /// Hierarchical circadian solver that runs Stage 0 masking, beam search,
@@ -80,42 +80,14 @@ impl HierarchicalCircadianSolver {
         for _relax in [false, true] {
             match run_beam_search(input, &stage0, spin_up_state, &clinical_gates) {
                 Ok(beam) => {
-                    let solved_blocks = build_post_pass_blocks(&PostPassInput {
-                        actions: &beam.actions,
-                        slot_starts_ms: &stage0.slot_starts_ms,
-                        sleep_pressures: &beam.sleep_pressures,
-                        context_envs: &stage0.masks,
-                        solar_elevations_deg: &stage0.solar_elevations_deg,
-                        business_hours_exclusion: &stage0.business_hours_exclusion,
-                        melatonin_placements: &beam.melatonin_placements,
-                        profile: &input.profile,
-                        clinical_gates: &clinical_gates,
-                    });
-                    let blocks = if frozen.blocks.is_empty() {
-                        solved_blocks
-                    } else {
-                        merge_with_frozen(&frozen, solved_blocks)
-                    };
-                    let strategy = strategy_for_mode(mode, stage0.delta_phi);
-                    let plan = PlanResult {
-                        strategy,
-                        blocks,
-                        checkpoints: beam.checkpoints.clone(),
-                        clinical_warnings: clinical_gates.warnings.clone(),
-                        requested_horizon_start_utc_ms: Some(stage0.horizon_start_ms),
-                        solved_delta_phi_rad: Some(stage0.delta_phi),
-                    };
-                    let certified = if frozen.blocks.is_empty() {
-                        validate_plan_result(plan, input, Some(mode))?
-                    } else {
-                        // Validate newly solved suffix independently, then validate merged full horizon.
-                        let mut full_input = input.clone();
-                        full_input.replan_from_now = false;
-                        if let Some(first_frozen) = frozen.blocks.first() {
-                            full_input.now_utc_ms = first_frozen.start_utc_ms;
-                        }
-                        validate_plan_result(plan, &full_input, Some(mode))?
-                    };
+                    let certified = certify_beam_output(
+                        beam.clone(),
+                        input,
+                        mode,
+                        &stage0,
+                        &frozen,
+                        &clinical_gates,
+                    )?;
                     let trace = HierarchicalTraceData {
                         spin_up_state,
                         stage0,
@@ -130,6 +102,59 @@ impl HierarchicalCircadianSolver {
         }
 
         Err(last_err.unwrap_or(EngineError::InvalidArgument))
+    }
+}
+
+/// Smooths primary actions, builds post-pass overlays, merges any frozen prefix,
+/// and validates the final [`PlanResult`].
+fn certify_beam_output(
+    beam: BeamSearchOutput,
+    input: &SolverInput,
+    mode: SolverTargetMode,
+    stage0: &Stage0Context,
+    frozen: &crate::frozen::FrozenPrefix,
+    clinical_gates: &ce_core::clinical_gates::ClinicalGateResult,
+) -> Result<CertifiedPlan, EngineError> {
+    let smoothed_actions = smooth_primary_actions(
+        &beam.actions,
+        &stage0.masks,
+        &stage0.sleep_opportunities,
+        &stage0.business_hours_exclusion,
+        stage0.sleep_budget,
+    );
+    let solved_blocks = build_post_pass_blocks(&PostPassInput {
+        actions: &smoothed_actions,
+        slot_starts_ms: &stage0.slot_starts_ms,
+        sleep_pressures: &beam.sleep_pressures,
+        context_envs: &stage0.masks,
+        solar_elevations_deg: &stage0.solar_elevations_deg,
+        business_hours_exclusion: &stage0.business_hours_exclusion,
+        melatonin_placements: &beam.melatonin_placements,
+        profile: &input.profile,
+        clinical_gates,
+    });
+    let blocks = if frozen.blocks.is_empty() {
+        solved_blocks
+    } else {
+        merge_with_frozen(frozen, solved_blocks)
+    };
+    let plan = PlanResult {
+        strategy: strategy_for_mode(mode, stage0.delta_phi),
+        blocks,
+        checkpoints: beam.checkpoints,
+        clinical_warnings: clinical_gates.warnings.clone(),
+        requested_horizon_start_utc_ms: Some(stage0.horizon_start_ms),
+        solved_delta_phi_rad: Some(stage0.delta_phi),
+    };
+    if frozen.blocks.is_empty() {
+        validate_plan_result(plan, input, Some(mode))
+    } else {
+        let mut full_input = input.clone();
+        full_input.replan_from_now = false;
+        if let Some(first_frozen) = frozen.blocks.first() {
+            full_input.now_utc_ms = first_frozen.start_utc_ms;
+        }
+        validate_plan_result(plan, &full_input, Some(mode))
     }
 }
 
