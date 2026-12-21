@@ -21,6 +21,7 @@ import 'package:jetlag_manager/data/sync/flight_lookup_service.dart';
 import 'package:jetlag_manager/data/sync/reference_manifest_service.dart';
 import 'package:jetlag_manager/data/sync/sync_service.dart';
 import 'package:jetlag_manager/features/timeline/display_tz_store.dart';
+import 'package:jetlag_manager/features/trip_builder/ticket_ocr_service.dart';
 
 /// Writable user database. Overridden in `main()` bootstrap with the on-disk
 /// database and in tests with `AppDatabase.memory()`. Reading it without an
@@ -185,6 +186,12 @@ final flightLookupServiceProvider = Provider<FlightLookupService>((ref) {
 /// FR-06 lookup budget (default 4 s), injectable so widget tests can
 /// exercise the timeout path without waiting real seconds.
 final flightLookupTimeoutProvider = Provider<Duration>((ref) => defaultFlightLookupTimeout);
+
+/// On-device flight-ticket OCR capture seam (Apple Vision / ML Kit).
+/// Defaults to the native method channel; widget tests override with fakes.
+final ticketOcrServiceProvider = Provider<TicketOcrService>(
+  (ref) => const MethodChannelTicketOcrService(),
+);
 
 /// Injectable UTC clock (epoch ms). Production reads the wall clock; consent
 /// timestamps and other UI stamps go through this so tests can pin time.
