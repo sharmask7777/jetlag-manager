@@ -118,6 +118,25 @@ pub fn build_primary_blocks(
     context_envs: &[ContextEnv],
     solar_elevations_deg: &[f64],
 ) -> Vec<ActionBlock> {
+    build_primary_blocks_with_cap(
+        actions,
+        slot_starts_ms,
+        context_envs,
+        solar_elevations_deg,
+        10_000.0,
+    )
+}
+
+/// Converts per-slot primary actions into contiguous `priority = 1` [`ActionBlock`]s,
+/// clamping `SeekLight` maximum illuminance to `max_prescribed_lux`.
+#[must_use]
+pub fn build_primary_blocks_with_cap(
+    actions: &[ActionType],
+    slot_starts_ms: &[i64],
+    context_envs: &[ContextEnv],
+    solar_elevations_deg: &[f64],
+    max_prescribed_lux: f64,
+) -> Vec<ActionBlock> {
     let mut blocks = Vec::new();
     let mut idx = 0;
     while idx < actions.len() && idx < slot_starts_ms.len() {
@@ -152,7 +171,8 @@ pub fn build_primary_blocks(
             String::new()
         };
         let elev = solar_elevations_deg.get(start_idx).copied().unwrap_or(0.0);
-        let (target_lux_min, target_lux_max) = primary_lux_range(action, context_env, elev);
+        let (target_lux_min, target_lux_max) =
+            primary_lux_range(action, context_env, elev, max_prescribed_lux);
         blocks.push(ActionBlock {
             action_type: action,
             start_utc_ms: start_ms,
@@ -172,12 +192,14 @@ pub fn build_primary_blocks(
     blocks
 }
 
-/// Computes `(target_lux_min, target_lux_max)` for a primary block.
+/// Computes `(target_lux_min, target_lux_max)` for a primary block, respecting
+/// `max_prescribed_lux` for `SeekLight`.
 #[allow(clippy::as_conversions, clippy::cast_possible_truncation)]
 fn primary_lux_range(
     action: ActionType,
     context_env: ContextEnv,
     elev: f64,
+    max_prescribed_lux: f64,
 ) -> (Option<i32>, Option<i32>) {
     if action == ActionType::Sleep {
         return (None, None);
@@ -185,7 +207,13 @@ fn primary_lux_range(
     ContextMask::lux_bounds(context_env, elev)
         .ok()
         .map_or((Some(0), Some(500)), |b| {
-            (Some(b.min_lux as i32), Some(b.max_lux as i32))
+            let max_lux = if action == ActionType::SeekLight {
+                b.max_lux.min(max_prescribed_lux)
+            } else {
+                b.max_lux
+            };
+            let min_lux = b.min_lux.min(max_lux);
+            (Some(min_lux as i32), Some(max_lux as i32))
         })
 }
 
@@ -193,11 +221,12 @@ fn primary_lux_range(
 /// for a solved slot trajectory.
 #[must_use]
 pub fn build_post_pass_blocks(input: &PostPassInput<'_>) -> Vec<ActionBlock> {
-    let mut blocks = build_primary_blocks(
+    let mut blocks = build_primary_blocks_with_cap(
         input.actions,
         input.slot_starts_ms,
         input.context_envs,
         input.solar_elevations_deg,
+        input.clinical_gates.max_prescribed_lux,
     );
     let core_sleeps = core_sleep_windows(input.actions, input.slot_starts_ms);
 
@@ -260,23 +289,44 @@ fn add_nap_overlays(input: &PostPassInput<'_>, _blocks: &mut Vec<ActionBlock>) {
 }
 
 /// Computes the pre-sleep caffeine cutoff in milliseconds.
+///
+/// General profiles use the FR-13 6-hour floor (`SleepCaffeine::MINIMUM_CUTOFF_H`).
+/// CYP1A2-inhibited and pregnancy profiles enforce the 12-hour floor
+/// (`CAFFEINE_CUTOFF_FLOOR_H`).
 #[must_use]
 pub fn caffeine_cutoff_ms(metabolism: CaffeineMetabolism, body_weight_kg: f64) -> i64 {
     let dose_mg = (0.6 * body_weight_kg).clamp(40.0, 200.0);
+    let floor_h = match metabolism {
+        CaffeineMetabolism::Cyp1a2Inhibited | CaffeineMetabolism::Pregnancy => {
+            CAFFEINE_CUTOFF_FLOOR_H
+        }
+        CaffeineMetabolism::Fast | CaffeineMetabolism::Normal | CaffeineMetabolism::Slow => {
+            SleepCaffeine::MINIMUM_CUTOFF_H
+        }
+    };
     let cutoff_h = SleepCaffeine::fr13_cutoff_h(dose_mg, metabolism, body_weight_kg, 0.25)
-        .unwrap_or(CAFFEINE_CUTOFF_FLOOR_H)
-        .max(CAFFEINE_CUTOFF_FLOOR_H);
+        .unwrap_or(floor_h)
+        .max(floor_h);
     #[allow(clippy::as_conversions, clippy::cast_possible_truncation)]
     let ms = (cutoff_h * 3_600_000.0).round() as i64;
     ms
 }
 
-/// Adds `CAFFEINE_OK` and `CAFFEINE_CUTOFF` overlays respecting the rolling 24 h cap.
+/// Floors `ts_ms` down to the nearest 15-minute slot boundary.
+const fn align_down_slot(ts_ms: i64) -> i64 {
+    ts_ms.div_euclid(SLOT_MS).saturating_mul(SLOT_MS)
+}
+
+/// Adds `CAFFEINE_OK` and `CAFFEINE_CUTOFF` overlays respecting `profile.use_caffeine`
+/// and the rolling 24 h cap.
 fn add_caffeine_overlays(
     input: &PostPassInput<'_>,
     core_sleeps: &[CoreSleepWindow],
     blocks: &mut Vec<ActionBlock>,
 ) {
+    if !input.profile.use_caffeine {
+        return;
+    }
     let cutoff_ms = caffeine_cutoff_ms(
         input.profile.caffeine_metabolism,
         input.profile.body_weight_kg,
@@ -286,7 +336,7 @@ fn add_caffeine_overlays(
     let mut placed_doses: Vec<(i64, f64)> = Vec::new();
 
     for window in core_sleeps {
-        let cutoff_at = window.start_ms.saturating_sub(cutoff_ms);
+        let cutoff_at = align_down_slot(window.start_ms.saturating_sub(cutoff_ms));
         if let Some(&first_slot) = input.slot_starts_ms.first()
             && cutoff_at >= first_slot
             && let Ok(cutoff_idx) = input.slot_starts_ms.binary_search(&cutoff_at)

@@ -80,6 +80,9 @@ pub fn select_quick_turnaround_winner(
 }
 
 /// Computes integrated misalignment total (rad·h) over the trip's checkpoints.
+///
+/// `HomeAnchor` plans are scored against target delta `0.0` (maintaining home phase);
+/// shift plans are scored against the shortest-path destination phase delta.
 #[must_use]
 pub fn integrated_misalignment_total(plan: &PlanResult, input: &SolverInput) -> f64 {
     if plan.checkpoints.is_empty() {
@@ -90,14 +93,36 @@ pub fn integrated_misalignment_total(plan: &PlanResult, input: &SolverInput) -> 
         .legs
         .last()
         .map_or(home_offset_min, |l| l.arr_tz_offset_min);
-    let target_delta = shortest_shift_delta_phi(home_offset_min, dest_offset_min);
+    let target_delta = if plan.strategy == Strategy::QuickTurnaroundAnchor {
+        0.0
+    } else {
+        shortest_shift_delta_phi(home_offset_min, dest_offset_min)
+    };
 
     let mut total = 0.0;
-    for cp in &plan.checkpoints {
+    let first_ts = plan.checkpoints.first().map_or(0, |c| c.timestamp_utc_ms);
+    let max_window_ms: i64 = 7 * 24 * 3_600_000;
+    for (idx, cp) in plan.checkpoints.iter().enumerate() {
+        if cp.timestamp_utc_ms.saturating_sub(first_ts) > max_window_ms {
+            break;
+        }
+        let dt_h = plan
+            .checkpoints
+            .get(idx.saturating_add(1))
+            .map_or(0.25, |next_cp| {
+                let diff_ms = next_cp.timestamp_utc_ms.saturating_sub(cp.timestamp_utc_ms);
+                if diff_ms > 0 {
+                    #[allow(clippy::as_conversions, clippy::cast_precision_loss)]
+                    let h = (diff_ms as f64) / 3_600_000.0;
+                    h.min(1.0)
+                } else {
+                    0.25
+                }
+            });
         let phi = cp.state.phase_rad();
         let err = wrapped_diff_rad(phi, target_delta).abs();
         let sleepiness = QUICK_TURNAROUND_LAMBDA * cp.state.s.clamp(0.0, 1.0);
-        total += (err + sleepiness) * 0.25;
+        total += (err + sleepiness) * dt_h;
     }
     total
 }

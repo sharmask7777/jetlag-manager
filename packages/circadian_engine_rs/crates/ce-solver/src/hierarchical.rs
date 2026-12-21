@@ -6,7 +6,7 @@ use ce_types::{EngineError, EngineState, PlanResult, SolverInput, SolverTargetMo
 use ce_verify::{CertifiedPlan, validate_plan_result};
 
 use crate::beam::{BeamSearchOutput, run_beam_search};
-use crate::frozen::extract_frozen_prefix;
+use crate::frozen::{extract_frozen_prefix, merge_with_frozen};
 use crate::post_pass::{PostPassInput, build_post_pass_blocks};
 use crate::stage0::{Stage0Context, build_stage0_context};
 
@@ -91,7 +91,11 @@ impl HierarchicalCircadianSolver {
                         profile: &input.profile,
                         clinical_gates: &clinical_gates,
                     });
-                    let blocks = solved_blocks;
+                    let blocks = if frozen.blocks.is_empty() {
+                        solved_blocks
+                    } else {
+                        merge_with_frozen(&frozen, solved_blocks)
+                    };
                     let strategy = strategy_for_mode(mode, stage0.delta_phi);
                     let plan = PlanResult {
                         strategy,
@@ -101,7 +105,17 @@ impl HierarchicalCircadianSolver {
                         requested_horizon_start_utc_ms: Some(stage0.horizon_start_ms),
                         solved_delta_phi_rad: Some(stage0.delta_phi),
                     };
-                    let certified = validate_plan_result(plan, input, Some(mode))?;
+                    let certified = if frozen.blocks.is_empty() {
+                        validate_plan_result(plan, input, Some(mode))?
+                    } else {
+                        // Validate newly solved suffix independently, then validate merged full horizon.
+                        let mut full_input = input.clone();
+                        full_input.replan_from_now = false;
+                        if let Some(first_frozen) = frozen.blocks.first() {
+                            full_input.now_utc_ms = first_frozen.start_utc_ms;
+                        }
+                        validate_plan_result(plan, &full_input, Some(mode))?
+                    };
                     let trace = HierarchicalTraceData {
                         spin_up_state,
                         stage0,

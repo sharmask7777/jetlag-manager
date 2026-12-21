@@ -246,12 +246,31 @@ fn scenario_11_multi_leg_layover_segments() {
 fn scenario_12_replan_with_prior_plan_preserves_frozen_prefix() {
     let input = one_way_lhr_jfk(2);
     let first = solve_trip(&input).expect("initial solve succeeds");
+    let replan_now = BASE_MS + 2 * DAY_MS;
     let mut replan = input;
     replan.replan_from_now = true;
-    replan.now_utc_ms = BASE_MS + 2 * DAY_MS;
+    replan.now_utc_ms = replan_now;
     replan.prior_plan = Some(first.stitched_plan.as_plan().clone());
     let second = solve_trip(&replan).expect("replan succeeds");
     assert!(!second.stitched_plan.as_plan().blocks.is_empty());
+    let expected_frozen: Vec<_> = first
+        .stitched_plan
+        .as_plan()
+        .blocks
+        .iter()
+        .filter(|b| b.end_utc_ms <= replan_now)
+        .collect();
+    assert!(
+        !expected_frozen.is_empty(),
+        "initial plan must contain blocks before replan_now"
+    );
+    let actual_blocks = &second.stitched_plan.as_plan().blocks;
+    for expected in &expected_frozen {
+        assert!(
+            actual_blocks.contains(expected),
+            "frozen block missing from replanned output: {expected:?}"
+        );
+    }
 }
 
 #[test]
@@ -260,4 +279,150 @@ fn scenario_13_integrated_misalignment_total_is_finite_and_non_negative() {
     let res = solve_trip(&input).expect("solve succeeds");
     let total = integrated_misalignment_total(res.stitched_plan.as_plan(), &input);
     assert!(total.is_finite() && total >= 0.0);
+}
+
+#[test]
+fn scenario_14_core_input_validation_rejects_invalid_args() {
+    use ce_core::jfk_oscillator::JfkOscillator;
+    use ce_core::melatonin_pk::MelatoninPk;
+    use ce_core::sleep_caffeine::SleepCaffeine;
+    use ce_types::EngineState;
+
+    assert!(JfkOscillator::advance_photoreceptor_exact(0.5, 500.0, -0.1).is_err());
+    assert!(JfkOscillator::advance_photoreceptor_exact(0.5, 500.0, f64::NAN).is_err());
+
+    let state = EngineState {
+        x: 1.0,
+        xc: 0.0,
+        n: 0.0,
+        s: 0.25,
+        caffeine_mg_l: 0.0,
+        sleep_inertia_w: 0.0,
+        melatonin_h1: 0.0,
+        melatonin_h2: 0.0,
+        melatonin_h3: 0.0,
+        phase_sigma_h: 0.0,
+    };
+    let mel = MelatoninPk;
+    assert!(mel.step(&state, 0.25, f64::NAN, 0.0).is_err());
+    let mut bad_state = state;
+    bad_state.melatonin_h1 = -1.0;
+    assert!(mel.step(&bad_state, 0.25, 0.0, 0.0).is_err());
+
+    assert!(SleepCaffeine::advance_s_modulated(0.5, true, 0.25, 0.0, 0.0, f64::NAN).is_err());
+}
+
+#[test]
+fn scenario_15_home_anchor_scored_against_zero_delta() {
+    use ce_types::{EngineState, PlanResult, StateCheckpoint};
+
+    let input = one_way_lhr_jfk(1);
+    let home_aligned_state = EngineState {
+        x: 1.0,
+        xc: 0.0,
+        n: 0.0,
+        s: 0.0,
+        caffeine_mg_l: 0.0,
+        sleep_inertia_w: 0.0,
+        melatonin_h1: 0.0,
+        melatonin_h2: 0.0,
+        melatonin_h3: 0.0,
+        phase_sigma_h: 0.0,
+    };
+    let plan = PlanResult {
+        strategy: Strategy::QuickTurnaroundAnchor,
+        blocks: Vec::new(),
+        checkpoints: vec![StateCheckpoint {
+            timestamp_utc_ms: BASE_MS,
+            state: home_aligned_state,
+            predicted_cbtmin_ms: 0,
+        }],
+        clinical_warnings: Vec::new(),
+        requested_horizon_start_utc_ms: Some(BASE_MS),
+        solved_delta_phi_rad: Some(0.0),
+    };
+    let total = integrated_misalignment_total(&plan, &input);
+    assert!(
+        total.abs() < 1e-9,
+        "HomeAnchor plan aligned to phase 0 must have ~0 misalignment, got {total}"
+    );
+}
+
+#[test]
+fn scenario_16_segment_0_includes_initial_checkpoint() {
+    let input = one_way_lhr_jfk(1);
+    let res = solve_trip(&input).expect("solve succeeds");
+    let first_cp = res
+        .stitched_plan
+        .as_plan()
+        .checkpoints
+        .first()
+        .expect("has checkpoints");
+    let seg0_first_cp = res.segments[0].plan.checkpoints.first().expect("seg0 cps");
+    assert_eq!(seg0_first_cp.timestamp_utc_ms, first_cp.timestamp_utc_ms);
+}
+
+#[test]
+fn scenario_17_use_caffeine_false_emits_no_caffeine_overlays() {
+    let mut input = one_way_lhr_jfk(1);
+    input.profile.use_caffeine = false;
+    let res = solve_trip(&input).expect("use_caffeine=false solve must succeed");
+    let has_caf = res.stitched_plan.as_plan().blocks.iter().any(|b| {
+        b.action_type == ActionType::CaffeineOk || b.action_type == ActionType::CaffeineCutoff
+    });
+    assert!(
+        !has_caf,
+        "use_caffeine=false must not emit caffeine overlays"
+    );
+}
+
+#[test]
+fn scenario_18_general_caffeine_cutoff_floor_is_6h_not_12h() {
+    let normal_cutoff_ms = caffeine_cutoff_ms(CaffeineMetabolism::Normal, 70.0);
+    let inhibited_cutoff_ms = caffeine_cutoff_ms(CaffeineMetabolism::Cyp1a2Inhibited, 70.0);
+    assert!(
+        normal_cutoff_ms >= 6 * HOUR_MS,
+        "Normal cutoff must be >= 6h, got {normal_cutoff_ms}"
+    );
+    assert!(
+        normal_cutoff_ms < 12 * HOUR_MS,
+        "Normal cutoff should not be forced to 12h, got {normal_cutoff_ms}"
+    );
+    assert!(
+        inhibited_cutoff_ms >= 12 * HOUR_MS,
+        "Cyp1a2Inhibited cutoff must be >= 12h, got {inhibited_cutoff_ms}"
+    );
+}
+
+#[test]
+fn scenario_19_blind_profile_emits_no_seek_light() {
+    let mut input = one_way_lhr_jfk(1);
+    input.profile.clinical_screen.light_perception = false;
+    let res = solve_trip(&input).expect("blind profile solve must succeed");
+    let has_seek_light = res
+        .stitched_plan
+        .as_plan()
+        .blocks
+        .iter()
+        .any(|b| b.action_type == ActionType::SeekLight);
+    assert!(
+        !has_seek_light,
+        "light_perception=false must not emit SeekLight"
+    );
+}
+
+#[test]
+fn scenario_20_retinal_disease_caps_seek_light_lux_at_500() {
+    let mut input = one_way_lhr_jfk(1);
+    input.profile.clinical_screen.retinal_disease = true;
+    let res = solve_trip(&input).expect("retinal disease solve must succeed");
+    for block in &res.stitched_plan.as_plan().blocks {
+        if block.action_type == ActionType::SeekLight {
+            let max_lux = block.target_lux_max.unwrap_or(0);
+            assert!(
+                max_lux <= 500,
+                "SeekLight max_lux must be <= 500 for retinal disease, got {max_lux}"
+            );
+        }
+    }
 }

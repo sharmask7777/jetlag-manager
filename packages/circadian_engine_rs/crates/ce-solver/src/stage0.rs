@@ -107,7 +107,12 @@ pub fn compute_horizon(input: &SolverInput) -> Result<HorizonBounds, EngineError
 
     let departure_ms = first_leg.dep_utc_ms;
     let arrival_ms = last_leg.arr_utc_ms;
-    let pre_travel_ms = i64::from(input.pre_travel_days)
+    let pre_days = if input.profile.use_pre_travel {
+        i64::from(input.pre_travel_days)
+    } else {
+        0
+    };
+    let pre_travel_ms = pre_days
         .checked_mul(DAY_MS)
         .ok_or(EngineError::InvalidArgument)?;
     let raw_start = floor_to_slot(departure_ms.saturating_sub(pre_travel_ms));
@@ -132,6 +137,16 @@ pub fn compute_horizon(input: &SolverInput) -> Result<HorizonBounds, EngineError
 ///
 /// Returns [`EngineError::InvalidArgument`] if `input` has no legs, invalid sleep window,
 /// or missing airport coordinates.
+/// Computes the aligned phase-shift start timestamp respecting `use_pre_travel`.
+fn compute_shift_start_ms(input: &SolverInput, departure_ms: i64) -> i64 {
+    let pre_days = if input.profile.use_pre_travel {
+        i64::from(input.pre_travel_days)
+    } else {
+        0
+    };
+    floor_to_slot(departure_ms.saturating_sub(pre_days.saturating_mul(DAY_MS)))
+}
+
 /// Computes the Stage 0 target phase shift `delta_phi` in radians.
 fn compute_stage0_delta_phi(
     mode: SolverTargetMode,
@@ -184,6 +199,7 @@ pub fn build_stage0_context(
     let mut sleep_opportunities = Vec::new();
     let mut business_hours_exclusion = Vec::new();
 
+    let shift_start_ms = compute_shift_start_ms(input, bounds.departure_ms);
     let mut cur_ms = bounds.horizon_start_ms;
     while cur_ms < bounds.horizon_end_ms {
         let mid_ms = cur_ms.saturating_add(SLOT_MS / 2);
@@ -192,7 +208,7 @@ pub fn build_stage0_context(
         let elev = solar_elevation_deg(lat, lon, mid_ms)?;
         let phi_target =
             target_phase_for_slot(cur_ms, bounds, delta_phi, mode, turnaround.as_ref());
-        let delta_h_verify = verify_delta_h_at(cur_ms, bounds, delta_phi, mode);
+        let delta_h_verify = verify_delta_h_at(cur_ms, shift_start_ms, bounds, delta_phi, mode);
         let in_sleep_opp = is_in_sleep_opportunity(
             mid_ms,
             home_offset_min,
@@ -200,7 +216,7 @@ pub fn build_stage0_context(
             sleep_budget.target_sleep_min,
             delta_h_verify,
         );
-        let biz_excl = is_business_hours_excluded(mid_ms, mode, turnaround.as_ref(), input);
+        let biz_excl = is_business_hours_excluded(mid_ms, mode, turnaround.as_ref());
 
         slot_starts_ms.push(cur_ms);
         masks.push(mask);
@@ -278,6 +294,7 @@ fn target_phase_for_slot(
 /// Computes the target phase shift in hours at `slot_ms` matching `ce-verify`.
 fn verify_delta_h_at(
     slot_ms: i64,
+    shift_start_ms: i64,
     bounds: HorizonBounds,
     delta_phi: f64,
     mode: SolverTargetMode,
@@ -292,8 +309,7 @@ fn verify_delta_h_at(
     if slot_ms >= bounds.ramp_end_ms {
         return delta_h;
     }
-    let allowed_pre =
-        cumulative_allowed_shift_h(slot_ms, bounds.horizon_start_ms, bounds.departure_ms);
+    let allowed_pre = cumulative_allowed_shift_h(slot_ms, shift_start_ms, bounds.departure_ms);
     let post_days = if slot_ms <= bounds.departure_ms {
         0.0
     } else {
@@ -356,7 +372,6 @@ fn is_business_hours_excluded(
     mid_ms: i64,
     mode: SolverTargetMode,
     turnaround: Option<&TurnaroundShape>,
-    input: &SolverInput,
 ) -> bool {
     if mode != SolverTargetMode::HomeAnchor {
         return false;
@@ -367,7 +382,7 @@ fn is_business_hours_excluded(
     if mid_ms < shape.final_arrival_ms || mid_ms >= shape.return_departure_ms {
         return false;
     }
-    let dest_offset_min = input.legs.first().map_or(0, |l| l.arr_tz_offset_min);
+    let dest_offset_min = shape.destination_offset_min;
     let local_ms = mid_ms.saturating_add(i64::from(dest_offset_min).saturating_mul(60_000));
     let local_min = i32::try_from(local_ms.div_euclid(60_000).rem_euclid(1440)).unwrap_or(0);
     (BUSINESS_START_MIN..BUSINESS_END_MIN).contains(&local_min)

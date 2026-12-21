@@ -318,6 +318,8 @@ impl SleepCaffeine {
             || !osc_x.is_finite()
             || !caffeine_mg_l.is_finite()
             || caffeine_mg_l < 0.0
+            || !caffeine_thresh_mg_l.is_finite()
+            || caffeine_thresh_mg_l < 0.0
         {
             return Err(EngineError::InvalidArgument);
         }

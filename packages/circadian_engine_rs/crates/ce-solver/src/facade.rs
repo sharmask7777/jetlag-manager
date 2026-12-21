@@ -121,6 +121,30 @@ fn solve_whole_trip_with_trace(
     solver.solve_with_trace(input, None, false)
 }
 
+/// Computes monotonic segment boundary timestamps covering `[horizon_start_ms, horizon_end_ms]`.
+fn compute_segment_boundaries(
+    trip_segments: &[TripSegment],
+    primaries: &[&ActionBlock],
+    horizon_start_ms: i64,
+    horizon_end_ms: i64,
+) -> Vec<i64> {
+    let mut boundaries = Vec::with_capacity(trip_segments.len().saturating_add(1));
+    boundaries.push(horizon_start_ms);
+    let mut prev_boundary = horizon_start_ms;
+    for seg in trip_segments.iter().skip(1) {
+        let floored = floor_to_slot(seg.first_departure_ms());
+        let snapped = primaries
+            .iter()
+            .find(|b| b.start_utc_ms >= floored && b.start_utc_ms >= prev_boundary)
+            .map_or(floored, |b| b.start_utc_ms);
+        let bounded = snapped.clamp(prev_boundary, horizon_end_ms);
+        boundaries.push(bounded);
+        prev_boundary = bounded;
+    }
+    boundaries.push(horizon_end_ms);
+    boundaries
+}
+
 /// Slices `whole` (`&CertifiedPlan`) into per-segment [`SegmentPlan`]s.
 fn slice_segments(
     input: &SolverInput,
@@ -140,18 +164,8 @@ fn slice_segments(
 
     let horizon_start_ms = primaries.first().map_or(0, |b| b.start_utc_ms);
     let horizon_end_ms = primaries.last().map_or(horizon_start_ms, |b| b.end_utc_ms);
-
-    let mut boundaries = Vec::with_capacity(trip_segments.len().saturating_add(1));
-    boundaries.push(horizon_start_ms);
-    for seg in trip_segments.iter().skip(1) {
-        let floored = floor_to_slot(seg.first_departure_ms());
-        let snapped = primaries
-            .iter()
-            .min_by_key(|b| b.start_utc_ms.saturating_sub(floored).abs())
-            .map_or(floored, |b| b.start_utc_ms);
-        boundaries.push(snapped.clamp(horizon_start_ms, horizon_end_ms));
-    }
-    boundaries.push(horizon_end_ms);
+    let boundaries =
+        compute_segment_boundaries(&trip_segments, &primaries, horizon_start_ms, horizon_end_ms);
 
     let mut segments = Vec::with_capacity(trip_segments.len());
     for (idx, seg) in trip_segments.into_iter().enumerate() {
@@ -170,7 +184,14 @@ fn slice_segments(
         let checkpoints: Vec<StateCheckpoint> = plan_ref
             .checkpoints
             .iter()
-            .filter(|cp| cp.timestamp_utc_ms > seg_start && cp.timestamp_utc_ms <= seg_end)
+            .filter(|cp| {
+                let ge_start = if idx == 0 {
+                    cp.timestamp_utc_ms >= seg_start
+                } else {
+                    cp.timestamp_utc_ms > seg_start
+                };
+                ge_start && cp.timestamp_utc_ms <= seg_end
+            })
             .cloned()
             .collect();
 

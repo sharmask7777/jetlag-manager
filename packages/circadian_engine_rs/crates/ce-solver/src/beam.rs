@@ -6,6 +6,7 @@ use ce_core::clinical_gates::ClinicalGateResult;
 use ce_core::context_mask::ContextMask;
 use ce_core::jfk_oscillator::JfkOscillator;
 use ce_core::melatonin_pk::MelatoninPk;
+use ce_core::phase_estimator::estimate_tau_c;
 use ce_core::sleep_caffeine::SleepCaffeine;
 use ce_types::{ActionType, ContextEnv, EngineError, EngineState, SolverInput, StateCheckpoint};
 
@@ -120,7 +121,8 @@ pub fn run_beam_search(
         slot_costs: Vec::with_capacity(slot_count),
     }];
 
-    let osc = JfkOscillator::new(24.2)?;
+    let tau_c = estimate_tau_c(&input.profile);
+    let osc = JfkOscillator::new(tau_c)?;
     let mel = MelatoninPk;
     let home_offset_min = input.legs.first().map_or(0, |l| l.dep_tz_offset_min);
 
@@ -187,9 +189,10 @@ fn step_beam_slot(
         .copied()
         .unwrap_or(false);
 
+    let candidates =
+        allowed_actions_for_slot(env, solar_elev, biz_excl, in_sleep_opp, clinical_gates);
     let mut next_beam = Vec::new();
     for node in beam {
-        let candidates = allowed_actions_for_slot(env, solar_elev, biz_excl, in_sleep_opp);
         for &action in &candidates {
             if let Some(child) = expand_node(
                 node,
@@ -216,12 +219,13 @@ fn step_beam_slot(
     Ok(next_beam)
 }
 
-/// Returns the allowed primary [`ActionType`]s for a slot.
+/// Returns the allowed primary [`ActionType`]s for a slot, respecting `clinical_gates`.
 fn allowed_actions_for_slot(
     env: ContextEnv,
     solar_elev: f64,
     biz_excl: bool,
     in_sleep_opp: bool,
+    clinical_gates: &ClinicalGateResult,
 ) -> Vec<ActionType> {
     let Ok(bounds) = ContextMask::lux_bounds(env, solar_elev) else {
         return vec![ActionType::Neutral];
@@ -233,13 +237,76 @@ fn allowed_actions_for_slot(
     {
         actions.push(ActionType::Sleep);
     }
-    if bounds.max_lux > 100.0 {
+    if clinical_gates.photic_entrainment_enabled && bounds.max_lux > 100.0 {
         actions.push(ActionType::SeekLight);
     }
     if bounds.min_lux < 100.0 {
         actions.push(ActionType::AvoidLight);
     }
     actions
+}
+
+/// Returns `true` if `state` is in the bipolar phase-advance zone (`h_until_cbt >= 18.0`).
+fn is_in_bipolar_advance_zone(state: &EngineState) -> bool {
+    let two_pi = 2.0 * core::f64::consts::PI;
+    let phase_rad = state.phase_rad();
+    if !phase_rad.is_finite() {
+        return true;
+    }
+    let shifted = (phase_rad - core::f64::consts::PI).rem_euclid(two_pi);
+    shifted * 24.0 / two_pi >= 18.0
+}
+
+/// Returns the gated illuminance for `action` if permitted by `clinical_gates`.
+fn gated_lux_for_action(
+    node: &BeamNode,
+    action: ActionType,
+    solar_elev: f64,
+    clinical_gates: &ClinicalGateResult,
+) -> Option<f64> {
+    if action == ActionType::SeekLight {
+        if !clinical_gates.photic_entrainment_enabled {
+            return None;
+        }
+        if !clinical_gates.allow_phase_advance_light && is_in_bipolar_advance_zone(&node.state) {
+            return None;
+        }
+        return Some(lux_for_action(action, solar_elev).min(clinical_gates.max_prescribed_lux));
+    }
+    Some(lux_for_action(action, solar_elev))
+}
+
+/// Computes the step objective cost including amplitude soft barrier and switch penalty.
+fn compute_step_cost(
+    node: &BeamNode,
+    action: ActionType,
+    next_state: &EngineState,
+    target_phi: f64,
+    in_sleep_opp: bool,
+    input: &SolverInput,
+) -> Option<f64> {
+    let phase_err = wrapped_diff_rad(next_state.phase_rad(), target_phi);
+    let r = ce_math::sqrt(next_state.x * next_state.x + next_state.xc * next_state.xc);
+    let amp_barrier = if r < 0.6 {
+        let deficit = 0.6 - r;
+        input.weights.amplitude * deficit * deficit
+    } else {
+        0.0
+    };
+    let sleep_penalty = if (action == ActionType::Sleep) == in_sleep_opp {
+        0.0
+    } else {
+        2.0
+    };
+    let switch_penalty = match node.actions.last().copied() {
+        Some(prev) if prev != action => input.weights.switch_penalty,
+        _ => 0.0,
+    };
+    let step_cost = input.weights.phase * (phase_err * phase_err)
+        + input.weights.sleep_debt * sleep_penalty
+        + amp_barrier
+        + switch_penalty;
+    step_cost.is_finite().then_some(step_cost)
 }
 
 /// Expands one [`BeamNode`] by one 15-minute slot under `action`.
@@ -256,7 +323,7 @@ fn expand_node(
     clinical_gates: &ClinicalGateResult,
     input: &SolverInput,
 ) -> Option<BeamNode> {
-    let lux = lux_for_action(action, solar_elev);
+    let lux = gated_lux_for_action(node, action, solar_elev, clinical_gates)?;
     let is_asleep = action == ActionType::Sleep;
     let light_drive = JfkOscillator::light_drive(&node.state, lux).ok()?;
 
@@ -284,16 +351,7 @@ fn expand_node(
         melatonin_h3: mel_next.melatonin_h3,
         phase_sigma_h: node.state.phase_sigma_h,
     };
-
-    let phi = next_state.phase_rad();
-    let phase_err = wrapped_diff_rad(phi, target_phi);
-    let sleep_penalty = if is_asleep == in_sleep_opp { 0.0 } else { 2.0 };
-    let step_cost =
-        input.weights.phase * (phase_err * phase_err) + input.weights.sleep_debt * sleep_penalty;
-    if !step_cost.is_finite() {
-        return None;
-    }
-
+    let step_cost = compute_step_cost(node, action, &next_state, target_phi, in_sleep_opp, input)?;
     let total_cost = node.cost + step_cost;
     let mut actions = node.actions.clone();
     actions.push(action);
@@ -307,8 +365,6 @@ fn expand_node(
     });
     let mut slot_costs = node.slot_costs.clone();
     slot_costs.push(total_cost);
-
-    let _ = clinical_gates;
 
     Some(BeamNode {
         cost: total_cost,

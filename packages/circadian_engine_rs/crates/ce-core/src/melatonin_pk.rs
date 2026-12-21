@@ -113,6 +113,13 @@ impl MelatoninPk {
             || !dt_h.is_finite()
             || dt_h < 0.0
             || dt_h > 0.25
+            || !light_drive.is_finite()
+            || !state.melatonin_h1.is_finite()
+            || state.melatonin_h1 < 0.0
+            || !state.melatonin_h2.is_finite()
+            || state.melatonin_h2 < 0.0
+            || !state.melatonin_h3.is_finite()
+            || state.melatonin_h3 < 0.0
         {
             return Err(EngineError::InvalidArgument);
         }
