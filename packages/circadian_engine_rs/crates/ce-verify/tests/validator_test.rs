@@ -141,11 +141,15 @@ fn valid_plan(input: &SolverInput) -> PlanResult {
             phase_sigma_h: 0.5,
         },
     };
+    let expected_delta = ce_core::trip_segments::shortest_shift_delta_phi(
+        input.legs[0].dep_tz_offset_min,
+        input.legs[input.legs.len() - 1].arr_tz_offset_min,
+    );
     PlanResult::new(
         blocks,
         vec![cp],
         Strategy::ShiftAdvance,
-        Some(1.0),
+        Some(expected_delta),
         Vec::new(),
     )
     .expect("valid plan")
@@ -306,5 +310,130 @@ fn warning_codes_parity_matches_clinical_gates_and_guard() {
             "MELATONIN_CONTRAINDICATED",
             "AGE_60_PLUS_CAUTION",
         ]
+    );
+}
+
+#[test]
+fn validator_rejects_empty_checkpoints_and_non_finite_state() {
+    let input = base_input(base_profile());
+    let mut empty_cp_plan = valid_plan(&input);
+    empty_cp_plan.checkpoints.clear();
+    assert!(
+        validate_plan_result(empty_cp_plan, &input, None).is_err(),
+        "empty checkpoints must be rejected for non-empty horizon"
+    );
+
+    let mut nan_n_plan = valid_plan(&input);
+    nan_n_plan.checkpoints[0].state.n = f64::NAN;
+    assert!(
+        validate_plan_result(nan_n_plan, &input, None).is_err(),
+        "non-finite checkpoint state.n must be rejected"
+    );
+}
+
+#[test]
+fn validator_rejects_forged_solved_delta_phi_rad() {
+    let input = base_input(base_profile());
+    let mut forged = valid_plan(&input);
+    forged.solved_delta_phi_rad = Some(99.0);
+    assert!(
+        validate_plan_result(forged, &input, None).is_err(),
+        "forged solved_delta_phi_rad must be rejected"
+    );
+}
+
+#[test]
+fn validator_rejects_melatonin_in_forbidden_context() {
+    let input = base_input(base_profile());
+    let mut plan = valid_plan(&input);
+    let transit_block = plan
+        .blocks
+        .iter()
+        .find(|b| {
+            b.context_env == ContextEnv::AirportTransit
+                || b.context_env == ContextEnv::TakeoffLanding
+        })
+        .cloned()
+        .expect("plan has transit/takeoff-landing slot");
+    let mut mel = ActionBlock::new(
+        transit_block.start_utc_ms,
+        transit_block.start_utc_ms,
+        ActionType::Melatonin,
+        transit_block.context_env,
+        "melatonin".to_owned(),
+    )
+    .expect("mel block");
+    mel.priority = 2;
+    mel.dose_mg_min = Some(3.0);
+    mel.dose_mg_max = Some(3.0);
+    plan.blocks.push(mel);
+    assert!(
+        validate_plan_result(plan, &input, None).is_err(),
+        "melatonin in forbidden context must be rejected"
+    );
+}
+
+#[test]
+fn validator_rejects_unaligned_overlay_end() {
+    let input = base_input(base_profile());
+    let mut plan = valid_plan(&input);
+    let start = plan.blocks[0].start_utc_ms;
+    let env = plan.blocks[0].context_env;
+    let mut caf = ActionBlock::new(
+        start,
+        start + 123_456,
+        ActionType::CaffeineOk,
+        env,
+        "caffeine_ok".to_owned(),
+    )
+    .expect("caf block");
+    caf.priority = 2;
+    caf.dose_mg_min = Some(50.0);
+    caf.dose_mg_max = Some(50.0);
+    plan.blocks.push(caf);
+    assert!(
+        validate_plan_result(plan, &input, None).is_err(),
+        "overlay with non-slot-aligned end_utc_ms must be rejected"
+    );
+}
+
+#[test]
+fn validator_rejects_use_caffeine_false_with_caffeine_block() {
+    let mut profile = base_profile();
+    profile.use_caffeine = false;
+    let input = base_input(profile);
+    let mut plan = valid_plan(&input);
+    let start = plan.blocks[0].start_utc_ms;
+    let env = plan.blocks[0].context_env;
+    let mut caf = ActionBlock::new(
+        start,
+        start + SLOT_MS,
+        ActionType::CaffeineOk,
+        env,
+        "caffeine_ok".to_owned(),
+    )
+    .expect("caf block");
+    caf.priority = 2;
+    caf.dose_mg_min = Some(50.0);
+    caf.dose_mg_max = Some(50.0);
+    plan.blocks.push(caf);
+    assert!(
+        validate_plan_result(plan, &input, None).is_err(),
+        "CaffeineOk must be rejected when use_caffeine=false"
+    );
+}
+
+#[test]
+fn validator_rejects_seek_light_exceeding_ocular_lux_cap() {
+    let mut profile = base_profile();
+    profile.clinical_screen.retinal_disease = true;
+    let input = base_input(profile);
+    let mut plan = valid_plan(&input);
+    plan.blocks[0].action_type = ActionType::SeekLight;
+    plan.blocks[0].target_lux_min = Some(100);
+    plan.blocks[0].target_lux_max = Some(2500);
+    assert!(
+        validate_plan_result(plan, &input, None).is_err(),
+        "SeekLight > 500 lux must be rejected for retinal disease"
     );
 }
