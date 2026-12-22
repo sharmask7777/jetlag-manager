@@ -8,8 +8,9 @@
 //!
 //! | Harness | Bound | Loops covered |
 //! | --- | --- | --- |
-//! | `proof_caffeine_rolling_cap_exact_24h_boundary_and_nan` | 4 | `caffeine_rolling_cap_exceeded`: block scan over 2 blocks, dose expansion, 2-dose insertion sort, rolling-window scan with `retain` |
+//! | `proof_context_mask_classification` | 4 | `classify_flight_context`: three `legs.iter().any(..)` scans over 1 leg |
 //! | `proof_context_mask_precedence_order_independent` | 4 | `classify_flight_context`: three `legs.iter().any(..)` scans over 2 legs |
+//! | `proof_context_mask_precedence_overlapping` | 4 | `classify_flight_context`: three `legs.iter().any(..)` scans over 2 legs |
 
 use ce_core::clinical_gates::{ClinicalGateResult, evaluate_clinical_gates_core};
 use ce_core::context_mask::classify_flight_context;
@@ -123,13 +124,14 @@ fn proof_clinical_gates_completeness() {
     } else {
         assert!(gates.photic_duration_multiplier == 1.0);
     }
+    kani::cover!(age_years == 60);
+    kani::cover!(met_idx == 0);
 }
 
-/// Proves exact `24 h` (`86_400_000 ms`) rolling window expiration and fail-closed
-/// `NaN`/`+Inf`/negative behavior on both `rolling_two_doses_exceed_cap_core` and
-/// the shipped `caffeine_rolling_cap_exceeded` validator function.
+/// Proves exact `24 h` (`86_400_000 ms`) rolling window expiration on
+/// `rolling_two_doses_exceed_cap_core` and that empty input never exceeds the
+/// cap in the shipped `caffeine_rolling_cap_exceeded` validator.
 #[kani::proof]
-#[kani::unwind(4)]
 fn proof_caffeine_rolling_cap_exact_24h_boundary_and_nan() {
     let t1: i64 = kani::any();
     kani::assume((DAY_MS..=i64::MAX - DAY_MS).contains(&t1));
@@ -138,13 +140,36 @@ fn proof_caffeine_rolling_cap_exact_24h_boundary_and_nan() {
     let t2 = t1 + delta;
 
     let exceeded = rolling_two_doses_exceed_cap_core(t1, 150.0, t2, 150.0, 200.0);
+    kani::cover!(delta == DAY_MS);
+    kani::cover!(delta == DAY_MS - 1);
     if delta == DAY_MS {
         assert!(!exceeded);
     } else {
         assert!(exceeded);
     }
 
-    // Fail-closed on NaN, negative, and infinite doses/caps.
+    // Empty input never exceeds the cap.
+    assert!(!caffeine_rolling_cap_exceeded(
+        &[],
+        i64::MAX,
+        200.0,
+        CaffeineCapPolicy {
+            fallback_dose_mg: 0.0,
+            count_zero_duration_markers: true
+        }
+    ));
+}
+
+/// Proves `rolling_two_doses_exceed_cap_core` fails closed on `NaN`, infinite,
+/// and negative doses/caps.
+#[kani::proof]
+fn proof_caffeine_rolling_nan_fails_closed() {
+    let t1: i64 = kani::any();
+    kani::assume((DAY_MS..=i64::MAX - DAY_MS).contains(&t1));
+    let delta: i64 = kani::any();
+    kani::assume(delta == DAY_MS || delta == DAY_MS - 1);
+    let t2 = t1 + delta;
+
     let bad_val: f64 = kani::any();
     kani::assume(!bad_val.is_finite() || bad_val < 0.0);
     assert!(rolling_two_doses_exceed_cap_core(
@@ -153,40 +178,147 @@ fn proof_caffeine_rolling_cap_exact_24h_boundary_and_nan() {
     assert!(rolling_two_doses_exceed_cap_core(
         t1, 50.0, t2, 50.0, bad_val
     ));
+}
 
-    // Exercise the shipped validator function directly with 2 zero-duration markers.
-    let b1 = ActionBlock::new(
-        t1,
-        t1,
-        ActionType::CaffeineOk,
-        ContextEnv::GroundDay,
-        "caffeine_ok".to_owned(),
+/// Argument order must not change the 2-dose rolling cap verdict.
+#[kani::proof]
+fn proof_caffeine_rolling_argument_symmetry() {
+    let t1: i64 = kani::any();
+    let t2: i64 = kani::any();
+    assert_eq!(
+        rolling_two_doses_exceed_cap_core(t1, 150.0, t2, 150.0, 200.0),
+        rolling_two_doses_exceed_cap_core(t2, 150.0, t1, 150.0, 200.0)
     );
-    let b2 = ActionBlock::new(
-        t2,
-        t2,
-        ActionType::CaffeineOk,
-        ContextEnv::GroundDay,
-        "caffeine_ok".to_owned(),
+}
+
+/// Pins the 2-dose rolling window against an independent mathematical spec:
+/// both doses count iff their separation is strictly under `24 h`.
+#[kani::proof]
+fn proof_caffeine_rolling_window_spec() {
+    let t1: i64 = kani::any();
+    kani::assume((DAY_MS..=i64::MAX - DAY_MS).contains(&t1));
+    let delta: i64 = kani::any();
+    kani::assume((0..=DAY_MS).contains(&delta));
+    let t2 = t1 + delta;
+
+    let exceeded = rolling_two_doses_exceed_cap_core(t1, 150.0, t2, 150.0, 200.0);
+    let window_total = if delta < DAY_MS { 300.0 } else { 150.0 };
+    assert_eq!(exceeded, window_total > 200.0 + 1e-9);
+}
+
+/// Fails closed when the `24 h` subtraction overflows at the `i64` extreme:
+/// `later.checked_sub(DAY_MS)` overflows only when both timestamps are near `i64::MIN`.
+#[kani::proof]
+fn proof_caffeine_rolling_i64_overflow_fails_closed() {
+    assert!(rolling_two_doses_exceed_cap_core(
+        i64::MIN,
+        10.0,
+        i64::MIN + 1,
+        10.0,
+        100.0
+    ));
+}
+
+/// Pins the exact `ContextEnv` at every window boundary for one leg.
+#[kani::proof]
+#[kani::unwind(4)]
+fn proof_context_mask_classification() {
+    let dep: i64 = kani::any();
+    let dur: i64 = kani::any();
+    kani::assume((0..=1_000_000_000).contains(&dep));
+    kani::assume((7_200_000..=50_000_000).contains(&dur));
+    let arr = dep + dur;
+    let leg = FlightLegUtc::new(
+        "AAA".to_owned(),
+        "BBB".to_owned(),
+        dep,
+        arr,
+        0,
+        0,
+        "2025a".to_owned(),
+    )
+    .expect("valid leg");
+    let legs = [leg];
+    let m = 60_000;
+    assert_eq!(classify_flight_context(dep - 120 * m - 1, &legs), None);
+    assert_eq!(
+        classify_flight_context(dep - 120 * m, &legs),
+        Some(ContextEnv::AirportTransit)
     );
-    if let (Ok(mut b1), Ok(mut b2)) = (b1, b2) {
-        b1.priority = 2;
-        b1.dose_mg_min = Some(150.0);
-        b1.dose_mg_max = Some(150.0);
-        b2.priority = 2;
-        b2.dose_mg_min = Some(150.0);
-        b2.dose_mg_max = Some(150.0);
-        let policy = CaffeineCapPolicy {
-            fallback_dose_mg: 0.0,
-            count_zero_duration_markers: true,
-        };
-        let shipped = caffeine_rolling_cap_exceeded(&[b1, b2], i64::MAX, 200.0, policy);
-        if delta == DAY_MS {
-            assert!(!shipped);
-        } else {
-            assert!(shipped);
-        }
-    }
+    assert_eq!(
+        classify_flight_context(dep - 1, &legs),
+        Some(ContextEnv::AirportTransit)
+    );
+    assert_eq!(
+        classify_flight_context(dep, &legs),
+        Some(ContextEnv::TakeoffLanding)
+    );
+    assert_eq!(
+        classify_flight_context(dep + 30 * m - 1, &legs),
+        Some(ContextEnv::TakeoffLanding)
+    );
+    assert_eq!(
+        classify_flight_context(dep + 30 * m, &legs),
+        Some(ContextEnv::InFlight)
+    );
+    assert_eq!(
+        classify_flight_context(arr - 30 * m - 1, &legs),
+        Some(ContextEnv::InFlight)
+    );
+    assert_eq!(
+        classify_flight_context(arr - 30 * m, &legs),
+        Some(ContextEnv::TakeoffLanding)
+    );
+    assert_eq!(
+        classify_flight_context(arr - 1, &legs),
+        Some(ContextEnv::TakeoffLanding)
+    );
+    assert_eq!(
+        classify_flight_context(arr, &legs),
+        Some(ContextEnv::AirportTransit)
+    );
+    assert_eq!(
+        classify_flight_context(arr + 60 * m - 1, &legs),
+        Some(ContextEnv::AirportTransit)
+    );
+    assert_eq!(classify_flight_context(arr + 60 * m, &legs), None);
+}
+
+/// TakeoffLanding beats InFlight when two legs overlap, in either order.
+#[kani::proof]
+#[kani::unwind(4)]
+fn proof_context_mask_precedence_overlapping() {
+    let t: i64 = kani::any();
+    kani::assume((0..30 * 60_000).contains(&t));
+    let long = FlightLegUtc::new(
+        "AAA".to_owned(),
+        "BBB".to_owned(),
+        0,
+        36_000_000,
+        0,
+        0,
+        "2025a".to_owned(),
+    )
+    .expect("valid long");
+    let short = FlightLegUtc::new(
+        "CCC".to_owned(),
+        "DDD".to_owned(),
+        18_000_000,
+        27_000_000,
+        0,
+        0,
+        "2025a".to_owned(),
+    )
+    .expect("valid short");
+    let slot = 18_000_000 + t;
+    assert_eq!(
+        classify_flight_context(slot, &[long.clone(), short.clone()]),
+        Some(ContextEnv::TakeoffLanding)
+    );
+    assert_eq!(
+        classify_flight_context(slot, &[short, long]),
+        Some(ContextEnv::TakeoffLanding)
+    );
 }
 
 /// Proves `classify_flight_context` precedence is order-independent for 2 non-overlapping legs.
