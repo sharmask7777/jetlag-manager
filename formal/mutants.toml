@@ -6,6 +6,9 @@
 #
 # Paths are relative to the lusca/ repo root; scripts/kani_mutants.py runs
 # `cargo kani` with cwd packages/circadian_engine_rs.
+#
+# Coverage: 14 mutants over 7 of the 14 Kani harnesses. The spec's per-harness
+# criterion (every harness kills >= 2 mutants) is not yet met - roadmap.
 # Validate offline with: python3 scripts/kani_mutants.py --dry-run
 
 [[mutant]]

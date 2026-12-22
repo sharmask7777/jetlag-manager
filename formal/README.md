@@ -12,8 +12,8 @@ path.
 
 **Authoritative status:** [`VERIFICATION.md`](VERIFICATION.md), generated from
 [`verification-ledger.toml`](verification-ledger.toml) by
-`scripts/check_verification_ledger.py`. Of the 130 shipped functions it
-classifies, 106 are `uncovered`, 16 `partial`, 6 `proven_shipped`, 2
+`scripts/check_verification_ledger.py`. Of the 137 shipped functions it
+classifies, 113 are `uncovered`, 16 `partial`, 6 `proven_shipped`, 2
 `proven_model` (0 `not_applicable`). An `uncovered` function has no formal
 artifact; do not read this directory as a proof of the engine.
 
@@ -65,7 +65,7 @@ Run from the `lusca/` repository root unless noted.
 **Kani** (install once):
 
 ```sh
-cargo install --locked kani-verifier && cargo kani setup
+cargo install --locked kani-verifier --version 0.68.0 && cargo kani setup
 cd packages/circadian_engine_rs
 cargo kani -p ce-verify                                    # all 14 harnesses
 cargo kani -p ce-verify --harness proof_sleep_budget_exact # one harness
@@ -110,6 +110,9 @@ python3 scripts/kani_mutants.py --dry-run   # validate the manifest offline
 python3 scripts/kani_mutants.py             # requires cargo-kani; exit 1 on a survivor
 ```
 
+The manifest covers 7 of the 14 harnesses; the per-harness criterion (each
+harness kills >= 2 mutants) is not yet met - roadmap.
+
 **Differential fuzzing**:
 
 ```sh
@@ -131,4 +134,4 @@ cli-anything-jetlag-manager --json verify run kani   # also verus | lean | dreal
   missing.
 - `rust-verify-mutants` - the mutation matrix on schedule/`workflow_dispatch`.
 - The ledger check and the 200-case Rust-only differential fuzz run in the PR
-  `quality` job.
+  `rust-quality` job.
