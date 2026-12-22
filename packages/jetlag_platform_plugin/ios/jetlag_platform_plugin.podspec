@@ -13,6 +13,7 @@ top-ups can open the encrypted user DB.
   s.source           = { :path => '.' }
   s.source_files     = 'Classes/**/*'
   s.dependency 'Flutter'
+  s.frameworks       = 'AVFoundation', 'Vision'
 
   s.ios.deployment_target = '15.0'
   s.pod_target_xcconfig = { 'DEFINES_MODULE' => 'YES' }

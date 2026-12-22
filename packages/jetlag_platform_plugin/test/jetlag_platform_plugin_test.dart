@@ -7,6 +7,7 @@ void main() {
     expect(jetlagDbKeyChannel, 'jetlag_manager/db_key');
     expect(jetlagFileProtectionChannel, 'jetlag_manager/file_protection');
     expect(jetlagNotificationSettingsChannel, 'jetlag_manager/notification_settings');
+    expect(jetlagTicketOcrChannel, 'jetlag_manager/ticket_ocr');
   });
 
   test('method names match the native handlers', () {
@@ -14,14 +15,16 @@ void main() {
     expect(jetlagDbKeyMethod, 'getDatabaseKey');
     expect(jetlagFileProtectionMethod, 'protectFile');
     expect(jetlagNotificationSettingsMethod, 'openNotificationSettings');
+    expect(jetlagTicketOcrMethod, 'captureAndScanText');
   });
 
-  test('jetlagChannelNames lists exactly the four registered channels', () {
+  test('jetlagChannelNames lists exactly the five registered channels', () {
     expect(jetlagChannelNames(), [
       jetlagClockChannel,
       jetlagDbKeyChannel,
       jetlagFileProtectionChannel,
       jetlagNotificationSettingsChannel,
+      jetlagTicketOcrChannel,
     ]);
   });
 }
