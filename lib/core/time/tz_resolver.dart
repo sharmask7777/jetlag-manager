@@ -8,6 +8,7 @@ import 'package:timezone/timezone.dart';
 const String bundledTzdataVersion = '2025b';
 
 bool _initialized = false;
+List<String>? _sortedIanaTimezones;
 
 /// Loads the bundled IANA database into the `timezone` package registry.
 ///
@@ -21,6 +22,15 @@ void initializeTzResolver() {
   }
   tz_data.initializeTimeZones();
   _initialized = true;
+}
+
+/// Every IANA timezone identifier in the bundled tzdata database, sorted
+/// lexicographically (offline, deterministic, NFR-07).
+List<String> availableIanaTimezones() {
+  initializeTzResolver();
+  return _sortedIanaTimezones ??= List.unmodifiable(
+    timeZoneDatabase.locations.keys.toList()..sort(),
+  );
 }
 
 /// Why a wall time could not be resolved at all.

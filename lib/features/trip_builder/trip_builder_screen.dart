@@ -184,10 +184,11 @@ class TripBuilderScreen extends ConsumerStatefulWidget {
 
 class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
   final _titleController = TextEditingController();
-  final _homeTzController = TextEditingController();
+  late final List<String> _timezones = availableIanaTimezones();
 
   String? _profileId;
   String? _status;
+  String? _homeTz;
   bool _loading = true;
   bool _tripMissing = false;
   bool _loadError = false;
@@ -211,13 +212,12 @@ class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
   @override
   void dispose() {
     _titleController.dispose();
-    _homeTzController.dispose();
     super.dispose();
   }
 
   String _defaultHomeTz() {
     final name = DateTime.now().timeZoneName;
-    return name.contains('/') ? name : 'UTC';
+    return _timezones.contains(name) ? name : 'UTC';
   }
 
   Future<List<_SavedLeg>> _savedLegsFromRows(List<FlightLeg> legs, String homeTz) async {
@@ -264,7 +264,7 @@ class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
       if (id == null) {
         setState(() {
           _profileId = profile?.id;
-          _homeTzController.text = _defaultHomeTz();
+          _homeTz = _defaultHomeTz();
           _loading = false;
         });
         return;
@@ -290,7 +290,7 @@ class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
         _profileId = profile?.id;
         _status = trip.status;
         _titleController.text = trip.title;
-        _homeTzController.text = trip.homeIanaTz;
+        _homeTz = trip.homeIanaTz;
         _savedLegs = saved;
         _loading = false;
       });
@@ -343,7 +343,7 @@ class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
       return;
     }
     setState(() {
-      _homeTzController.text = airport.ianaTimezone;
+      _homeTz = airport.ianaTimezone;
       _homeTzError = null;
     });
   }
@@ -527,10 +527,10 @@ class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
       return;
     }
     final title = _titleController.text.trim();
-    final homeTz = _homeTzController.text.trim();
+    final homeTz = _homeTz?.trim() ?? '';
     final titleError = title.isEmpty ? 'Enter a trip title' : null;
     final homeError = homeTz.isEmpty || _isUnknownZone(homeTz)
-        ? 'Enter a valid IANA timezone (e.g. Asia/Kolkata)'
+        ? 'Select a valid IANA timezone (e.g. Asia/Kolkata)'
         : null;
     final legsError = _savedLegs.isEmpty ? 'Add at least one flight leg' : null;
     if (titleError != null || homeError != null || legsError != null) {
@@ -686,14 +686,19 @@ class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
             const SizedBox(height: 12),
             Semantics(
               identifier: 'trip_home_tz',
-              child: TextFormField(
+              child: DropdownButtonFormField<String>(
                 key: const ValueKey('trip_home_tz'),
-                controller: _homeTzController,
+                initialValue: _timezones.contains(_homeTz) ? _homeTz : null,
+                isExpanded: true,
                 decoration: InputDecoration(
                   labelText: 'Home timezone (IANA)',
                   errorText: _homeTzError,
                 ),
-                onChanged: (_) => setState(() {
+                items: [
+                  for (final tz in _timezones) DropdownMenuItem<String>(value: tz, child: Text(tz)),
+                ],
+                onChanged: (value) => setState(() {
+                  _homeTz = value;
                   _homeTzError = null;
                   _homeTzTouched = true;
                 }),

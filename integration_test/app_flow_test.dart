@@ -303,7 +303,15 @@ void main() {
     await tapId(tester, 'trips_create');
     await pumpUntilFound(tester, byId('trip_title'));
     await enterByKey(tester, 'trip_title', 'BLR to SFO integration');
-    await enterByKey(tester, 'trip_home_tz', 'Asia/Kolkata');
+    final homeTzDropdown = find.byKey(const ValueKey('trip_home_tz'));
+    await scrollUntilFound(tester, homeTzDropdown);
+    await tester.tap(homeTzDropdown);
+    await settle(tester);
+    final kolkataOption = find.text('Asia/Kolkata');
+    await tester.scrollUntilVisible(kolkataOption, -400, scrollable: find.byType(Scrollable).last);
+    await settle(tester);
+    await tester.tap(kolkataOption.last);
+    await settle(tester);
 
     Future<void> addLeg(String origin, String dest, String dep, String arr) async {
       await tapId(tester, 'trip_add_leg');
