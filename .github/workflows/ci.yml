@@ -404,6 +404,9 @@ jobs:
       - name: Run Verus on ce-verify-verus
         run: verus --crate-type=lib packages/circadian_engine_rs/crates/ce-verify-verus/src/lib.rs
 
+      - name: Verus model vector tests
+        run: cd packages/circadian_engine_rs/crates/ce-verify-verus && cargo test
+
       - name: Run dReal checks (pinned Docker image)
         run: |
           set -a
