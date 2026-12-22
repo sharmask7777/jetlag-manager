@@ -330,6 +330,25 @@ jobs:
           args: -p ce-verify
           kani-version: "0.68.0"
 
+  rust-verify-miri:
+    name: rust ub check (Miri, ce-ffi)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly
+          components: miri
+
+      # `+nightly` overrides packages/circadian_engine_rs/rust-toolchain.toml
+      # (1.100.0), which has no Miri component.
+      - name: Miri on ce-ffi
+        working-directory: packages/circadian_engine_rs
+        run: |
+          cargo +nightly miri setup
+          cargo +nightly miri test -p ce-ffi
+
   rust-verify-heavy:
     name: rust formal verification (Verus / Lean 4 / dReal)
     runs-on: ubuntu-latest
