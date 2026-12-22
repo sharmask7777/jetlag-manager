@@ -10,12 +10,12 @@ def make_workspace(tmp_path: Path, source: str) -> Path:
     (crate / "src" / "lib.rs").write_text(source)
     return tmp_path
 
-def run(tmp_path: Path, ledger: str) -> subprocess.CompletedProcess:
+def run(tmp_path: Path, ledger: str, *args: str) -> subprocess.CompletedProcess:
     ledger_path = tmp_path / "ledger.toml"
     ledger_path.write_text(ledger)
     return subprocess.run(
         [sys.executable, str(SCRIPT), "--root", str(tmp_path),
-         "--ledger", str(ledger_path), "--no-report"],
+         "--ledger", str(ledger_path), *(args or ("--no-report",))],
         capture_output=True, text=True, check=False)
 
 SOURCE = """
@@ -70,3 +70,24 @@ def test_unknown_artifact_fails(tmp_path):
     proc = run(root, '[[function]]\npath = "demo::alpha"\nstatus = "partial"\nartifacts = ["kani:does_not_exist"]\n')
     assert proc.returncode == 1
     assert "unknown artifact: kani:does_not_exist" in proc.stderr
+
+def test_check_fails_on_missing_stale_and_accepts_fresh_report(tmp_path):
+    root = make_workspace(tmp_path, "pub fn alpha() {}\n")
+    ledger = '[[function]]\npath = "demo::alpha"\nstatus = "uncovered"\n'
+    report = root / "VERIFICATION.md"
+
+    proc = run(root, ledger, "--check")
+    assert proc.returncode == 1
+    assert "report is missing" in proc.stderr
+
+    proc = run(root, ledger, "--report", str(report))
+    assert proc.returncode == 0, proc.stderr
+
+    proc = run(root, ledger, "--check")
+    assert proc.returncode == 0, proc.stderr
+    assert "report up to date" in proc.stdout
+
+    report.write_text("stale\n")
+    proc = run(root, ledger, "--check")
+    assert proc.returncode == 1
+    assert "report is stale" in proc.stderr

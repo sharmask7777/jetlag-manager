@@ -300,6 +300,10 @@ jobs:
           cargo build --release --manifest-path packages/circadian_engine_rs/Cargo.toml -p ce-cli
           python3 tools/diff_harness/diff_fuzz.py --count 200 --rust-only
 
+      - name: Verification ledger
+        working-directory: .
+        run: python3 scripts/check_verification_ledger.py --root . --ledger formal/verification-ledger.toml --check
+
   engine-determinism-linux:
     name: engine determinism (linux)
     runs-on: ubuntu-latest
