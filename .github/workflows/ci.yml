@@ -337,32 +337,40 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Run heavy formal verifiers (Verus, Lean 4, dReal)
+      # Fail closed: every verifier below is installed and must run. There is
+      # no "tool missing -> skip" branch; a missing tool fails the job.
+      - name: Check pinned toolchains match the proof artifacts
         run: |
-          set -euo pipefail
-          ran=0
-          if command -v verus >/dev/null 2>&1; then
-            echo "Running Verus on ce-verify-verus..."
-            verus --crate-type=lib packages/circadian_engine_rs/crates/ce-verify-verus/src/lib.rs
-            ran=$((ran + 1))
-          else
-            echo "::warning::verus not installed — skipping ce-verify-verus proof check"
-          fi
-          if command -v lake >/dev/null 2>&1; then
-            echo "Running lake build on formal/lean..."
-            (cd formal/lean && lake build)
-            ran=$((ran + 1))
-          else
-            echo "::warning::lake (Lean 4) not installed — skipping formal/lean build"
-          fi
-          if command -v dreal >/dev/null 2>&1 || command -v docker >/dev/null 2>&1; then
-            echo "Running dReal checks on formal/dreal..."
-            bash formal/dreal/run_dreal.sh
-            ran=$((ran + 1))
-          else
-            echo "::warning::dreal/docker not installed — skipping formal/dreal checks"
-          fi
-          if [ "$ran" -eq 0 ]; then
-            echo "::error::No heavy formal verifier was installed; refusing silent green pass."
+          set -a
+          . formal/toolchain-versions.env
+          set +a
+          actual="$(cat formal/lean/lean-toolchain)"
+          if [[ "$actual" != "$LEAN_TOOLCHAIN" ]]; then
+            echo "::error::formal/lean/lean-toolchain is '$actual' but LEAN_TOOLCHAIN pins '$LEAN_TOOLCHAIN' in formal/toolchain-versions.env"
             exit 1
           fi
+
+      - name: Install Lean 4 via elan
+        run: |
+          curl -sSfL https://elan.lean-lang.org/elan-init.sh -o /tmp/elan-init.sh
+          sh /tmp/elan-init.sh -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Fetch Mathlib cache and build Lean proofs
+        working-directory: formal/lean
+        run: |
+          lake exe cache get
+          lake build
+
+      - name: Install Verus (pinned)
+        run: bash scripts/install_verus.sh
+
+      - name: Run Verus on ce-verify-verus
+        run: verus --crate-type=lib packages/circadian_engine_rs/crates/ce-verify-verus/src/lib.rs
+
+      - name: Run dReal checks (pinned Docker image)
+        run: |
+          set -a
+          . formal/toolchain-versions.env
+          set +a
+          docker run --rm -v "$PWD/formal/dreal:/w" -w /w "$DREAL_IMAGE" bash run_dreal.sh
