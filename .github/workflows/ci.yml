@@ -317,10 +317,6 @@ jobs:
   rust-verify-fast:
     name: rust formal verification (Kani)
     runs-on: ubuntu-latest
-    if: |
-      github.event_name != 'pull_request' ||
-      contains(github.event.pull_request.changed_files, 'circadian_engine_rs') ||
-      contains(github.event.pull_request.changed_files, 'formal/')
     steps:
       - uses: actions/checkout@v4
 
@@ -332,6 +328,7 @@ jobs:
         with:
           working-directory: packages/circadian_engine_rs
           args: -p ce-verify
+          kani-version: "0.68.0"
 
   rust-verify-heavy:
     name: rust formal verification (Verus / Lean 4 / dReal)
