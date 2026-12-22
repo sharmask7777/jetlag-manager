@@ -385,6 +385,13 @@ jobs:
           lake exe cache get
           lake build
 
+      - name: Lean axiom audit
+        working-directory: formal/lean
+        run: |
+          set -o pipefail
+          lake build 2>&1 | tee /tmp/lean.log
+          if grep -q sorryAx /tmp/lean.log; then echo "::error::sorryAx found"; exit 1; fi
+
       - name: Install Verus (pinned)
         run: bash scripts/install_verus.sh
 
