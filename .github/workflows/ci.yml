@@ -404,3 +404,17 @@ jobs:
           . formal/toolchain-versions.env
           set +a
           docker run --rm -v "$PWD/formal/dreal:/w" -w /w "$DREAL_IMAGE" bash run_dreal.sh
+
+  # Nightly mutation matrix: each mutant in formal/mutants.toml must make its
+  # Kani harness fail. A survivor means the harness stopped pinning its claim.
+  rust-verify-mutants:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: model-checking/kani-github-action@v1
+        with:
+          working-directory: packages/circadian_engine_rs
+          kani-version: "0.68.0"
+      - name: Mutation matrix
+        run: python3 scripts/kani_mutants.py
