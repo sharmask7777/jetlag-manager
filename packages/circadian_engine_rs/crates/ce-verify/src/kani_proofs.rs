@@ -10,12 +10,14 @@
 //! | --- | --- | --- |
 //! | `proof_caffeine_rolling_cap_exact_24h_boundary_and_nan` | 4 | `caffeine_rolling_cap_exceeded`: block scan over 2 blocks, dose expansion, 2-dose insertion sort, rolling-window scan with `retain` |
 //! | `proof_context_mask_precedence_order_independent` | 4 | `classify_flight_context`: three `legs.iter().any(..)` scans over 2 legs |
-//! | `proof_split_trip_segments_partition` | 6 | `split_trip_segments`: `legs.windows(2)` over 2 legs plus run collection/segment mapping over at most 2 runs; harness segment scan over at most 2 segments. Task 7 replaces this harness. |
+//! | `proof_split_trip_segments_boundary` | 6 | `split_trip_segments`: `legs.windows(2)` over 2 legs plus run collection/segment mapping over at most 2 runs; harness segment scan over at most 2 segments |
 
 use ce_core::clinical_gates::{ClinicalGateResult, evaluate_clinical_gates_core};
 use ce_core::context_mask::classify_flight_context;
-use ce_core::sleep_policy::sleep_budget_for_window;
-use ce_core::trip_segments::split_trip_segments;
+use ce_core::sleep_policy::{
+    habitual_sleep_duration_min, is_valid_sleep_window, sleep_budget_for_window,
+};
+use ce_core::trip_segments::{SegmentType, split_trip_segments};
 use ce_types::{
     ActionBlock, ActionType, CaffeineMetabolism, ClinicalScreen, ContextEnv, FlightLegUtc,
 };
@@ -25,25 +27,30 @@ use crate::{
     validate_amplitude_floor, validate_melatonin_gate,
 };
 
-/// Proves `sleep_budget_for_window` enforces the exact `[360, 570]` target clamp,
-/// `max_continuous <= min(600, target + 90)`, and `max_rolling <= min(660, target + 120)`
-/// for all valid `sleep_start_min, sleep_end_min in 0..=1439`.
+/// Pins the exact sleep-budget derivation and validity contract:
+/// `Ok` iff the window is valid, `target == habitual.clamp(360, 570)`,
+/// `max_continuous == min(600, target + 90) / 15`,
+/// `max_rolling == min(660, target + 120) / 15`.
 #[kani::proof]
-fn proof_sleep_budget_bounds() {
+fn proof_sleep_budget_exact() {
     let start: i32 = kani::any();
     let end: i32 = kani::any();
     kani::assume((0..=1439).contains(&start));
     kani::assume((0..=1439).contains(&end));
-    if let Ok(budget) = sleep_budget_for_window(start, end) {
-        assert!((360..=570).contains(&budget.target_sleep_min));
-        let max_cont_min = budget.max_continuous_sleep_slots * 15;
-        let max_roll_min = budget.max_rolling_24h_sleep_slots * 15;
-        let expected_cont = 600.min(budget.target_sleep_min + 90);
-        let expected_roll = 660.min(budget.target_sleep_min + 120);
-        assert!(max_cont_min <= expected_cont);
-        assert!(max_roll_min <= expected_roll);
-        assert!(budget.max_continuous_sleep_slots >= 1);
-        assert!(budget.max_rolling_24h_sleep_slots >= budget.max_continuous_sleep_slots);
+    let duration = habitual_sleep_duration_min(start, end);
+    let expected_valid = (240..=720).contains(&duration);
+    assert_eq!(is_valid_sleep_window(start, end), expected_valid);
+    if expected_valid {
+        let budget = sleep_budget_for_window(start, end).expect("valid window builds a budget");
+        let target = duration.clamp(360, 570);
+        assert_eq!(budget.target_sleep_min, target);
+        assert_eq!(budget.max_continuous_sleep_slots, 600.min(target + 90) / 15);
+        assert_eq!(
+            budget.max_rolling_24h_sleep_slots,
+            660.min(target + 120) / 15
+        );
+    } else {
+        assert!(sleep_budget_for_window(start, end).is_err());
     }
 }
 
@@ -222,14 +229,14 @@ fn proof_context_mask_precedence_order_independent() {
     assert_eq!(fwd, rev);
 }
 
-/// Proves the shipped `split_trip_segments` produces a non-empty, monotonic partition
-/// covering all input legs for 2 symbolic legs with varying layover gaps.
+/// Pins the FR-05 boundary: exactly 36 h does not split, 36 h + 1 ms does;
+/// segment types and leg coverage are exact.
 #[kani::proof]
 #[kani::unwind(6)]
-fn proof_split_trip_segments_partition() {
-    let arr1: i64 = 10_000_000_000;
+fn proof_split_trip_segments_boundary() {
     let gap: i64 = kani::any();
     kani::assume((0..=300_000_000).contains(&gap));
+    let arr1: i64 = 10_000_000_000;
     let leg1 = FlightLegUtc::new(
         "AAA".to_owned(),
         "BBB".to_owned(),
@@ -250,19 +257,17 @@ fn proof_split_trip_segments_partition() {
         "2025a".to_owned(),
     )
     .expect("valid leg2");
-    let legs = [leg1, leg2];
-    if let Ok(segs) = split_trip_segments(&legs) {
-        assert!(!segs.is_empty());
-        assert!(segs.len() <= legs.len());
-        let mut prev_end = i64::MIN;
-        let mut total_legs = 0usize;
-        for seg in &segs {
-            assert!(seg.first_departure_ms() >= prev_end);
-            prev_end = seg.last_arrival_ms();
-            total_legs += seg.legs.len();
-        }
-        assert_eq!(total_legs, legs.len());
+    let segs = split_trip_segments(&[leg1, leg2]).expect("non-empty legs");
+    if gap > 36 * 3_600_000 {
+        assert_eq!(segs.len(), 2);
+        assert_eq!(segs[0].segment_type, SegmentType::Outbound);
+        assert_eq!(segs[1].segment_type, SegmentType::Homebound);
+    } else {
+        assert_eq!(segs.len(), 1);
+        assert_eq!(segs[0].segment_type, SegmentType::Outbound);
     }
+    assert_eq!(segs.iter().map(|s| s.legs.len()).sum::<usize>(), 2);
+    assert!(split_trip_segments(&[]).is_err());
 }
 
 /// Symbolically proves `validate_amplitude_floor` rejects non-finite inputs,

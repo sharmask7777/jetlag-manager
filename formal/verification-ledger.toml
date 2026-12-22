@@ -199,7 +199,7 @@ status = "uncovered"
 [[function]]
 path = "ce-core::sleep_policy::sleep_budget_for_window"
 status = "partial"
-artifacts = ["kani:proof_sleep_budget_bounds"]
+artifacts = ["kani:proof_sleep_budget_exact"]
 
 [[function]]
 path = "ce-core::solar_ephemeris::solar_elevation_deg"
@@ -250,7 +250,7 @@ status = "uncovered"
 [[function]]
 path = "ce-core::trip_segments::split_trip_segments"
 status = "partial"
-artifacts = ["kani:proof_split_trip_segments_partition"]
+artifacts = ["kani:proof_split_trip_segments_boundary"]
 
 [[function]]
 path = "ce-ffi::ce_is_valid_sleep_window"

@@ -61,7 +61,7 @@
 | `ce-core::sleep_policy::habitual_sleep_duration_min` | uncovered |  |  |  |
 | `ce-core::sleep_policy::is_in_sleep_opportunity` | uncovered |  |  |  |
 | `ce-core::sleep_policy::is_valid_sleep_window` | uncovered |  |  |  |
-| `ce-core::sleep_policy::sleep_budget_for_window` | partial | `kani:proof_sleep_budget_bounds` |  |  |
+| `ce-core::sleep_policy::sleep_budget_for_window` | partial | `kani:proof_sleep_budget_exact` |  |  |
 | `ce-core::solar_ephemeris::solar_elevation_deg` | partial | `lean:SolarEphemeris.sin_elevation_mem_Icc` |  | Lean model proves the arcsin-domain clamp only |
 | `ce-core::trip_segments::SegmentType::db_value` | uncovered |  |  |  |
 | `ce-core::trip_segments::TripSegment::first_departure_ms` | uncovered |  |  |  |
@@ -73,7 +73,7 @@
 | `ce-core::trip_segments::shift_strategy_for_delta_phi` | uncovered |  |  |  |
 | `ce-core::trip_segments::shortest_shift_delta_phi` | uncovered |  |  |  |
 | `ce-core::trip_segments::should_split_segment_at_layover_core` | uncovered |  |  |  |
-| `ce-core::trip_segments::split_trip_segments` | partial | `kani:proof_split_trip_segments_partition` |  |  |
+| `ce-core::trip_segments::split_trip_segments` | partial | `kani:proof_split_trip_segments_boundary` |  |  |
 | `ce-ffi::ce_is_valid_sleep_window` | uncovered |  |  |  |
 | `ce-math::asin` | uncovered |  |  |  |
 | `ce-math::atan2` | uncovered |  |  |  |
