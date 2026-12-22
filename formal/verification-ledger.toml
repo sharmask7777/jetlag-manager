@@ -531,6 +531,7 @@ status = "uncovered"
 path = "ce-verify::caffeine_rolling_cap_exceeded"
 status = "partial"
 artifacts = ["kani:proof_caffeine_rolling_cap_exact_24h_boundary_and_nan"]
+notes = "Kani covers only the empty-input fail-closed path; the shipped 2-marker 24 h validator path is covered by unit tests in crates/ce-verify/tests/validator_test.rs, not Kani (CBMC OOM even with concrete inputs)"
 
 [[function]]
 path = "ce-verify::current_profile_clinical_warning_codes"

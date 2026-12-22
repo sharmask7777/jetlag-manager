@@ -141,7 +141,7 @@
 | `ce-verify-verus::sleep_budget_ok` | partial |  |  | Verus model, no vector link yet |
 | `ce-verify::CertifiedPlan::as_plan` | uncovered |  |  |  |
 | `ce-verify::CertifiedPlan::relabel_strategy` | uncovered |  |  |  |
-| `ce-verify::caffeine_rolling_cap_exceeded` | partial | `kani:proof_caffeine_rolling_cap_exact_24h_boundary_and_nan` |  |  |
+| `ce-verify::caffeine_rolling_cap_exceeded` | partial | `kani:proof_caffeine_rolling_cap_exact_24h_boundary_and_nan` |  | Kani covers only the empty-input fail-closed path; the shipped 2-marker 24 h validator path is covered by unit tests in crates/ce-verify/tests/validator_test.rs, not Kani (CBMC OOM even with concrete inputs) |
 | `ce-verify::current_profile_clinical_warning_codes` | uncovered |  |  |  |
 | `ce-verify::rolling_two_doses_exceed_cap_core` | proven_shipped | `kani:proof_caffeine_rolling_cap_exact_24h_boundary_and_nan` |  |  |
 | `ce-verify::validate_amplitude_floor` | proven_shipped | `kani:proof_validator_rejects_amplitude_below_floor_and_nan` |  |  |
