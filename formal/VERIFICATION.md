@@ -6,10 +6,10 @@
 
 | Status | Count |
 | --- | ---: |
-| proven_shipped | 4 |
+| proven_shipped | 6 |
 | proven_model | 0 |
 | partial | 18 |
-| uncovered | 108 |
+| uncovered | 106 |
 | not_applicable | 0 |
 | **total** | **130** |
 
@@ -69,11 +69,11 @@
 | `ce-core::trip_segments::cumulative_allowed_shift_h` | uncovered |  |  |  |
 | `ce-core::trip_segments::describe_turnaround` | uncovered |  |  |  |
 | `ce-core::trip_segments::is_quick_turnaround_candidate` | uncovered |  |  |  |
-| `ce-core::trip_segments::segment_type_for_core` | uncovered |  |  |  |
+| `ce-core::trip_segments::segment_type_for_core` | proven_shipped | `kani:proof_segment_type_mapping` |  |  |
 | `ce-core::trip_segments::shift_strategy_for_delta_phi` | uncovered |  |  |  |
 | `ce-core::trip_segments::shortest_shift_delta_phi` | uncovered |  |  |  |
-| `ce-core::trip_segments::should_split_segment_at_layover_core` | uncovered |  |  |  |
-| `ce-core::trip_segments::split_trip_segments` | partial | `kani:proof_split_trip_segments_boundary` |  |  |
+| `ce-core::trip_segments::should_split_segment_at_layover_core` | proven_shipped | `kani:proof_should_split_segment_boundary` |  |  |
+| `ce-core::trip_segments::split_trip_segments` | partial |  |  | Covered by concrete integration test ce-core/tests/trip_segments_boundary_test.rs (exactly 36 h does not split, 36 h + 1 ms does) |
 | `ce-ffi::ce_is_valid_sleep_window` | uncovered |  |  |  |
 | `ce-math::asin` | uncovered |  |  |  |
 | `ce-math::atan2` | uncovered |  |  |  |

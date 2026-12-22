@@ -10,14 +10,15 @@
 //! | --- | --- | --- |
 //! | `proof_caffeine_rolling_cap_exact_24h_boundary_and_nan` | 4 | `caffeine_rolling_cap_exceeded`: block scan over 2 blocks, dose expansion, 2-dose insertion sort, rolling-window scan with `retain` |
 //! | `proof_context_mask_precedence_order_independent` | 4 | `classify_flight_context`: three `legs.iter().any(..)` scans over 2 legs |
-//! | `proof_split_trip_segments_boundary` | 6 | `split_trip_segments`: `legs.windows(2)` over 2 legs plus run collection/segment mapping over at most 2 runs; harness segment scan over at most 2 segments |
 
 use ce_core::clinical_gates::{ClinicalGateResult, evaluate_clinical_gates_core};
 use ce_core::context_mask::classify_flight_context;
 use ce_core::sleep_policy::{
     habitual_sleep_duration_min, is_valid_sleep_window, sleep_budget_for_window,
 };
-use ce_core::trip_segments::{SegmentType, split_trip_segments};
+use ce_core::trip_segments::{
+    SegmentType, segment_type_for_core, should_split_segment_at_layover_core,
+};
 use ce_types::{
     ActionBlock, ActionType, CaffeineMetabolism, ClinicalScreen, ContextEnv, FlightLegUtc,
 };
@@ -229,45 +230,36 @@ fn proof_context_mask_precedence_order_independent() {
     assert_eq!(fwd, rev);
 }
 
-/// Pins the FR-05 boundary: exactly 36 h does not split, 36 h + 1 ms does;
-/// segment types and leg coverage are exact.
+/// Pins the FR-05 layover split boundary against an independent `i128` spec over
+/// the full `i64` range: exactly 36 h does not split, 36 h + 1 ms does, and a
+/// saturating subtraction underflow never splits.
 #[kani::proof]
-#[kani::unwind(6)]
-fn proof_split_trip_segments_boundary() {
-    let gap: i64 = kani::any();
-    kani::assume((0..=300_000_000).contains(&gap));
-    let arr1: i64 = 10_000_000_000;
-    let leg1 = FlightLegUtc::new(
-        "AAA".to_owned(),
-        "BBB".to_owned(),
-        arr1 - 21_600_000,
-        arr1,
-        0,
-        0,
-        "2025a".to_owned(),
-    )
-    .expect("valid leg1");
-    let leg2 = FlightLegUtc::new(
-        "BBB".to_owned(),
-        "CCC".to_owned(),
-        arr1 + gap,
-        arr1 + gap + 21_600_000,
-        0,
-        0,
-        "2025a".to_owned(),
-    )
-    .expect("valid leg2");
-    let segs = split_trip_segments(&[leg1, leg2]).expect("non-empty legs");
-    if gap > 36 * 3_600_000 {
-        assert_eq!(segs.len(), 2);
-        assert_eq!(segs[0].segment_type, SegmentType::Outbound);
-        assert_eq!(segs[1].segment_type, SegmentType::Homebound);
+fn proof_should_split_segment_boundary() {
+    let prev_arr_ms: i64 = kani::any();
+    let next_dep_ms: i64 = kani::any();
+    let expected = (i128::from(next_dep_ms) - i128::from(prev_arr_ms)) > 129_600_000;
+    assert_eq!(
+        should_split_segment_at_layover_core(prev_arr_ms, next_dep_ms),
+        expected
+    );
+}
+
+/// Pins [`segment_type_for_core`] to the documented mapping for `1..=8`
+/// segments: `Outbound` at index 0 (or a single segment), `Homebound` at the
+/// last index, `Stopover` in between.
+#[kani::proof]
+fn proof_segment_type_mapping() {
+    let index: usize = kani::any();
+    let count: usize = kani::any();
+    kani::assume((1..=8).contains(&count) && index < count);
+    let expected = if count == 1 || index == 0 {
+        SegmentType::Outbound
+    } else if index == count - 1 {
+        SegmentType::Homebound
     } else {
-        assert_eq!(segs.len(), 1);
-        assert_eq!(segs[0].segment_type, SegmentType::Outbound);
-    }
-    assert_eq!(segs.iter().map(|s| s.legs.len()).sum::<usize>(), 2);
-    assert!(split_trip_segments(&[]).is_err());
+        SegmentType::Stopover
+    };
+    assert_eq!(segment_type_for_core(index, count), expected);
 }
 
 /// Symbolically proves `validate_amplitude_floor` rejects non-finite inputs,
