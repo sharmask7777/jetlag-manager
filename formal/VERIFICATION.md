@@ -7,8 +7,8 @@
 | Status | Count |
 | --- | ---: |
 | proven_shipped | 6 |
-| proven_model | 0 |
-| partial | 18 |
+| proven_model | 2 |
+| partial | 16 |
 | uncovered | 106 |
 | not_applicable | 0 |
 | **total** | **130** |
@@ -134,11 +134,11 @@
 | `ce-types::SolverWeights::try_with_phase` | uncovered |  |  |  |
 | `ce-types::Strategy::db_value` | uncovered |  |  |  |
 | `ce-types::canonical_json_sha256` | uncovered |  |  |  |
-| `ce-verify-verus::caffeine_rolling_cap_exceeded_ng` | partial |  |  | Verus model, no vector link yet |
-| `ce-verify-verus::clinical_gate_evaluate` | partial |  |  | Verus model, no vector link yet |
-| `ce-verify-verus::primary_tiling_sound` | partial |  |  | Verus model, no vector link yet |
-| `ce-verify-verus::segments_partition_and_monotone` | partial |  |  | Verus model, no vector link yet |
-| `ce-verify-verus::sleep_budget_ok` | partial |  |  | Verus model, no vector link yet |
+| `ce-verify-verus::caffeine_rolling_cap_exceeded_ng` | proven_model | `verus:caffeine_rolling_cap_exceeded_ng` | `vector_sync` |  |
+| `ce-verify-verus::clinical_gate_evaluate` | proven_model | `verus:clinical_gate_evaluate` | `vector_sync` |  |
+| `ce-verify-verus::primary_tiling_sound` | partial |  |  | model only; no production counterpart with the same contract |
+| `ce-verify-verus::segments_partition_and_monotone` | partial |  |  | model only; no production counterpart with the same contract |
+| `ce-verify-verus::sleep_budget_ok` | partial |  |  | model only; no production counterpart with the same contract |
 | `ce-verify::CertifiedPlan::as_plan` | uncovered |  |  |  |
 | `ce-verify::CertifiedPlan::relabel_strategy` | uncovered |  |  |  |
 | `ce-verify::caffeine_rolling_cap_exceeded` | partial | `kani:proof_caffeine_rolling_cap_exact_24h_boundary_and_nan` |  | Kani covers only the empty-input fail-closed path; the shipped 2-marker 24 h validator path is covered by unit tests in crates/ce-verify/tests/validator_test.rs, not Kani (CBMC OOM even with concrete inputs) |

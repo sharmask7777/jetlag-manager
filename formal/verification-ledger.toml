@@ -496,28 +496,30 @@ status = "uncovered"
 
 [[function]]
 path = "ce-verify-verus::caffeine_rolling_cap_exceeded_ng"
-status = "partial"
-notes = "Verus model, no vector link yet"
+status = "proven_model"
+artifacts = ["verus:caffeine_rolling_cap_exceeded_ng"]
+linked_by = ["vector_sync"]
 
 [[function]]
 path = "ce-verify-verus::clinical_gate_evaluate"
-status = "partial"
-notes = "Verus model, no vector link yet"
+status = "proven_model"
+artifacts = ["verus:clinical_gate_evaluate"]
+linked_by = ["vector_sync"]
 
 [[function]]
 path = "ce-verify-verus::primary_tiling_sound"
 status = "partial"
-notes = "Verus model, no vector link yet"
+notes = "model only; no production counterpart with the same contract"
 
 [[function]]
 path = "ce-verify-verus::segments_partition_and_monotone"
 status = "partial"
-notes = "Verus model, no vector link yet"
+notes = "model only; no production counterpart with the same contract"
 
 [[function]]
 path = "ce-verify-verus::sleep_budget_ok"
 status = "partial"
-notes = "Verus model, no vector link yet"
+notes = "model only; no production counterpart with the same contract"
 
 [[function]]
 path = "ce-verify::CertifiedPlan::as_plan"

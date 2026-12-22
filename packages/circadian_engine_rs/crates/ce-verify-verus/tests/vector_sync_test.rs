@@ -3,7 +3,17 @@ use ce_verify_verus::{
     segments_partition_and_monotone, sleep_budget_ok, MS_PER_24H, NG_PER_MG,
 };
 
+/// Repository-relative path of the generated Verus model-sync vectors.
+///
+/// Written by `cargo run -p ce-cli -- verify-vectors --out <path>` from
+/// `packages/circadian_engine_rs`; the content is embedded with [`include_str!`].
+const SYNC_VECTORS_REPO_PATH: &str = "tools/diff_harness/vectors/verus_model_sync.tsv";
+
 /// Maps the diff-harness clinical mask to the Verus model's documented layout.
+///
+/// Intentionally duplicated as `to_verus_mask` in
+/// `packages/circadian_engine_rs/crates/ce-cli/src/main.rs` (the `verify-vectors`
+/// generator); keep both copies in sync.
 ///
 /// Harness bits: 1 light, 2 bipolar, 4 retinal, 8 photosensitizing,
 /// 16 melatonin contraindications, 32 pregnant/nursing, 64 caffeine sensitive.
@@ -142,4 +152,172 @@ fn sleep_budget_and_tiling_invariants() {
     assert!(segments_partition_and_monotone(&starts, &ends, 0, 2_700_000));
     assert!(primary_tiling_sound(&starts, &ends, 900_000, 0, 2_700_000));
     assert!(!primary_tiling_sound(&starts, &ends, 600_000, 0, 2_700_000));
+}
+
+/// One parsed row of the generated Verus model-sync TSV.
+enum Row {
+    /// A `gate` row: model inputs plus every expected output field.
+    Gate(GateRow),
+    /// A `caffeine` row: doses plus the expected cap verdict.
+    Caffeine(CaffeineRow),
+}
+
+/// Fields of one `gate` row, in column order.
+struct GateRow {
+    /// Verus-model clinical mask (see `clinical_gate_evaluate`).
+    vmask: u32,
+    /// Age in years.
+    age: u32,
+    /// Requested melatonin use.
+    use_mel: bool,
+    /// Expected `allow_phase_advance_light`.
+    allow: bool,
+    /// Expected `max_prescribed_lux`.
+    lux: u32,
+    /// Expected `effective_use_melatonin`.
+    mel: bool,
+    /// Expected `daily_caffeine_cap_ng`.
+    cap_ng: i64,
+    /// Expected `photic_duration_multiplier_bps`.
+    bps: u32,
+}
+
+/// Fields of one `caffeine` row.
+struct CaffeineRow {
+    /// `(timestamp_ms, dose_ng, is_zero_duration)` in time order.
+    doses: Vec<(i64, i64, bool)>,
+    /// Daily cap in nanograms.
+    cap_ng: i64,
+    /// Expected `caffeine_rolling_cap_exceeded_ng` verdict.
+    exceeded: bool,
+}
+
+/// Converts milligrams to the model's scaled nanograms.
+///
+/// The generated doses are whole milligrams, so the conversion is exact.
+fn mg_to_ng(mg: f64) -> i64 {
+    (mg * NG_PER_MG as f64) as i64
+}
+
+/// Parses the generated model-sync vectors at `path`.
+///
+/// The TSV is embedded at compile time with [`include_str!`] (std only, no
+/// serde), so `path` must equal [`SYNC_VECTORS_REPO_PATH`]; it stays a parameter
+/// so call sites name the file they consume.
+fn parse_sync_vectors(path: &str) -> Vec<Row> {
+    let text = match path {
+        SYNC_VECTORS_REPO_PATH => {
+            include_str!("../../../../../tools/diff_harness/vectors/verus_model_sync.tsv")
+        }
+        other => panic!("unknown sync vector path: {other}"),
+    };
+    text.lines()
+        .filter(|line| !line.starts_with('#') && !line.is_empty())
+        .map(parse_row)
+        .collect()
+}
+
+/// Parses one non-comment TSV line into a [`Row`].
+fn parse_row(line: &str) -> Row {
+    let fields: Vec<&str> = line.split('\t').collect();
+    match fields.first() {
+        Some(&"gate") => Row::Gate(parse_gate_row(&fields)),
+        Some(&"caffeine") => Row::Caffeine(parse_caffeine_row(&fields)),
+        other => panic!("unknown row kind: {other:?}"),
+    }
+}
+
+/// Parses a `gate` row: kind, vmask, age, use_mel, allow, lux, mel, cap_ng, bps.
+fn parse_gate_row(fields: &[&str]) -> GateRow {
+    let [_, vmask, age, use_mel, allow, lux, mel, cap_ng, bps] = fields else {
+        panic!("malformed gate row: {fields:?}");
+    };
+    GateRow {
+        vmask: vmask.parse().expect("gate vmask"),
+        age: age.parse().expect("gate age"),
+        use_mel: use_mel.parse().expect("gate use_mel"),
+        allow: allow.parse().expect("gate allow"),
+        lux: lux.parse().expect("gate lux"),
+        mel: mel.parse().expect("gate mel"),
+        cap_ng: cap_ng.parse().expect("gate cap_ng"),
+        bps: bps.parse().expect("gate bps"),
+    }
+}
+
+/// Parses a `caffeine` row: kind, n, n dose pairs `(t_ms, mg)`, cap_mg, exceeded.
+fn parse_caffeine_row(fields: &[&str]) -> CaffeineRow {
+    let [_, n, rest @ .., cap_mg, exceeded] = fields else {
+        panic!("malformed caffeine row: {fields:?}");
+    };
+    let n: usize = n.parse().expect("caffeine n");
+    assert_eq!(rest.len(), 2 * n, "caffeine dose field count");
+    let doses = rest
+        .chunks_exact(2)
+        .map(|pair| {
+            let [t_ms, mg] = pair else {
+                panic!("malformed dose pair: {pair:?}");
+            };
+            let t_ms: i64 = t_ms.parse().expect("dose t_ms");
+            let mg: f64 = mg.parse().expect("dose mg");
+            (t_ms, mg_to_ng(mg), false)
+        })
+        .collect();
+    CaffeineRow {
+        doses,
+        cap_ng: mg_to_ng(cap_mg.parse().expect("caffeine cap_mg")),
+        exceeded: exceeded.parse().expect("caffeine exceeded"),
+    }
+}
+
+#[test]
+fn generated_gate_vectors_match_model() {
+    let mut rows = 0usize;
+    for row in parse_sync_vectors(SYNC_VECTORS_REPO_PATH) {
+        let Row::Gate(gate) = row else {
+            continue;
+        };
+        rows += 1;
+        let res = clinical_gate_evaluate(gate.vmask, gate.age, gate.use_mel, true);
+        assert_eq!(
+            res.allow_phase_advance_light, gate.allow,
+            "allow vmask={}",
+            gate.vmask
+        );
+        assert_eq!(res.max_prescribed_lux, gate.lux, "lux vmask={}", gate.vmask);
+        assert_eq!(
+            res.effective_use_melatonin, gate.mel,
+            "mel vmask={}",
+            gate.vmask
+        );
+        assert_eq!(
+            res.daily_caffeine_cap_ng, gate.cap_ng,
+            "cap vmask={}",
+            gate.vmask
+        );
+        assert_eq!(
+            res.photic_duration_multiplier_bps, gate.bps,
+            "bps vmask={}",
+            gate.vmask
+        );
+    }
+    assert!(rows > 0, "no gate rows parsed");
+}
+
+#[test]
+fn generated_caffeine_vectors_match_model() {
+    let mut rows = 0usize;
+    for row in parse_sync_vectors(SYNC_VECTORS_REPO_PATH) {
+        let Row::Caffeine(vector) = row else {
+            continue;
+        };
+        rows += 1;
+        assert_eq!(
+            caffeine_rolling_cap_exceeded_ng(&vector.doses, vector.cap_ng, true),
+            vector.exceeded,
+            "doses={:?} cap_ng={}",
+            vector.doses,
+            vector.cap_ng
+        );
+    }
+    assert!(rows > 0, "no caffeine rows parsed");
 }

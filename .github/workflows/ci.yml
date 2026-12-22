@@ -304,6 +304,12 @@ jobs:
         working-directory: .
         run: python3 scripts/check_verification_ledger.py --root . --ledger formal/verification-ledger.toml --check
 
+      - name: Verus sync vectors are fresh
+        working-directory: packages/circadian_engine_rs
+        run: |
+          cargo run -p ce-cli -- verify-vectors --out ../../tools/diff_harness/vectors/verus_model_sync.tsv
+          git diff --exit-code -- ../../tools/diff_harness/vectors/verus_model_sync.tsv
+
   engine-determinism-linux:
     name: engine determinism (linux)
     runs-on: ubuntu-latest
