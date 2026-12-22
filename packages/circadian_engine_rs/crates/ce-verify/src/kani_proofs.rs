@@ -1,4 +1,16 @@
 //! Shipped-code Kani bounded model checking proofs (`#[cfg(kani)]`).
+//!
+//! # Unwinding bounds
+//!
+//! Every harness that reaches a loop carries an explicit `#[kani::unwind(N)]`.
+//! Harnesses calling loop-free shipped code (sleep budget, clinical gates,
+//! amplitude floor, melatonin gate) need no bound.
+//!
+//! | Harness | Bound | Loops covered |
+//! | --- | --- | --- |
+//! | `proof_caffeine_rolling_cap_exact_24h_boundary_and_nan` | 4 | `caffeine_rolling_cap_exceeded`: block scan over 2 blocks, dose expansion, 2-dose insertion sort, rolling-window scan with `retain` |
+//! | `proof_context_mask_precedence_order_independent` | 4 | `classify_flight_context`: three `legs.iter().any(..)` scans over 2 legs |
+//! | `proof_split_trip_segments_partition` | 6 | `split_trip_segments`: `legs.windows(2)` over 2 legs plus run collection/segment mapping over at most 2 runs; harness segment scan over at most 2 segments. Task 7 replaces this harness. |
 
 use ce_core::clinical_gates::{ClinicalGateResult, evaluate_clinical_gates_core};
 use ce_core::context_mask::classify_flight_context;
@@ -109,6 +121,7 @@ fn proof_clinical_gates_completeness() {
 /// `NaN`/`+Inf`/negative behavior on both `rolling_two_doses_exceed_cap_core` and
 /// the shipped `caffeine_rolling_cap_exceeded` validator function.
 #[kani::proof]
+#[kani::unwind(4)]
 fn proof_caffeine_rolling_cap_exact_24h_boundary_and_nan() {
     let t1: i64 = kani::any();
     kani::assume((DAY_MS..=i64::MAX - DAY_MS).contains(&t1));
@@ -170,6 +183,7 @@ fn proof_caffeine_rolling_cap_exact_24h_boundary_and_nan() {
 
 /// Proves `classify_flight_context` precedence is order-independent for 2 non-overlapping legs.
 #[kani::proof]
+#[kani::unwind(4)]
 fn proof_context_mask_precedence_order_independent() {
     let dep1: i64 = kani::any();
     let arr1: i64 = kani::any();
@@ -211,6 +225,7 @@ fn proof_context_mask_precedence_order_independent() {
 /// Proves the shipped `split_trip_segments` produces a non-empty, monotonic partition
 /// covering all input legs for 2 symbolic legs with varying layover gaps.
 #[kani::proof]
+#[kani::unwind(6)]
 fn proof_split_trip_segments_partition() {
     let arr1: i64 = 10_000_000_000;
     let gap: i64 = kani::any();
