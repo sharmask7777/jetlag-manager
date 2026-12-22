@@ -134,8 +134,8 @@
 | `ce-types::SolverWeights::try_with_phase` | uncovered |  |  |  |
 | `ce-types::Strategy::db_value` | uncovered |  |  |  |
 | `ce-types::canonical_json_sha256` | uncovered |  |  |  |
-| `ce-verify-verus::caffeine_rolling_cap_exceeded_ng` | proven_model | `verus:caffeine_rolling_cap_exceeded_ng` | `vector_sync` |  |
-| `ce-verify-verus::clinical_gate_evaluate` | proven_model | `verus:clinical_gate_evaluate` | `vector_sync` |  |
+| `ce-verify-verus::caffeine_rolling_cap_exceeded_ng` | proven_model | `verus:caffeine_rolling_cap_exceeded_ng` | `vector_sync` | vector_sync exercises the plain-cargo mirror (#[cfg(not(verus_keep_ghost))]); the Verus exec model is hand-synced with the mirror and not mechanically linked |
+| `ce-verify-verus::clinical_gate_evaluate` | proven_model | `verus:clinical_gate_evaluate` | `vector_sync` | vector_sync exercises the plain-cargo mirror (#[cfg(not(verus_keep_ghost))]); the Verus exec model is hand-synced with the mirror and not mechanically linked |
 | `ce-verify-verus::primary_tiling_sound` | partial |  |  | model only; no production counterpart with the same contract |
 | `ce-verify-verus::segments_partition_and_monotone` | partial |  |  | model only; no production counterpart with the same contract |
 | `ce-verify-verus::sleep_budget_ok` | partial |  |  | model only; no production counterpart with the same contract |

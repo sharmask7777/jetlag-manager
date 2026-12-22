@@ -499,12 +499,14 @@ path = "ce-verify-verus::caffeine_rolling_cap_exceeded_ng"
 status = "proven_model"
 artifacts = ["verus:caffeine_rolling_cap_exceeded_ng"]
 linked_by = ["vector_sync"]
+notes = "vector_sync exercises the plain-cargo mirror (#[cfg(not(verus_keep_ghost))]); the Verus exec model is hand-synced with the mirror and not mechanically linked"
 
 [[function]]
 path = "ce-verify-verus::clinical_gate_evaluate"
 status = "proven_model"
 artifacts = ["verus:clinical_gate_evaluate"]
 linked_by = ["vector_sync"]
+notes = "vector_sync exercises the plain-cargo mirror (#[cfg(not(verus_keep_ghost))]); the Verus exec model is hand-synced with the mirror and not mechanically linked"
 
 [[function]]
 path = "ce-verify-verus::primary_tiling_sound"

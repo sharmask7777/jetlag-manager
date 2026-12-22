@@ -3,6 +3,12 @@ use ce_verify_verus::{
     segments_partition_and_monotone, sleep_budget_ok, MS_PER_24H, NG_PER_MG,
 };
 
+// Trust-chain boundary: `cargo test` compiles this crate without `verus_keep_ghost`,
+// so the vector assertions below exercise the plain-Rust mirror functions
+// (`#[cfg(not(verus_keep_ghost))]` in `src/lib.rs`), not the proven Verus `exec fn`
+// models inside the `verus!` block. The mirror and the exec model are hand-synced;
+// the generated vectors do not mechanically link the proven model.
+
 /// Repository-relative path of the generated Verus model-sync vectors.
 ///
 /// Written by `cargo run -p ce-cli -- verify-vectors --out <path>` from
