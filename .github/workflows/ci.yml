@@ -398,6 +398,9 @@ jobs:
           lake build 2>&1 | tee /tmp/lean.log
           if grep -q sorryAx /tmp/lean.log; then echo "::error::sorryAx found"; exit 1; fi
 
+      - name: Lean constants are in sync with Rust
+        run: python3 scripts/gen_lean_constants.py --check
+
       - name: Install Verus (pinned)
         run: bash scripts/install_verus.sh
 

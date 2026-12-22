@@ -1,3 +1,4 @@
+import CircadianProofs.Constants
 import Mathlib.Analysis.SpecialFunctions.ExpDeriv
 import Mathlib.Analysis.SpecialFunctions.Log.Basic
 import Mathlib.Analysis.SpecialFunctions.Pow.Real
@@ -215,5 +216,12 @@ theorem effectiveAlertness_mem_Icc {base c : ℝ}
   unfold effectiveAlertness
   rw [max_eq_right hx0, min_eq_right hx1]
   exact ⟨hx0, hx1⟩
+
+-- Bridge examples: pin the numerals in `effectiveAlertness` and the documented
+-- process-S time constants to the shipped Rust constants.
+example : (18.2 : ℝ) = Constants.tauWakeH := by rfl
+example : (4.2 : ℝ) = Constants.tauSleepH := by rfl
+example : (12.5 : ℝ) = Constants.ic50MgL := by rfl
+example : (0.6 : ℝ) = Constants.gMax := by rfl
 
 end CircadianProofs.SleepCaffeine

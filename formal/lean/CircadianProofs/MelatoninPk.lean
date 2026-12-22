@@ -1,3 +1,4 @@
+import CircadianProofs.Constants
 import Mathlib.Analysis.SpecialFunctions.ExpDeriv
 
 /-!
@@ -262,6 +263,12 @@ theorem rk4_update_nonneg {h : ℝ} {y : MelatoninState}
     rw [this]
     clear this
     exact mul_nonneg h3_nn (by nlinarith [hsq_le, hcu_le, hqu_le])
+
+-- Bridge examples: the numerals the RK4 theorems above hard-code are the
+-- shipped Rust constants, so drift in either side fails the build here.
+example : (2.8188 : ℝ) = Constants.betaIpPerH := by rfl
+example : (1.206 : ℝ) = Constants.betaCpPerH := by rfl
+example : (1.4 : ℝ) = Constants.betaApPerH := by rfl
 
 /-- Logistic sigmoid melatonin effect matching shipped Rust `MelatoninPk::effect`:
     `M(H2) = M_MAX / (1 + exp((H_SAT - H2) / SIGMA))`
