@@ -1,4 +1,5 @@
 # Verification ledger: every shipped public function appears exactly once.
+# Limitation: trait-impl methods are not enumerated (trait impls cannot carry `pub`).
 # Statuses: proven_shipped | proven_model | partial | uncovered | not_applicable
 # Seeded by scripts/check_verification_ledger.py --init; classify entries by hand.
 
@@ -255,8 +256,43 @@ status = "partial"
 notes = "Covered by concrete integration test ce-core/tests/trip_segments_boundary_test.rs (exactly 36 h does not split, 36 h + 1 ms does)"
 
 [[function]]
+path = "ce-ffi::ce_caffeine_rolling_cap_exceeded_json"
+status = "uncovered"
+notes = "Miri checks UB, not functional correctness"
+
+[[function]]
+path = "ce-ffi::ce_current_profile_clinical_warning_codes_json"
+status = "uncovered"
+notes = "Miri checks UB, not functional correctness"
+
+[[function]]
+path = "ce-ffi::ce_evaluate_clinical_gates_json"
+status = "uncovered"
+notes = "Miri checks UB, not functional correctness"
+
+[[function]]
+path = "ce-ffi::ce_free_buffer"
+status = "uncovered"
+notes = "Miri checks UB, not functional correctness"
+
+[[function]]
 path = "ce-ffi::ce_is_valid_sleep_window"
 status = "uncovered"
+
+[[function]]
+path = "ce-ffi::ce_sleep_budget_json"
+status = "uncovered"
+notes = "Miri checks UB, not functional correctness"
+
+[[function]]
+path = "ce-ffi::ce_solve_trip_json"
+status = "uncovered"
+notes = "Miri checks UB, not functional correctness"
+
+[[function]]
+path = "ce-ffi::ce_validate_plan_json"
+status = "uncovered"
+notes = "Miri checks UB, not functional correctness"
 
 [[function]]
 path = "ce-math::asin"

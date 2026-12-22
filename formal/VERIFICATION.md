@@ -9,9 +9,9 @@
 | proven_shipped | 6 |
 | proven_model | 2 |
 | partial | 16 |
-| uncovered | 106 |
+| uncovered | 113 |
 | not_applicable | 0 |
-| **total** | **130** |
+| **total** | **137** |
 
 ## Functions
 
@@ -74,7 +74,14 @@
 | `ce-core::trip_segments::shortest_shift_delta_phi` | uncovered |  |  |  |
 | `ce-core::trip_segments::should_split_segment_at_layover_core` | proven_shipped | `kani:proof_should_split_segment_boundary` |  |  |
 | `ce-core::trip_segments::split_trip_segments` | partial |  |  | Covered by concrete integration test ce-core/tests/trip_segments_boundary_test.rs (exactly 36 h does not split, 36 h + 1 ms does) |
+| `ce-ffi::ce_caffeine_rolling_cap_exceeded_json` | uncovered |  |  | Miri checks UB, not functional correctness |
+| `ce-ffi::ce_current_profile_clinical_warning_codes_json` | uncovered |  |  | Miri checks UB, not functional correctness |
+| `ce-ffi::ce_evaluate_clinical_gates_json` | uncovered |  |  | Miri checks UB, not functional correctness |
+| `ce-ffi::ce_free_buffer` | uncovered |  |  | Miri checks UB, not functional correctness |
 | `ce-ffi::ce_is_valid_sleep_window` | uncovered |  |  |  |
+| `ce-ffi::ce_sleep_budget_json` | uncovered |  |  | Miri checks UB, not functional correctness |
+| `ce-ffi::ce_solve_trip_json` | uncovered |  |  | Miri checks UB, not functional correctness |
+| `ce-ffi::ce_validate_plan_json` | uncovered |  |  | Miri checks UB, not functional correctness |
 | `ce-math::asin` | uncovered |  |  |  |
 | `ce-math::atan2` | uncovered |  |  |  |
 | `ce-math::cos` | uncovered |  |  |  |
