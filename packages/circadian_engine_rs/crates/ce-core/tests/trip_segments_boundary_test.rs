@@ -58,3 +58,8 @@ fn just_over_36h_layover_splits() {
     assert_eq!(segs[1].segment_type, SegmentType::Homebound);
     assert_eq!(total_legs(&segs), 2);
 }
+
+#[test]
+fn empty_legs_error() {
+    assert!(split_trip_segments(&[]).is_err());
+}
