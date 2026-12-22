@@ -92,6 +92,22 @@ String fieldText(WidgetTester tester, String key) {
       .text;
 }
 
+String? dropdownValue(WidgetTester tester, String key) {
+  return tester.state<FormFieldState<String>>(find.byKey(ValueKey(key))).value;
+}
+
+Future<void> selectHomeTz(WidgetTester tester, String tz) async {
+  final dropdown = find.byKey(const ValueKey('trip_home_tz'));
+  await ensureVisibleSlow(tester, dropdown);
+  await tester.tap(dropdown);
+  await settle(tester);
+  final option = find.text(tz);
+  await tester.scrollUntilVisible(option, -400, scrollable: find.byType(Scrollable).last);
+  await settle(tester);
+  await tester.tap(option.last);
+  await settle(tester);
+}
+
 AirportDatabase makeAirportDb() {
   final raw = sqlite3pkg.sqlite3.openInMemory()
     ..execute('''
@@ -540,7 +556,7 @@ void main() {
       await tapId(tester, 'scan_review_add');
 
       expect(byId('saved_leg_0'), findsOneWidget);
-      expect(fieldText(tester, 'trip_home_tz'), 'Asia/Kolkata');
+      expect(dropdownValue(tester, 'trip_home_tz'), 'Asia/Kolkata');
     });
 
     testWidgets('a user-edited home timezone is not overwritten by a scanned leg', (tester) async {
@@ -548,13 +564,13 @@ void main() {
         result: const TicketOcrSuccess(rawText: _twoLegOcrText, lines: _twoLegOcrLines),
       );
       await pumpApp(tester, extraOverrides: scanOverrides(ocr));
-      await enterByKey(tester, 'trip_home_tz', 'Europe/Paris');
+      await selectHomeTz(tester, 'Europe/Paris');
 
       await tapId(tester, 'trip_scan_ticket');
       await tapId(tester, 'scan_review_add');
 
       expect(byId('saved_leg_0'), findsOneWidget);
-      expect(fieldText(tester, 'trip_home_tz'), 'Europe/Paris');
+      expect(dropdownValue(tester, 'trip_home_tz'), 'Europe/Paris');
     });
 
     testWidgets('scan cancel leaves existing legs untouched and shows no error', (tester) async {
@@ -761,10 +777,6 @@ void main() {
   });
 
   group('home timezone (UI-10)', () {
-    String? dropdownValue(WidgetTester tester, String key) {
-      return tester.state<FormFieldState<String>>(find.byKey(ValueKey(key))).value;
-    }
-
     testWidgets('first saved leg fills an untouched home timezone', (tester) async {
       await pumpApp(tester);
       await enterDefaultLeg(tester);
