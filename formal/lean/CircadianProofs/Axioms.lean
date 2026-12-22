@@ -7,7 +7,7 @@ import CircadianProofs.SolarEphemeris
 /-!
 # Axiom audit
 
-One `#print axioms` per theorem in the proof modules (17 theorems at the time
+One `#print axioms` per theorem in the proof modules (18 theorems at the time
 of writing). A healthy transcript lists only Lean's standard axioms
 (`propext`, `Classical.choice`, `Quot.sound`); any `sorryAx` in the build log
 fails the `Lean axiom audit` grep in the `rust-verify-heavy` CI job.
@@ -22,6 +22,7 @@ Note: this module imports the individual proof modules, never the root
 #print axioms CircadianProofs.MelatoninPk.continuous_flow_nonneg
 #print axioms CircadianProofs.MelatoninPk.euler_stage_nonneg
 #print axioms CircadianProofs.MelatoninPk.rk4_stages_nonneg
+#print axioms CircadianProofs.MelatoninPk.rk4_update_nonneg
 #print axioms CircadianProofs.MelatoninPk.effect_mem_Ioo
 #print axioms CircadianProofs.MelatoninPk.effect_mem_Icc
 
