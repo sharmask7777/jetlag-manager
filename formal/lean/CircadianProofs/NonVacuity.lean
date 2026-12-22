@@ -11,10 +11,6 @@ One `example` per theorem in the proof modules, instantiating every hypothesis
 with concrete values. A theorem whose hypotheses cannot be instantiated is
 vacuous, so a missing example here is a finding, not an exemption.
 
-`SleepCaffeine.effectiveAlertness_mem_Icc` is intentionally absent: its model
-is known to be wrong and is repaired in a later task, so an example now would
-only witness the wrong shape. It is still axiom-audited in `Axioms.lean`.
-
 Note: this module imports the individual proof modules, never the root
 `CircadianProofs` module (the root imports this file).
 -/
@@ -81,6 +77,34 @@ example :
   MelatoninPk.rk4_stages_nonneg (h := 0.01) (y := ⟨1, 1, 1⟩)
     (by norm_num) (by norm_num) (by norm_num) (by norm_num)
 
+-- MelatoninPk.rk4_update_nonneg
+example :
+    let ka : ℝ := 2.8188
+    let ke : ℝ := 1.206
+    let kp : ℝ := 1.4
+    let y : MelatoninPk.MelatoninState := ⟨1, 1, 1⟩
+    let k1 := MelatoninPk.rhs ka ke kp y
+    let y1 : MelatoninPk.MelatoninState :=
+      { h1 := y.h1 + 0.01 / 2 * k1.h1
+        h2 := y.h2 + 0.01 / 2 * k1.h2
+        h3 := y.h3 + 0.01 / 2 * k1.h3 }
+    let k2 := MelatoninPk.rhs ka ke kp y1
+    let y2 : MelatoninPk.MelatoninState :=
+      { h1 := y.h1 + 0.01 / 2 * k2.h1
+        h2 := y.h2 + 0.01 / 2 * k2.h2
+        h3 := y.h3 + 0.01 / 2 * k2.h3 }
+    let k3 := MelatoninPk.rhs ka ke kp y2
+    let y3 : MelatoninPk.MelatoninState :=
+      { h1 := y.h1 + 0.01 * k3.h1
+        h2 := y.h2 + 0.01 * k3.h2
+        h3 := y.h3 + 0.01 * k3.h3 }
+    let k4 := MelatoninPk.rhs ka ke kp y3
+    0 ≤ y.h1 + 0.01 / 6 * (k1.h1 + 2 * k2.h1 + 2 * k3.h1 + k4.h1) ∧
+    0 ≤ y.h2 + 0.01 / 6 * (k1.h2 + 2 * k2.h2 + 2 * k3.h2 + k4.h2) ∧
+    0 ≤ y.h3 + 0.01 / 6 * (k1.h3 + 2 * k2.h3 + 2 * k3.h3 + k4.h3) :=
+  MelatoninPk.rk4_update_nonneg (h := 0.01) (y := ⟨1, 1, 1⟩)
+    (by norm_num) (by norm_num) (by norm_num) (by norm_num)
+
 -- MelatoninPk.effect_mem_Ioo
 example : 0 < MelatoninPk.effect 0.019513 861 50 400 ∧
     MelatoninPk.effect 0.019513 861 50 400 < 0.019513 :=
@@ -127,7 +151,9 @@ example : (6.0 : ℝ) ≤ SleepCaffeine.fr13CutoffH 3 :=
 example : SleepCaffeine.baseAlertness 0.5 ∈ Set.Icc (0 : ℝ) 1 :=
   SleepCaffeine.baseAlertness_mem_Icc 0.5
 
--- SleepCaffeine.effectiveAlertness_mem_Icc: deferred, see the module note.
+-- SleepCaffeine.effectiveAlertness_mem_Icc
+example : SleepCaffeine.effectiveAlertness 0.5 2 ∈ Set.Icc (0 : ℝ) 1 :=
+  SleepCaffeine.effectiveAlertness_mem_Icc (base := 0.5) (c := 2) (by norm_num) (by norm_num)
 
 -- PhaseEstimator.tauC_mem_Icc
 example : PhaseEstimator.clampTauC 24 ∈ Set.Icc (23.85 : ℝ) 24.45 :=

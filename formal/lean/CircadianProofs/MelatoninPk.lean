@@ -17,13 +17,16 @@ Proves:
    non-negative contributions from `H1(s)` and `H3(s)`.)
 2. `euler_stage_nonneg`: generic explicit Euler stage preserves non-negativity
    when `0 ≤ α * h * max(ka, ke, kp) ≤ 1`.
-3. `rk4_stages_nonneg`: all three RK4 intermediate stages (`y1, y2, y3`) and the
-   full linear RK4 update preserve non-negativity of `(h1, h2, h3)` for
-   `h ∈ [0, 0.05]` using the shipped constants (`2.8188, 1.206, 1.4`), since
-   `0.05 * 2.8188 = 0.14094 ≤ 1`.
+3. `rk4_stages_nonneg`: all three RK4 intermediate stages (`y1, y2, y3`) and
+   `rk4_update_nonneg`: the full linear RK4 update preserve non-negativity of
+   `(h1, h2, h3)` for `h ∈ [0, 0.05]` using the shipped constants
+   (`2.8188, 1.206, 1.4`), since `0.05 * 2.8188 = 0.14094 ≤ 1`.
 4. `effect_mem_Ioo` and `effect_mem_Icc`: the shipped logistic sigmoid
    `M_MAX / (1 + exp((H_SAT - h2) / SIGMA))` lies strictly in `(0, M_MAX)` over `ℝ`.
    (Note: `dt_h == 0.0` in Rust `MelatoninPk::step` returns early without adding oral bolus.)
+
+`rhs` is the homogeneous right-hand side; `rhsWithSynthesis` adds the non-negative
+pineal synthesis term the shipped `MelatoninPk::derivative` applies to `dh1`.
 -/
 
 namespace CircadianProofs.MelatoninPk
@@ -45,6 +48,11 @@ noncomputable def rhs (ka ke kp : ℝ) (y : MelatoninState) : MelatoninState :=
     h2 := ka * y.h1 - ke * y.h2 + kp * y.h3
     h3 := -kp * y.h3 }
 
+/-- Full derivative including non-negative pineal synthesis (Rust `melatonin_pk.rs:177-182`). -/
+noncomputable def rhsWithSynthesis (ka ke kp synthesis : ℝ) (y : MelatoninState) : MelatoninState :=
+  let k := rhs ka ke kp y
+  { h1 := k.h1 + synthesis, h2 := k.h2, h3 := k.h3 }
+
 /-- Decoupled exponential decay bounds for `(h1, h2, h3)` remain non-negative for `t ≥ 0`. -/
 theorem continuous_flow_nonneg {ka ke kp t h1₀ h2₀ h3₀ : ℝ}
     (_hka : 0 ≤ ka) (_hke : 0 ≤ ke) (_hkp : 0 ≤ kp) (_ht : 0 ≤ t)
@@ -59,7 +67,7 @@ theorem continuous_flow_nonneg {ka ke kp t h1₀ h2₀ h3₀ : ℝ}
 /-- Single Euler step `y + α * h * rhs(y)` preserves non-negativity when
     `0 ≤ α * h * max ka (max ke kp) ≤ 1`. -/
 theorem euler_stage_nonneg {ka ke kp α h : ℝ} {y : MelatoninState}
-    (hka : 0 ≤ ka) (hke : 0 ≤ ke) (hkp : 0 ≤ kp)
+    (hka : 0 ≤ ka) (_hke : 0 ≤ ke) (hkp : 0 ≤ kp)
     (hα : 0 ≤ α) (hh : 0 ≤ h)
     (h1_nn : 0 ≤ y.h1) (h2_nn : 0 ≤ y.h2) (h3_nn : 0 ≤ y.h3)
     (h_ka : α * h * ka ≤ 1) (h_ke : α * h * ke ≤ 1) (h_kp : α * h * kp ≤ 1) :
@@ -125,53 +133,135 @@ theorem rk4_stages_nonneg {h : ℝ} {y : MelatoninState}
       (by linarith) (by linarith) (by linarith)
     dsimp [rhs] at h1
     simpa [div_eq_mul_inv, mul_comm, mul_left_comm, mul_assoc] using h1
-  · -- Stage 2: y2 = y + (h/2) k2 (coefficients in h are nonnegative polynomials bounded by 1)
+  · -- Stage 2: y2 = y + (h/2) k2
     refine ⟨?_, ?_, ?_⟩
     · have : y.h1 + h / 2 * (-2.8188 * (y.h1 + h / 2 * (-2.8188 * y.h1))) =
-          (1 - 1.4094 * h + 1.98640836 * (h * h)) * y.h1 := by ring
+          (1 - 7047 / 5000 * h + 49660209 / 25000000 * (h * h)) * y.h1 := by ring
       rw [this]
+      clear this
       exact mul_nonneg (by nlinarith) h1_nn
     · have : y.h2 + h / 2 * (2.8188 * (y.h1 + h / 2 * (-2.8188 * y.h1)) -
           1.206 * (y.h2 + h / 2 * (2.8188 * y.h1 - 1.206 * y.h2 + 1.4 * y.h3)) +
           1.4 * (y.h3 + h / 2 * (-1.4 * y.h3))) =
-          (1 - 0.603 * h + 0.363609 * (h * h)) * y.h2 +
-          (1.4094 * h - 2.83641786 * (h * h)) * y.h1 +
-          (0.7 * h - 0.9121 * (h * h)) * y.h3 := by ring
+          (1 - 603 / 1000 * h + 363609 / 1000000 * (h * h)) * y.h2 +
+          (7047 / 5000 * h - 35453457 / 12500000 * (h * h)) * y.h1 +
+          (7 / 10 * h - 9121 / 10000 * (h * h)) * y.h3 := by ring
       rw [this]
+      clear this
       exact add_nonneg
         (add_nonneg (mul_nonneg (by nlinarith) h2_nn) (mul_nonneg (by nlinarith) h1_nn))
         (mul_nonneg (by nlinarith) h3_nn)
     · have : y.h3 + h / 2 * (-1.4 * (y.h3 + h / 2 * (-1.4 * y.h3))) =
-          (1 - 0.7 * h + 0.49 * (h * h)) * y.h3 := by ring
+          (1 - 7 / 10 * h + 49 / 100 * (h * h)) * y.h3 := by ring
       rw [this]
+      clear this
       exact mul_nonneg (by nlinarith) h3_nn
   · -- Stage 3: y3 = y + h k3
     refine ⟨?_, ?_, ?_⟩
     · have : y.h1 + h * (-2.8188 * (y.h1 + h / 2 * (-2.8188 * (y.h1 + h / 2 * (-2.8188 * y.h1))))) =
-          (1 - 2.8188 * h + 3.97281672 * (h * h) - 5.599287885168 * (h * h * h)) * y.h1 := by ring
+          (1 - 7047 / 2500 * h + 49660209 / 12500000 * (h * h) -
+            349955492823 / 62500000000 * (h * h * h)) * y.h1 := by ring
       rw [this]
-      have hsq : 0 ≤ h * h := mul_nonneg hh0 hh0
+      clear this
       exact mul_nonneg (by nlinarith) h1_nn
-    · -- Stage 3 H2: explicit nonnegative polynomial coefficients for h ∈ [0, 0.05]
-      have : y.h2 + h * (2.8188 * (y.h1 + h / 2 * (-2.8188 * (y.h1 + h / 2 * (-2.8188 * y.h1)))) -
+    · have : y.h2 + h * (2.8188 * (y.h1 + h / 2 * (-2.8188 * (y.h1 + h / 2 * (-2.8188 * y.h1)))) -
           1.206 * (y.h2 + h / 2 * (2.8188 * (y.h1 + h / 2 * (-2.8188 * y.h1)) -
             1.206 * (y.h2 + h / 2 * (2.8188 * y.h1 - 1.206 * y.h2 + 1.4 * y.h3)) +
             1.4 * (y.h3 + h / 2 * (-1.4 * y.h3)))) +
           1.4 * (y.h3 + h / 2 * (-1.4 * (y.h3 + h / 2 * (-1.4 * y.h3))))) =
-          (1 - 1.206 * h + 0.727218 * (h * h) - 0.438512454 * (h * h * h)) * y.h2 +
-          (2.8188 * h - 5.67283572 * (h * h) + 7.43427252198 * (h * h * h)) * y.h1 +
-          (1.4 * h - 1.8242 * (h * h) + 1.7871926 * (h * h * h)) * y.h3 := by ring
+          (1 - 603 / 500 * h + 363609 / 500000 * (h * h) -
+            219256227 / 500000000 * (h * h * h)) * y.h2 +
+          (7047 / 2500 * h - 35453457 / 6250000 * (h * h) +
+            563739838533 / 62500000000 * (h * h * h)) * y.h1 +
+          (7 / 5 * h - 9121 / 5000 * (h * h) + 8929963 / 5000000 * (h * h * h)) * y.h3 := by ring
       rw [this]
-      have hsq : 0 ≤ h * h := mul_nonneg hh0 hh0
-      have hcu : 0 ≤ h * h * h := mul_nonneg hsq hh0
+      clear this
       exact add_nonneg
         (add_nonneg (mul_nonneg (by nlinarith) h2_nn) (mul_nonneg (by nlinarith) h1_nn))
         (mul_nonneg (by nlinarith) h3_nn)
     · have : y.h3 + h * (-1.4 * (y.h3 + h / 2 * (-1.4 * (y.h3 + h / 2 * (-1.4 * y.h3))))) =
-          (1 - 1.4 * h + 0.98 * (h * h) - 0.686 * (h * h * h)) * y.h3 := by ring
+          (1 - 7 / 5 * h + 49 / 50 * (h * h) - 343 / 500 * (h * h * h)) * y.h3 := by ring
       rw [this]
-      have hsq : 0 ≤ h * h := mul_nonneg hh0 hh0
+      clear this
       exact mul_nonneg (by nlinarith) h3_nn
+
+/-- The complete RK4 update `y + h/6 (k1 + 2k2 + 2k3 + k4)` preserves non-negativity
+    for `h ∈ [0, 0.05]` with the shipped constants. -/
+theorem rk4_update_nonneg {h : ℝ} {y : MelatoninState}
+    (hh : h ∈ Set.Icc (0 : ℝ) 0.05)
+    (h1_nn : 0 ≤ y.h1) (h2_nn : 0 ≤ y.h2) (h3_nn : 0 ≤ y.h3) :
+    let ka : ℝ := 2.8188
+    let ke : ℝ := 1.206
+    let kp : ℝ := 1.4
+    let k1 := rhs ka ke kp y
+    let y1 : MelatoninState := { h1 := y.h1 + h / 2 * k1.h1, h2 := y.h2 + h / 2 * k1.h2, h3 := y.h3 + h / 2 * k1.h3 }
+    let k2 := rhs ka ke kp y1
+    let y2 : MelatoninState := { h1 := y.h1 + h / 2 * k2.h1, h2 := y.h2 + h / 2 * k2.h2, h3 := y.h3 + h / 2 * k2.h3 }
+    let k3 := rhs ka ke kp y2
+    let y3 : MelatoninState := { h1 := y.h1 + h * k3.h1, h2 := y.h2 + h * k3.h2, h3 := y.h3 + h * k3.h3 }
+    let k4 := rhs ka ke kp y3
+    0 ≤ y.h1 + h / 6 * (k1.h1 + 2 * k2.h1 + 2 * k3.h1 + k4.h1) ∧
+    0 ≤ y.h2 + h / 6 * (k1.h2 + 2 * k2.h2 + 2 * k3.h2 + k4.h2) ∧
+    0 ≤ y.h3 + h / 6 * (k1.h3 + 2 * k2.h3 + 2 * k3.h3 + k4.h3) := by
+  dsimp only
+  dsimp [rhs]
+  have hh0 : 0 ≤ h := hh.1
+  have hh1 : h ≤ 0.05 := hh.2
+  have hsq_le : h * h ≤ 0.05 * h := by nlinarith
+  have hcu_le : h * h * h ≤ 0.0025 * h := by nlinarith [hsq_le]
+  have hqu_le : h * h * h * h ≤ 0.000125 * h := by nlinarith [hcu_le]
+  refine ⟨?_, ?_, ?_⟩
+  · have : y.h1 + h / 6 *
+        (-2.8188 * y.h1 +
+          2 * (-2.8188 * (y.h1 + h / 2 * (-2.8188 * y.h1))) +
+          2 * (-2.8188 * (y.h1 + h / 2 * (-2.8188 * (y.h1 + h / 2 * (-2.8188 * y.h1))))) +
+          (-2.8188 * (y.h1 + h * (-2.8188 * (y.h1 + h / 2 * (-2.8188 * (y.h1 + h / 2 * (-2.8188 * y.h1)))))))) =
+        y.h1 * (1 - 7047 / 2500 * h + 49660209 / 12500000 * (h * h) -
+          116651830941 / 31250000000 * (h * h * h) +
+          822045452641227 / 312500000000000 * (h * h * h * h)) := by ring
+    rw [this]
+    clear this
+    exact mul_nonneg h1_nn (by nlinarith [hsq_le, hcu_le, hqu_le])
+  · have : y.h2 + h / 6 *
+        ((2.8188 * y.h1 - 1.206 * y.h2 + 1.4 * y.h3) +
+          2 * (2.8188 * (y.h1 + h / 2 * (-2.8188 * y.h1)) -
+            1.206 * (y.h2 + h / 2 * (2.8188 * y.h1 - 1.206 * y.h2 + 1.4 * y.h3)) +
+            1.4 * (y.h3 + h / 2 * (-1.4 * y.h3))) +
+          2 * (2.8188 * (y.h1 + h / 2 * (-2.8188 * (y.h1 + h / 2 * (-2.8188 * y.h1)))) -
+            1.206 * (y.h2 + h / 2 * (2.8188 * (y.h1 + h / 2 * (-2.8188 * y.h1)) -
+              1.206 * (y.h2 + h / 2 * (2.8188 * y.h1 - 1.206 * y.h2 + 1.4 * y.h3)) +
+              1.4 * (y.h3 + h / 2 * (-1.4 * y.h3)))) +
+            1.4 * (y.h3 + h / 2 * (-1.4 * (y.h3 + h / 2 * (-1.4 * y.h3))))) +
+          (2.8188 * (y.h1 + h * (-2.8188 * (y.h1 + h / 2 * (-2.8188 * (y.h1 + h / 2 * (-2.8188 * y.h1)))))) -
+            1.206 * (y.h2 + h * (2.8188 * (y.h1 + h / 2 * (-2.8188 * (y.h1 + h / 2 * (-2.8188 * y.h1)))) -
+              1.206 * (y.h2 + h / 2 * (2.8188 * (y.h1 + h / 2 * (-2.8188 * y.h1)) -
+                1.206 * (y.h2 + h / 2 * (2.8188 * y.h1 - 1.206 * y.h2 + 1.4 * y.h3)) +
+                1.4 * (y.h3 + h / 2 * (-1.4 * y.h3)))) +
+              1.4 * (y.h3 + h / 2 * (-1.4 * (y.h3 + h / 2 * (-1.4 * y.h3)))))) +
+            1.4 * (y.h3 + h * (-1.4 * (y.h3 + h / 2 * (-1.4 * (y.h3 + h / 2 * (-1.4 * y.h3)))))))) =
+        y.h1 * (7047 / 2500 * h - 35453457 / 6250000 * (h * h) +
+            187913279511 / 31250000000 * (h * h * h) -
+            347150997591723 / 78125000000000 * (h * h * h * h)) +
+          y.h2 * (1 - 603 / 500 * h + 363609 / 500000 * (h * h) -
+            73085409 / 250000000 * (h * h * h) +
+            44070501627 / 500000000000 * (h * h * h * h)) +
+          y.h3 * (7 / 5 * h - 9121 / 5000 * (h * h) + 8929963 / 7500000 * (h * h * h) -
+            7785767689 / 15000000000 * (h * h * h * h)) := by ring
+    rw [this]
+    clear this
+    exact add_nonneg
+      (add_nonneg (mul_nonneg h1_nn (by nlinarith [hsq_le, hcu_le, hqu_le])) (mul_nonneg h2_nn (by nlinarith [hsq_le, hcu_le, hqu_le])))
+      (mul_nonneg h3_nn (by nlinarith [hsq_le, hcu_le, hqu_le]))
+  · have : y.h3 + h / 6 *
+        (-1.4 * y.h3 +
+          2 * (-1.4 * (y.h3 + h / 2 * (-1.4 * y.h3))) +
+          2 * (-1.4 * (y.h3 + h / 2 * (-1.4 * (y.h3 + h / 2 * (-1.4 * y.h3))))) +
+          (-1.4 * (y.h3 + h * (-1.4 * (y.h3 + h / 2 * (-1.4 * (y.h3 + h / 2 * (-1.4 * y.h3)))))))) =
+        y.h3 * (1 - 7 / 5 * h + 49 / 50 * (h * h) - 343 / 750 * (h * h * h) +
+          2401 / 15000 * (h * h * h * h)) := by ring
+    rw [this]
+    clear this
+    exact mul_nonneg h3_nn (by nlinarith [hsq_le, hcu_le, hqu_le])
 
 /-- Logistic sigmoid melatonin effect matching shipped Rust `MelatoninPk::effect`:
     `M(H2) = M_MAX / (1 + exp((H_SAT - H2) / SIGMA))`
