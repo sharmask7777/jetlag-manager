@@ -38,7 +38,7 @@ VERUS_LIB = CRATES / "ce-verify-verus" / "src" / "lib.rs"
 LEAN_ROOT = Path("formal/lean")
 DREAL_ROOT = Path("formal/dreal")
 
-FN_RE = re.compile(r'^\s*pub(?:\s+const)?(?:\s+extern\s+"C")?\s+fn\s+([A-Za-z0-9_]+)')
+FN_RE = re.compile(r'^\s*pub(?:\s+(?:const|async|unsafe))*(?:\s+extern\s+"C")?\s+fn\s+([A-Za-z0-9_]+)')
 IMPL_RE = re.compile(r'^\s*impl(?:<[^>]*>)?\s+([A-Za-z0-9_]+)')
 KANI_ATTR_RE = re.compile(r'^#\[kani::proof\]')
 KANI_FN_RE = re.compile(r'\bfn\s+([A-Za-z0-9_]+)')
@@ -102,6 +102,10 @@ def _lean_artifacts(lean_root: Path) -> set[str]:
     # (e.g. `lean:SleepCaffeine.advanceS_mem_Icc` for SleepCaffeine.lean).
     found: set[str] = set()
     for path in sorted(lean_root.rglob("*.lean")):
+        if ".lake" in path.parts:
+            # Lake's build dir vendors all of Mathlib on a built machine; its
+            # theorem names must not count as known artifacts.
+            continue
         module = path.stem
         for raw in path.read_text(encoding="utf-8").splitlines():
             line = raw.split("--", 1)[0]

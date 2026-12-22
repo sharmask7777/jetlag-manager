@@ -47,6 +47,16 @@ status = "uncovered"
     proc = run(root, ledger)
     assert proc.returncode == 0, proc.stderr
 
+def test_unsafe_extern_and_async_exports_are_enumerated(tmp_path):
+    root = make_workspace(
+        tmp_path,
+        'pub unsafe extern "C" fn delta() {}\npub async fn epsilon() {}\n',
+    )
+    proc = run(root, "")
+    assert proc.returncode == 1
+    assert "missing ledger entry: demo::delta" in proc.stderr
+    assert "missing ledger entry: demo::epsilon" in proc.stderr
+
 def test_missing_entry_fails_with_function_name(tmp_path):
     root = make_workspace(tmp_path, SOURCE)
     proc = run(root, '[[function]]\npath = "demo::alpha"\nstatus = "uncovered"\n')
@@ -64,6 +74,15 @@ def test_proven_model_without_link_fails(tmp_path):
     proc = run(root, '[[function]]\npath = "demo::alpha"\nstatus = "proven_model"\nartifacts = ["lean:Foo.bar"]\n')
     assert proc.returncode == 1
     assert "proven_model requires linked_by" in proc.stderr
+
+def test_lake_build_artifacts_are_not_known_artifacts(tmp_path):
+    root = make_workspace(tmp_path, "pub fn alpha() {}\n")
+    lake = root / "formal" / "lean" / ".lake" / "packages" / "mathlib"
+    lake.mkdir(parents=True)
+    (lake / "Foo.lean").write_text("theorem bar : True := trivial\n")
+    proc = run(root, '[[function]]\npath = "demo::alpha"\nstatus = "partial"\nartifacts = ["lean:Foo.bar"]\n')
+    assert proc.returncode == 1
+    assert "unknown artifact: lean:Foo.bar" in proc.stderr
 
 def test_unknown_artifact_fails(tmp_path):
     root = make_workspace(tmp_path, "pub fn alpha() {}\n")
