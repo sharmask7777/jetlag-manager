@@ -3,7 +3,9 @@
 # flutter integration journey, then run Maestro flows.
 #
 # Env:
-#   E2E_SUITE       smoke | full | all | none   (default: smoke; none =
+#   E2E_SUITE       smoke | full | ocr | all | none   (default: smoke;
+#                                         ocr = opt-in OCR sample pool, not
+#                                         part of `all`; none =
 #                                         build/install/integration only)
 #   E2E_INTEGRATION 1 | 0                (default: 1; set 0 for the fast PR
 #                                         Maestro-smoke gate)
@@ -31,6 +33,11 @@ export PATH="${HOME}/flutter/bin:${HOME}/Library/Android/sdk/platform-tools:${HO
 
 SUITE="${E2E_SUITE:-smoke}"
 RUN_INTEGRATION="${E2E_INTEGRATION:-1}"
+# The OCR suite is about native OCR on the simulator/emulator; the Dart
+# integration journey is not part of it unless explicitly asked for.
+if [[ "${SUITE}" == "ocr" && -z "${E2E_INTEGRATION:-}" ]]; then
+  RUN_INTEGRATION=0
+fi
 SKIP_BUILD="${E2E_SKIP_BUILD:-0}"
 APK="build/app/outputs/flutter-apk/app-debug.apk"
 mkdir -p build/e2e
@@ -142,6 +149,10 @@ case "${SUITE}" in
     run_flow .maestro/visual_plan.yaml \
       build/e2e/maestro-visual-android.xml build/e2e/maestro-visual-android
     ;;
+  ocr)
+    run_flow .maestro/ocr_samples.yaml \
+      build/e2e/maestro-ocr-android.xml build/e2e/maestro-ocr-android
+    ;;
   all)
     run_flow .maestro/smoke_onboarding_to_plan.yaml \
       build/e2e/maestro-smoke-android.xml build/e2e/maestro-smoke-android
@@ -151,7 +162,7 @@ case "${SUITE}" in
       build/e2e/maestro-visual-android.xml build/e2e/maestro-visual-android
     ;;
   *)
-    echo "unknown E2E_SUITE=${SUITE} (smoke|full|all)" >&2
+    echo "unknown E2E_SUITE=${SUITE} (smoke|full|visual|ocr|all|none)" >&2
     exit 1
     ;;
 esac

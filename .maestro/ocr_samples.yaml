@@ -1,0 +1,46 @@
+# Opt-in OCR sample pool (E2E_SUITE=ocr): every bundled sample runs through the
+# real on-device OCR (Vision / ML Kit) and the review sheet asserts the parsed
+# route. Not tagged smoke; not part of E2E_SUITE=all.
+appId: com.jetlagmanager.jetlag_manager
+name: Ticket OCR sample pool
+---
+- launchApp:
+    clearState: true
+- tapOn:
+    text: "Allow"
+    optional: true
+- waitForAnimationToEnd:
+    timeout: 10000
+- runFlow: subflows/onboarding.yaml
+- runFlow: subflows/create_trip.yaml
+# Re-open the saved trip in the builder.
+- tapOn: "BLR to SFO trip.*"
+- extendedWaitUntil:
+    visible:
+      id: "trip_upload_ticket"
+    timeout: 30000
+- runFlow:
+    file: subflows/ocr_sample_legs.yaml
+    env:
+      SAMPLE: single_leg_pdf
+      ROUTE: "DEL → SFO"
+- runFlow:
+    file: subflows/ocr_sample_legs.yaml
+    env:
+      SAMPLE: multi_page_pdf
+      ROUTE: "DEL → BLR"
+- runFlow:
+    file: subflows/ocr_sample_legs.yaml
+    env:
+      SAMPLE: single_leg_png
+      ROUTE: "DEL → SFO"
+# Noise-only sample: OCR succeeds but no leg parses -> empty state.
+- tapOn:
+    id: "ocr_samples_menu"
+- tapOn:
+    id: "ocr_sample_noise_only_pdf"
+- extendedWaitUntil:
+    visible: "No flight legs were detected in the scanned text."
+    timeout: 90000
+- tapOn:
+    id: "scan_review_cancel"
