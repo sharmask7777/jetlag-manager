@@ -165,8 +165,8 @@ pub fn compare_quick_turnaround(
     }
 
     let solver = HierarchicalCircadianSolver;
-    let shift_res = solver.solve(input, Some(SolverTargetMode::ShiftExcursion), false);
-    let anchor_res = solver.solve(input, Some(SolverTargetMode::HomeAnchor), false);
+    let shift_res = solver.solve(input, Some(SolverTargetMode::ShiftExcursion));
+    let anchor_res = solver.solve(input, Some(SolverTargetMode::HomeAnchor));
     resolve_dual_results(
         input,
         shift_res,
@@ -365,7 +365,7 @@ mod tests {
     fn relabel_recertified_rejects_a_mode_mismatch() {
         let input = round_trip_input();
         let anchor = HierarchicalCircadianSolver
-            .solve(&input, Some(SolverTargetMode::HomeAnchor), false)
+            .solve(&input, Some(SolverTargetMode::HomeAnchor))
             .expect("anchor solve succeeds");
         assert!(
             relabel_recertified(
@@ -385,7 +385,7 @@ mod tests {
     fn relabel_recertified_returns_the_new_strategy_when_the_mode_matches() {
         let input = round_trip_input();
         let shift = HierarchicalCircadianSolver
-            .solve(&input, Some(SolverTargetMode::ShiftExcursion), false)
+            .solve(&input, Some(SolverTargetMode::ShiftExcursion))
             .expect("shift solve succeeds");
         assert_eq!(shift.as_plan().strategy, Strategy::ShiftDelay);
         let recertified = relabel_recertified(

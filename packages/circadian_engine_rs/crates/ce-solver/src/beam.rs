@@ -2,6 +2,9 @@
 
 use std::cmp::Ordering;
 
+#[cfg(any(test, feature = "test-instrumentation"))]
+use std::cell::Cell;
+
 use ce_core::clinical_gates::ClinicalGateResult;
 use ce_core::context_mask::ContextMask;
 use ce_core::jfk_oscillator::JfkOscillator;
@@ -155,6 +158,31 @@ struct BeamEnv<'a> {
     max_rolling_24h_sleep_slots: usize,
 }
 
+#[cfg(any(test, feature = "test-instrumentation"))]
+thread_local! {
+    /// Per-thread count of [`run_beam_search`] invocations.
+    static BEAM_SEARCH_CALLS: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Returns the number of [`run_beam_search`] invocations made on the current thread.
+///
+/// Test instrumentation enabled by the `test-instrumentation` feature.
+#[cfg(any(test, feature = "test-instrumentation"))]
+#[doc(hidden)]
+#[must_use]
+pub fn beam_search_call_count() -> u64 {
+    BEAM_SEARCH_CALLS.with(Cell::get)
+}
+
+/// Resets the current thread's [`run_beam_search`] invocation counter.
+///
+/// Test instrumentation enabled by the `test-instrumentation` feature.
+#[cfg(any(test, feature = "test-instrumentation"))]
+#[doc(hidden)]
+pub fn reset_beam_search_call_count() {
+    BEAM_SEARCH_CALLS.with(|calls| calls.set(0));
+}
+
 /// Runs the deterministic beam search over `ctx`.
 ///
 /// # Errors
@@ -166,6 +194,9 @@ pub fn run_beam_search(
     initial_state: EngineState,
     clinical_gates: &ClinicalGateResult,
 ) -> Result<BeamSearchOutput, EngineError> {
+    #[cfg(any(test, feature = "test-instrumentation"))]
+    BEAM_SEARCH_CALLS.with(|calls| calls.set(calls.get().saturating_add(1)));
+
     let slot_count = ctx.slot_starts_ms.len();
     let mut arena = Vec::with_capacity(slot_count.saturating_mul(DEFAULT_BEAM_WIDTH * 2));
     let mut beam = vec![BeamNode {

@@ -36,9 +36,8 @@ impl HierarchicalCircadianSolver {
         &self,
         input: &SolverInput,
         override_mode: Option<SolverTargetMode>,
-        compliance_confirmed: bool,
     ) -> Result<CertifiedPlan, EngineError> {
-        let (certified, _) = self.solve_with_trace(input, override_mode, compliance_confirmed)?;
+        let (certified, _) = self.solve_with_trace(input, override_mode)?;
         Ok(certified)
     }
 
@@ -51,9 +50,8 @@ impl HierarchicalCircadianSolver {
         &self,
         input: &SolverInput,
         override_mode: Option<SolverTargetMode>,
-        compliance_confirmed: bool,
     ) -> Result<CertifiedPlan, EngineError> {
-        self.solve(input, override_mode, compliance_confirmed)
+        self.solve(input, override_mode)
     }
 
     /// Solves `input` and returns both [`CertifiedPlan`] and [`HierarchicalTraceData`].
@@ -65,43 +63,25 @@ impl HierarchicalCircadianSolver {
         &self,
         input: &SolverInput,
         override_mode: Option<SolverTargetMode>,
-        compliance_confirmed: bool,
     ) -> Result<(CertifiedPlan, HierarchicalTraceData), EngineError> {
         let mode = override_mode.unwrap_or(input.target_mode);
-        let _ = compliance_confirmed;
         let clinical_gates = evaluate_clinical_gates(&input.profile);
         let stage0 = build_stage0_context(input, mode)?;
         let frozen = extract_frozen_prefix(input, stage0.horizon_start_ms);
 
         let spin_up_state = frozen.initial_state.unwrap_or_else(default_spin_up_state);
 
-        // Bounded convergence retries: `[false, true]` capped at 2.
-        let mut last_err = None;
-        for _relax in [false, true] {
-            match run_beam_search(input, &stage0, spin_up_state, &clinical_gates) {
-                Ok(beam) => {
-                    let certified = certify_beam_output(
-                        beam.clone(),
-                        input,
-                        mode,
-                        &stage0,
-                        &frozen,
-                        &clinical_gates,
-                    )?;
-                    let trace = HierarchicalTraceData {
-                        spin_up_state,
-                        stage0,
-                        beam,
-                    };
-                    return Ok((certified, trace));
-                }
-                Err(err) => {
-                    last_err = Some(err);
-                }
-            }
-        }
-
-        Err(last_err.unwrap_or(EngineError::InvalidArgument))
+        // One deterministic beam search: there is no relaxation parameter to
+        // retry with, so a second identical attempt could never change the outcome.
+        let beam = run_beam_search(input, &stage0, spin_up_state, &clinical_gates)?;
+        let certified =
+            certify_beam_output(beam.clone(), input, mode, &stage0, &frozen, &clinical_gates)?;
+        let trace = HierarchicalTraceData {
+            spin_up_state,
+            stage0,
+            beam,
+        };
+        Ok((certified, trace))
     }
 }
 

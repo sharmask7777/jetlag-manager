@@ -161,7 +161,7 @@ fn scenario_04_beam_search_and_sleep_architecture_primary_blocks() {
     let solver = HierarchicalCircadianSolver;
     let input = one_way_lhr_jfk(2);
     let certified = solver
-        .solve(&input, None, false)
+        .solve(&input, None)
         .expect("hierarchical solve succeeds");
     let primaries: Vec<_> = certified
         .as_plan()
@@ -776,4 +776,33 @@ fn scenario_29_segment_slices_are_certified_or_filtered() {
             );
         }
     }
+}
+
+#[test]
+fn scenario_30_solve_runs_one_beam_attempt_per_input() {
+    use ce_solver::beam::{beam_search_call_count, reset_beam_search_call_count};
+
+    // A successful solve runs the beam search exactly once.
+    let input = one_way_lhr_jfk(1);
+    reset_beam_search_call_count();
+    solve_trip(&input).expect("solve succeeds");
+    assert_eq!(
+        beam_search_call_count(),
+        1,
+        "a successful solve must run exactly one beam search"
+    );
+
+    // A failed attempt must not be retried: a retry would rerun identical inputs.
+    let mut failing = one_way_lhr_jfk(1);
+    failing.weights.phase = f64::NAN;
+    reset_beam_search_call_count();
+    assert!(
+        solve_trip(&failing).is_err(),
+        "non-finite cost weights must fail the solve"
+    );
+    assert_eq!(
+        beam_search_call_count(),
+        1,
+        "a failed beam attempt must not be retried"
+    );
 }

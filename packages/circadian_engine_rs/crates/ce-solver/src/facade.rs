@@ -121,12 +121,12 @@ fn solve_whole_trip_with_trace(
     input: &SolverInput,
 ) -> Result<(CertifiedPlan, HierarchicalTraceData), EngineError> {
     if input.target_mode != SolverTargetMode::FinalDestination {
-        return solver.solve_with_trace(input, None, false);
+        return solver.solve_with_trace(input, None);
     }
     if describe_turnaround(&input.legs).is_some() {
-        return solver.solve_with_trace(input, Some(SolverTargetMode::ShiftExcursion), false);
+        return solver.solve_with_trace(input, Some(SolverTargetMode::ShiftExcursion));
     }
-    solver.solve_with_trace(input, None, false)
+    solver.solve_with_trace(input, None)
 }
 
 /// Computes monotonic segment boundary timestamps covering `[horizon_start_ms, horizon_end_ms]`.
