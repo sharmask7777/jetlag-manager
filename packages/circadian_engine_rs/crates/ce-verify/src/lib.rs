@@ -11,13 +11,16 @@ use std::cmp::Ordering;
 use ce_core::clinical_gates::{ClinicalGateResult, evaluate_clinical_gates};
 use ce_core::context_mask::ContextMask;
 use ce_core::sleep_caffeine::SleepCaffeine;
-use ce_core::sleep_policy::{SleepBudget, is_in_sleep_opportunity, sleep_budget_for_window};
+use ce_core::sleep_policy::{
+    SleepBudget, is_in_sleep_opportunity, is_sleeping_action, sleep_budget_for_window,
+    sleep_cap_violation,
+};
 use ce_core::trip_segments::{
     TurnaroundShape, cumulative_allowed_shift_h, describe_turnaround,
     is_quick_turnaround_candidate, shortest_shift_delta_phi,
 };
 use ce_types::{
-    ActionBlock, ActionType, CaffeineMetabolism, ContextEnv, EngineError, PlanResult,
+    ActionBlock, ActionType, CaffeineMetabolism, ContextEnv, EngineError, NapTier, PlanResult,
     ProfileSnapshot, SolverInput, SolverTargetMode, StateCheckpoint, Strategy,
 };
 
@@ -29,8 +32,6 @@ const HOUR_MS: i64 = 60 * 60 * 1000;
 const DAY_MS: i64 = 24 * HOUR_MS;
 /// Step size in milliseconds for rolling caffeine dose expansion (2 hours).
 const CAFFEINE_STEP_MS: i64 = 2 * HOUR_MS;
-/// Number of 15-minute slots in a 24-hour rolling sleep window.
-const ROLLING_SLEEP_WINDOW_SLOTS: usize = 96;
 /// Days after final arrival until ramp completion.
 const RAMP_COMPLETION_DAYS_AFTER_ARRIVAL: i64 = 5;
 /// Hard safety floor for oscillator amplitude `r`.
@@ -39,6 +40,8 @@ const AMPLITUDE_FLOOR: f64 = 0.45;
 const AMPLITUDE_FLOOR_SQ: f64 = AMPLITUDE_FLOOR * AMPLITUDE_FLOOR;
 /// Tolerance for floating-point caffeine cap comparisons (mg).
 const CAFFEINE_CAP_EPSILON_MG: f64 = 1e-6;
+/// Hours in one rolling caffeine cap window.
+const DAY_H: f64 = 24.0;
 /// Maximum permitted shift rate in hours per day.
 const MAX_SHIFT_RATE_H_PER_DAY: f64 = 1.5;
 
@@ -279,6 +282,80 @@ pub fn rolling_two_doses_exceed_cap_core(
         later_dose
     };
     !total.is_finite() || total > cap_mg + 1e-9
+}
+
+/// Returns `true` iff a `dose_mg` dose taken at `at_h` keeps the rolling
+/// 24-hour caffeine total within `cap_mg`.
+///
+/// `prior` holds `(at_h, mg)` pairs of earlier doses; only those strictly less
+/// than 24 h before `at_h` count toward the window, and the window total
+/// including `dose_mg` must be `<= cap_mg + CAFFEINE_CAP_EPSILON_MG`.
+///
+/// Fails closed returning `false` on any non-finite or negative time, dose, or
+/// cap. Each in-window prior dose is checked with
+/// [`rolling_two_doses_exceed_cap_core`] against the running window total, so
+/// the solver shares the validator's proven pairwise rule.
+#[must_use]
+pub fn caffeine_dose_within_cap(
+    at_h: f64,
+    prior: &[(f64, f64)],
+    dose_mg: f64,
+    cap_mg: f64,
+) -> bool {
+    if !caffeine_inputs_in_range(at_h, dose_mg, cap_mg) {
+        return false;
+    }
+    let mut window_total_mg = dose_mg;
+    for &(prior_h, prior_mg) in prior {
+        if !prior_dose_in_range(prior_h, prior_mg) {
+            return false;
+        }
+        if at_h - prior_h >= DAY_H {
+            continue;
+        }
+        // The prior is in the window by the check above, so the proven pairwise
+        // rule can compare the running total against it at one shared instant.
+        // The cap carries the documented epsilon, so this early exit is never
+        // stricter than the exact window-total check below.
+        if prior_pairwise_cap_exceeded(window_total_mg, prior_mg, cap_mg) {
+            return false;
+        }
+        window_total_mg += prior_mg;
+    }
+    window_total_mg.is_finite() && window_total_mg <= cap_mg + CAFFEINE_CAP_EPSILON_MG
+}
+
+/// Returns `true` when the time, dose and cap inputs are finite and non-negative.
+#[must_use]
+fn caffeine_inputs_in_range(at_h: f64, dose_mg: f64, cap_mg: f64) -> bool {
+    at_h.is_finite()
+        && at_h >= 0.0
+        && dose_mg.is_finite()
+        && dose_mg >= 0.0
+        && cap_mg.is_finite()
+        && cap_mg >= 0.0
+}
+
+/// Returns `true` when a prior `(at_h, mg)` dose is finite and non-negative.
+#[must_use]
+fn prior_dose_in_range(prior_h: f64, prior_mg: f64) -> bool {
+    prior_h.is_finite() && prior_h >= 0.0 && prior_mg.is_finite() && prior_mg >= 0.0
+}
+
+/// Returns `true` if adding `prior_mg` to the running window total breaches `cap_mg`.
+///
+/// Applies the proven pairwise rule at one shared instant, with the cap carrying
+/// the documented epsilon so the early exit is never stricter than the exact
+/// window-total check.
+#[must_use]
+fn prior_pairwise_cap_exceeded(window_total_mg: f64, prior_mg: f64, cap_mg: f64) -> bool {
+    rolling_two_doses_exceed_cap_core(
+        0,
+        window_total_mg,
+        0,
+        prior_mg,
+        cap_mg + CAFFEINE_CAP_EPSILON_MG,
+    )
 }
 
 /// boundary expiration. Fails closed returning `true` on any non-finite or negative
@@ -659,53 +736,31 @@ fn validate_sleep_caps(
     slot_actions: &[ActionType],
     ctx: &PlanValidationContext<'_>,
 ) -> Result<(), EngineError> {
-    validate_continuous_sleep_cap(slot_actions, ctx.budget)?;
-    validate_rolling_sleep_cap(slot_actions, ctx.budget)
-}
-
-/// Validates that no contiguous `SLEEP` run exceeds `budget.max_continuous_sleep_slots`.
-fn validate_continuous_sleep_cap(
-    slot_actions: &[ActionType],
-    budget: SleepBudget,
-) -> Result<(), EngineError> {
-    let mut continuous: i32 = 0;
-    for &action in slot_actions {
-        continuous = if action == ActionType::Sleep {
-            continuous.saturating_add(1)
-        } else {
-            0
-        };
-        if continuous > budget.max_continuous_sleep_slots {
-            return Err(EngineError::InvalidArgument);
-        }
+    if sleep_cap_violation(
+        slot_actions,
+        ctx.budget.max_continuous_sleep_slots,
+        ctx.budget.max_rolling_24h_sleep_slots,
+    )
+    .is_some()
+    {
+        return Err(EngineError::InvalidArgument);
     }
     Ok(())
 }
 
-/// Validates that no rolling 24-hour window exceeds `budget.max_rolling_24h_sleep_slots`.
-fn validate_rolling_sleep_cap(
-    slot_actions: &[ActionType],
-    budget: SleepBudget,
-) -> Result<(), EngineError> {
-    let mut rolling: i32 = 0;
-    for (i, &action) in slot_actions.iter().enumerate() {
-        if is_sleeping_action(action) {
-            rolling = rolling.saturating_add(1);
-        }
-        if let Some(exit_idx) = i.checked_sub(ROLLING_SLEEP_WINDOW_SLOTS)
-            && let Some(&exiting) = slot_actions.get(exit_idx)
-            && is_sleeping_action(exiting)
-        {
-            rolling = rolling.saturating_sub(1);
-        }
-        if rolling > budget.max_rolling_24h_sleep_slots {
-            return Err(EngineError::InvalidArgument);
-        }
-    }
-    Ok(())
+/// Returns whether `dur_ms` is a nap duration defined by [`NapTier::duration_slots`].
+fn is_nap_duration(dur_ms: i64) -> bool {
+    [NapTier::Power15Min, NapTier::Recovery75Min]
+        .into_iter()
+        .any(|tier| {
+            i64::try_from(tier.duration_slots())
+                .ok()
+                .and_then(|slots| slots.checked_mul(SLOT_MS))
+                == Some(dur_ms)
+        })
 }
 
-/// Validates nap block durations (0, 20-30 min, or 90 min) and absence of adjacent naps.
+/// Validates nap block durations (from [`NapTier::duration_slots`]) and absence of adjacent naps.
 fn validate_nap_tiers(primaries: &[&ActionBlock]) -> Result<(), EngineError> {
     let mut prev_was_nap = false;
     for block in primaries {
@@ -716,12 +771,11 @@ fn validate_nap_tiers(primaries: &[&ActionBlock]) -> Result<(), EngineError> {
         if prev_was_nap {
             return Err(EngineError::InvalidArgument);
         }
-        let dur_min = block
+        let dur_ms = block
             .end_utc_ms
             .checked_sub(block.start_utc_ms)
-            .ok_or(EngineError::InvalidArgument)?
-            / (60 * 1000);
-        if dur_min != 30 && dur_min != 90 {
+            .ok_or(EngineError::InvalidArgument)?;
+        if !is_nap_duration(dur_ms) {
             return Err(EngineError::InvalidArgument);
         }
         prev_was_nap = true;
@@ -794,12 +848,11 @@ fn validate_overlay_context(
         return Err(EngineError::InvalidArgument);
     }
     if block.action_type == ActionType::Nap {
-        let dur_min = block
+        let dur_ms = block
             .end_utc_ms
             .checked_sub(block.start_utc_ms)
-            .ok_or(EngineError::InvalidArgument)?
-            / (60 * 1000);
-        if (dur_min != 30 && dur_min != 90) || ContextMask::sleep_forbidden(expected_env) {
+            .ok_or(EngineError::InvalidArgument)?;
+        if !is_nap_duration(dur_ms) || ContextMask::sleep_forbidden(expected_env) {
             return Err(EngineError::InvalidArgument);
         }
     }
@@ -913,7 +966,16 @@ fn has_checkpoint_in_advance_zone(block: &ActionBlock, checkpoints: &[StateCheck
         if !phase_rad.is_finite() {
             return true;
         }
-        let shifted = (phase_rad - core::f64::consts::PI).rem_euclid(two_pi);
+        // `atan2` returns `[-pi, pi]`, so `phase_rad - PI` lies in
+        // `[-2pi, 0]` and one conditional wrap is exactly
+        // `rem_euclid(two_pi)` here (only the sign of a zero result can
+        // differ, which the `>= 18.0` comparison cannot observe). Kani
+        // cannot model floating-point remainder, so this keeps the
+        // advance-zone boundary provable.
+        let mut shifted = phase_rad - core::f64::consts::PI;
+        if shifted < 0.0 {
+            shifted += two_pi;
+        }
         let h_until_cbt = shifted * 24.0 / two_pi;
         if h_until_cbt >= 18.0 {
             return true;
@@ -1103,11 +1165,6 @@ const fn is_wake_action(action: ActionType) -> bool {
     )
 }
 
-/// Returns `true` for sleeping primary actions (`SLEEP`, `NAP`).
-const fn is_sleeping_action(action: ActionType) -> bool {
-    matches!(action, ActionType::Sleep | ActionType::Nap)
-}
-
 /// Compares two `i64` values (helper for sorting).
 #[allow(dead_code)]
 const fn cmp_i64(a: i64, b: i64) -> Ordering {
@@ -1117,5 +1174,37 @@ const fn cmp_i64(a: i64, b: i64) -> Ordering {
         Ordering::Greater
     } else {
         Ordering::Equal
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Unit tests for private helpers the integration tests cannot reach.
+
+    use ce_types::SolverTargetMode;
+
+    use super::{DAY_MS, TargetSpec, target_delta_at};
+
+    /// Pins the one-ulp `12/pi` round-trip overshoot at `delta_phi = 0.1`:
+    /// just before ramp completion the allowed shift exceeds the solved shift
+    /// by one ulp, so `|target_delta_at(t)| <= |delta_phi|` is not exact there.
+    /// The Kani harness documents this as a known defect and keeps the exact
+    /// bound for the shifts where it holds.
+    #[test]
+    fn target_delta_overshoots_by_one_ulp_at_tenth_radian() {
+        let target = TargetSpec {
+            shift_start_ms: 0,
+            departure_ms: DAY_MS,
+            ramp_end_ms: 6 * DAY_MS,
+            delta_phi: 0.1,
+            mode: SolverTargetMode::FinalDestination,
+            turnaround: None,
+        };
+        let at = target_delta_at(&target, 6 * DAY_MS - 1);
+        assert!(
+            at > target.delta_phi,
+            "expected the round-trip overshoot, got {at}"
+        );
+        assert_eq!(at, target.delta_phi.next_up());
     }
 }

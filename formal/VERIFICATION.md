@@ -6,12 +6,12 @@
 
 | Status | Count |
 | --- | ---: |
-| proven_shipped | 6 |
+| proven_shipped | 10 |
 | proven_model | 2 |
-| partial | 16 |
-| uncovered | 113 |
-| not_applicable | 0 |
-| **total** | **137** |
+| partial | 19 |
+| uncovered | 111 |
+| not_applicable | 2 |
+| **total** | **144** |
 
 ## Functions
 
@@ -25,31 +25,31 @@
 | `ce-core::context_mask::ContextMask::melatonin_forbidden` | uncovered |  |  |  |
 | `ce-core::context_mask::ContextMask::sleep_forbidden` | uncovered |  |  |  |
 | `ce-core::context_mask::classify_flight_context` | partial | `kani:proof_context_mask_precedence_order_independent` |  |  |
-| `ce-core::jfk_oscillator::CircadianOscillator::activation_rate` | partial | `lean:Photoreceptor.activationRate_nonneg` |  | Lean model proves non-negativity only |
-| `ce-core::jfk_oscillator::CircadianOscillator::advance_photoreceptor_exact` | partial | `lean:Photoreceptor.n_mem_Icc` |  | Lean model proves n in [0, 1] invariance only |
+| `ce-core::jfk_oscillator::CircadianOscillator::activation_rate` | partial | `lean:CircadianProofs.Photoreceptor.activationRate_nonneg` |  | Lean model proves non-negativity only |
+| `ce-core::jfk_oscillator::CircadianOscillator::advance_photoreceptor_exact` | partial | `lean:CircadianProofs.Photoreceptor.n_mem_Icc` |  | Lean model proves n in [0, 1] invariance only |
 | `ce-core::jfk_oscillator::CircadianOscillator::effective_melanopic_lux` | uncovered |  |  |  |
 | `ce-core::jfk_oscillator::CircadianOscillator::light_drive` | uncovered |  |  |  |
 | `ce-core::jfk_oscillator::CircadianOscillator::new` | uncovered |  |  |  |
 | `ce-core::jfk_oscillator::CircadianOscillator::non_photic_drive` | uncovered |  |  |  |
 | `ce-core::jfk_oscillator::CircadianOscillator::step` | uncovered |  |  |  |
 | `ce-core::melatonin_pk::MelatoninPk::bolus_h3_pmol_per_l` | uncovered |  |  |  |
-| `ce-core::melatonin_pk::MelatoninPk::effect` | partial | `lean:MelatoninPk.effect_mem_Icc` |  | Lean model proves the sigmoid range only |
+| `ce-core::melatonin_pk::MelatoninPk::effect` | partial | `lean:CircadianProofs.MelatoninPk.effect_mem_Icc` |  | Lean model proves the sigmoid range only |
 | `ce-core::melatonin_pk::MelatoninPk::endogenous_synthesis_pmol_per_l_per_h` | uncovered |  |  |  |
 | `ce-core::melatonin_pk::MelatoninPk::step` | uncovered |  |  |  |
 | `ce-core::phase_estimator::compute_mctq` | uncovered |  |  |  |
 | `ce-core::phase_estimator::estimate_baseline_phase` | uncovered |  |  |  |
-| `ce-core::phase_estimator::estimate_eta_age` | partial | `lean:PhaseEstimator.etaAge_mem_Icc` |  | Lean model proves the final clamp only |
-| `ce-core::phase_estimator::estimate_tau_c` | partial | `lean:PhaseEstimator.tauC_mem_Icc` |  | Lean model proves the final clamp only |
-| `ce-core::sleep_caffeine::SleepCaffeine::advance_s` | partial | `lean:SleepCaffeine.advanceS_mem_Icc` |  | Lean model proves the range bound only |
+| `ce-core::phase_estimator::estimate_eta_age` | partial | `lean:CircadianProofs.PhaseEstimator.etaAge_mem_Icc` |  | Lean model proves the final clamp only |
+| `ce-core::phase_estimator::estimate_tau_c` | partial | `lean:CircadianProofs.PhaseEstimator.tauC_mem_Icc` |  | Lean model proves the final clamp only |
+| `ce-core::sleep_caffeine::SleepCaffeine::advance_s` | partial | `lean:CircadianProofs.SleepCaffeine.advanceS_mem_Icc` |  | Lean model proves the range bound only |
 | `ce-core::sleep_caffeine::SleepCaffeine::advance_s_modulated` | uncovered |  |  |  |
 | `ce-core::sleep_caffeine::SleepCaffeine::advance_sleep_inertia` | uncovered |  |  |  |
-| `ce-core::sleep_caffeine::SleepCaffeine::base_alertness` | partial | `lean:SleepCaffeine.baseAlertness_mem_Icc` |  | Lean model proves the [0, 1] clamp only |
+| `ce-core::sleep_caffeine::SleepCaffeine::base_alertness` | partial | `lean:CircadianProofs.SleepCaffeine.baseAlertness_mem_Icc` |  | Lean model proves the [0, 1] clamp only |
 | `ce-core::sleep_caffeine::SleepCaffeine::circadian_alertness` | uncovered |  |  |  |
 | `ce-core::sleep_caffeine::SleepCaffeine::concentration_at` | uncovered |  |  |  |
 | `ce-core::sleep_caffeine::SleepCaffeine::effective_alertness` | uncovered |  |  |  |
 | `ce-core::sleep_caffeine::SleepCaffeine::effective_sleep_pressure` | uncovered |  |  |  |
 | `ce-core::sleep_caffeine::SleepCaffeine::elimination_rate_per_h` | uncovered |  |  |  |
-| `ce-core::sleep_caffeine::SleepCaffeine::fr13_cutoff_h` | partial | `lean:SleepCaffeine.fr13_cutoff_ge_six` |  | Lean model proves the 6 h floor only |
+| `ce-core::sleep_caffeine::SleepCaffeine::fr13_cutoff_h` | partial | `lean:CircadianProofs.SleepCaffeine.fr13_cutoff_ge_six` |  | Lean model proves the 6 h floor only |
 | `ce-core::sleep_caffeine::SleepCaffeine::hours_to_residual_fraction` | uncovered |  |  |  |
 | `ce-core::sleep_caffeine::SleepCaffeine::recommended_dose_mg` | uncovered |  |  |  |
 | `ce-core::sleep_caffeine::SleepCaffeine::recommended_min_dose_mg` | uncovered |  |  |  |
@@ -60,9 +60,11 @@
 | `ce-core::sleep_policy::SleepBudget::max_rolling_24h_sleep_ms` | uncovered |  |  |  |
 | `ce-core::sleep_policy::habitual_sleep_duration_min` | uncovered |  |  |  |
 | `ce-core::sleep_policy::is_in_sleep_opportunity` | uncovered |  |  |  |
+| `ce-core::sleep_policy::is_sleeping_action` | proven_shipped | `kani:proof_sleep_cap_violation_matches_spec` |  | Three symbolic ActionType indices span all nine variants; the harness asserts the predicate equals SLEEP\|NAP independently for each |
 | `ce-core::sleep_policy::is_valid_sleep_window` | uncovered |  |  |  |
 | `ce-core::sleep_policy::sleep_budget_for_window` | partial | `kani:proof_sleep_budget_exact` |  |  |
-| `ce-core::solar_ephemeris::solar_elevation_deg` | partial | `lean:SolarEphemeris.sin_elevation_mem_Icc` |  | Lean model proves the arcsin-domain clamp only |
+| `ce-core::sleep_policy::sleep_cap_violation` | partial | `kani:proof_sleep_cap_violation_matches_spec` |  | 3-slot symbolic trajectories with caps 1..=3 match an independent run/prefix spec, and each cap dimension is isolated against a generous opposite cap; the 96-slot window is not symbolically reachable at that size, so trailing-window expiration is covered by ce-core/tests/sleep_caps_test.rs only |
+| `ce-core::solar_ephemeris::solar_elevation_deg` | partial | `lean:CircadianProofs.SolarEphemeris.sin_elevation_mem_Icc` |  | Lean model proves the arcsin-domain clamp only |
 | `ce-core::trip_segments::SegmentType::db_value` | uncovered |  |  |  |
 | `ce-core::trip_segments::TripSegment::first_departure_ms` | uncovered |  |  |  |
 | `ce-core::trip_segments::TripSegment::last_arrival_ms` | uncovered |  |  |  |
@@ -71,7 +73,7 @@
 | `ce-core::trip_segments::is_quick_turnaround_candidate` | uncovered |  |  |  |
 | `ce-core::trip_segments::segment_type_for_core` | proven_shipped | `kani:proof_segment_type_mapping` |  |  |
 | `ce-core::trip_segments::shift_strategy_for_delta_phi` | uncovered |  |  |  |
-| `ce-core::trip_segments::shortest_shift_delta_phi` | uncovered |  |  |  |
+| `ce-core::trip_segments::shortest_shift_delta_phi` | partial | `kani:proof_shortest_shift_delta_phi_wrap` |  | Valid timezone offset range [-720, 840] only: Kani proves the exact i64 shortest-shift wrap, the shipped [-pi, pi) range (the (-pi, pi] convention is the same angle set; -720 min maps to -pi exactly), zero iff zero shift, sign, and antisymmetry modulo 2*pi (both directions return -pi at the boundary). The f64 rational map is shared with the spec, so the wrap is the property under test; the saturating i32 extremes are outside the timezone domain and not covered (antisymmetry genuinely fails there) |
 | `ce-core::trip_segments::should_split_segment_at_layover_core` | proven_shipped | `kani:proof_should_split_segment_boundary` |  |  |
 | `ce-core::trip_segments::split_trip_segments` | partial |  |  | Covered by concrete integration test ce-core/tests/trip_segments_boundary_test.rs (exactly 36 h does not split, 36 h + 1 ms does) |
 | `ce-ffi::ce_caffeine_rolling_cap_exceeded_json` | uncovered |  |  | Miri checks UB, not functional correctness |
@@ -91,6 +93,8 @@
 | `ce-math::sin` | uncovered |  |  |  |
 | `ce-math::sqrt` | uncovered |  |  |  |
 | `ce-math::tan` | uncovered |  |  |  |
+| `ce-solver::beam::beam_search_call_count` | not_applicable |  |  | Test instrumentation behind cfg(any(test, feature = "test-instrumentation")); not part of the shipped API surface |
+| `ce-solver::beam::reset_beam_search_call_count` | not_applicable |  |  | Test instrumentation behind cfg(any(test, feature = "test-instrumentation")); not part of the shipped API surface |
 | `ce-solver::beam::run_beam_search` | uncovered |  |  |  |
 | `ce-solver::beam::wrapped_diff_rad` | uncovered |  |  |  |
 | `ce-solver::facade::solve_trip` | uncovered |  |  |  |
@@ -116,7 +120,7 @@
 | `ce-solver::stage0::floor_to_slot` | uncovered |  |  |  |
 | `ce-types::ActionBlock::duration_h` | uncovered |  |  |  |
 | `ce-types::ActionBlock::is_point_in_time` | uncovered |  |  |  |
-| `ce-types::ActionBlock::new` | uncovered |  |  |  |
+| `ce-types::ActionBlock::new` | proven_shipped | `kani:proof_action_block_new` |  | Ok/Err condition and every numeric/default field proven exactly; the guidance string is exercised empty only (String equality pulls an unbounded memcmp into Kani) |
 | `ce-types::ActionType::db_value` | uncovered |  |  |  |
 | `ce-types::ActionType::is_point_in_time` | uncovered |  |  |  |
 | `ce-types::AirportLocation::new` | uncovered |  |  |  |
@@ -130,9 +134,10 @@
 | `ce-types::EngineState::r` | uncovered |  |  |  |
 | `ce-types::EyewearMode::db_value` | uncovered |  |  |  |
 | `ce-types::FlightLegUtc::duration_h` | uncovered |  |  |  |
-| `ce-types::FlightLegUtc::new` | uncovered |  |  |  |
+| `ce-types::FlightLegUtc::new` | proven_shipped | `kani:proof_flight_leg_new` |  | Ok/Err condition and every numeric field proven exactly; string fields are exercised empty only (String equality pulls an unbounded memcmp into Kani) |
 | `ce-types::MelatoninMode::db_value` | uncovered |  |  |  |
 | `ce-types::NapTier::db_value` | uncovered |  |  |  |
+| `ce-types::NapTier::duration_slots` | proven_shipped | `kani:proof_nap_tiers` |  |  |
 | `ce-types::PlanResult::new` | uncovered |  |  |  |
 | `ce-types::ProfileSnapshot::new` | uncovered |  |  |  |
 | `ce-types::QuickTurnaroundOverride::db_value` | uncovered |  |  |  |
@@ -140,7 +145,8 @@
 | `ce-types::SolverInput::new` | uncovered |  |  |  |
 | `ce-types::SolverWeights::try_with_phase` | uncovered |  |  |  |
 | `ce-types::Strategy::db_value` | uncovered |  |  |  |
-| `ce-types::canonical_json_sha256` | uncovered |  |  |  |
+| `ce-types::canonical_json` | uncovered |  |  | Cross-language pin, not a formal artifact: tools/diff_harness/vectors/canonical_hashes.json (generated by tools/diff_harness/canonical_hashes.dart from the Dart reference) is checked by ce-types/tests/canonical_json_test.rs, which also runs a proptest round-trip. The Rust output is aligned to Dart's jsonEncode (ECMAScript float layout via ryu shortest digits, JSON-minimal escaping, -0.0 -> 0.0); production JSON parsing enables serde_json float_roundtrip to match Dart's correctly rounded parser |
+| `ce-types::canonical_json_sha256` | uncovered |  |  | Cross-language pin, not a formal artifact: the Rust canonicalizer is aligned to the Dart reference and pinned by Dart-generated golden hashes in tools/diff_harness/vectors/canonical_hashes.json (generator tools/diff_harness/canonical_hashes.dart, consumer ce-types/tests/canonical_json_test.rs). ce-cli/ce-ffi enable serde_json float_roundtrip so production parsing matches Dart's correctly rounded parser (default serde_json can return the neighboring double, e.g. for 1675862819481060.3) |
 | `ce-verify-verus::caffeine_rolling_cap_exceeded_ng` | proven_model | `verus:caffeine_rolling_cap_exceeded_ng` | `vector_sync` | vector_sync exercises the plain-cargo mirror (#[cfg(not(verus_keep_ghost))]); the Verus exec model is hand-synced with the mirror and not mechanically linked |
 | `ce-verify-verus::clinical_gate_evaluate` | proven_model | `verus:clinical_gate_evaluate` | `vector_sync` | vector_sync exercises the plain-cargo mirror (#[cfg(not(verus_keep_ghost))]); the Verus exec model is hand-synced with the mirror and not mechanically linked |
 | `ce-verify-verus::primary_tiling_sound` | partial |  |  | model only; no production counterpart with the same contract |
@@ -148,6 +154,7 @@
 | `ce-verify-verus::sleep_budget_ok` | partial |  |  | model only; no production counterpart with the same contract |
 | `ce-verify::CertifiedPlan::as_plan` | uncovered |  |  |  |
 | `ce-verify::CertifiedPlan::relabel_strategy` | uncovered |  |  |  |
+| `ce-verify::caffeine_dose_within_cap` | partial | `kani:proof_caffeine_dose_within_cap` |  | Kani proves the one-prior 24 h window spec and monotonicity in the cap; multi-dose accumulation and the fail-closed inputs are covered by unit tests in crates/ce-verify/tests/validator_test.rs |
 | `ce-verify::caffeine_rolling_cap_exceeded` | partial | `kani:proof_caffeine_rolling_cap_exact_24h_boundary_and_nan` |  | Kani covers only the empty-input fail-closed path; the shipped 2-marker 24 h validator path is covered by unit tests in crates/ce-verify/tests/validator_test.rs, not Kani (CBMC OOM even with concrete inputs) |
 | `ce-verify::current_profile_clinical_warning_codes` | uncovered |  |  |  |
 | `ce-verify::rolling_two_doses_exceed_cap_core` | proven_shipped | `kani:proof_caffeine_rolling_cap_exact_24h_boundary_and_nan` |  |  |

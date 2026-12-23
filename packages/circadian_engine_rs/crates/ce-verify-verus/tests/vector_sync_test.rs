@@ -200,9 +200,18 @@ struct CaffeineRow {
 
 /// Converts milligrams to the model's scaled nanograms.
 ///
-/// The generated doses are whole milligrams, so the conversion is exact.
+/// The generated doses are whole milligrams, so the conversion is exact; the
+/// fractional assertion makes a future fractional dose fail closed instead of
+/// silently truncating in the cast.
 fn mg_to_ng(mg: f64) -> i64 {
+    assert_eq!(mg.fract(), 0.0, "{mg} mg is not a whole number of milligrams");
     (mg * NG_PER_MG as f64) as i64
+}
+
+#[test]
+#[should_panic(expected = "not a whole number of milligrams")]
+fn mg_to_ng_rejects_fractional_milligrams() {
+    let _ = mg_to_ng(1.5);
 }
 
 /// Parses the generated model-sync vectors at `path`.
@@ -275,6 +284,18 @@ fn parse_caffeine_row(fields: &[&str]) -> CaffeineRow {
     }
 }
 
+/// Exact number of `gate` rows in the checked-in model-sync vectors.
+///
+/// Pinned so a regenerated vector file that silently loses rows fails here
+/// instead of passing a bare `> 0`; re-count (`grep -c '^gate' <tsv>`) and
+/// update together with the vector file.
+const EXPECTED_GATE_ROWS: usize = 1280;
+
+/// Exact number of `caffeine` rows in the checked-in model-sync vectors.
+///
+/// Pinned for the same reason as [`EXPECTED_GATE_ROWS`].
+const EXPECTED_CAFFEINE_ROWS: usize = 461;
+
 #[test]
 fn generated_gate_vectors_match_model() {
     let mut rows = 0usize;
@@ -306,7 +327,7 @@ fn generated_gate_vectors_match_model() {
             gate.vmask
         );
     }
-    assert!(rows > 0, "no gate rows parsed");
+    assert_eq!(rows, EXPECTED_GATE_ROWS, "gate rows parsed");
 }
 
 #[test]
@@ -325,5 +346,5 @@ fn generated_caffeine_vectors_match_model() {
             vector.cap_ng
         );
     }
-    assert!(rows > 0, "no caffeine rows parsed");
+    assert_eq!(rows, EXPECTED_CAFFEINE_ROWS, "caffeine rows parsed");
 }

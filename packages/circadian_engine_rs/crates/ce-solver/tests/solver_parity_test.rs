@@ -1,6 +1,10 @@
 //! Parity and behavioral tests for `ce-solver`.
 
-#![allow(clippy::expect_used, clippy::assert_is_empty)]
+#![allow(
+    clippy::expect_used,
+    clippy::assert_is_empty,
+    clippy::arithmetic_side_effects
+)]
 
 use std::collections::BTreeMap;
 
@@ -12,10 +16,11 @@ use ce_solver::{
     solve_trip, solve_trip_with_trace,
 };
 use ce_types::{
-    ActionType, AirportLocation, CaffeineMetabolism, FlightLegUtc, ProfileSnapshot,
+    ActionType, AirportLocation, CaffeineMetabolism, FlightLegUtc, NapTier, ProfileSnapshot,
     ProfileSnapshotInput, QuickTurnaroundOverride, SolverInput, SolverTargetMode, SolverWeights,
     Strategy,
 };
+use ce_verify::validate_plan_result;
 
 /// Base timestamp: 2026-06-01T00:00:00Z in epoch ms.
 const BASE_MS: i64 = 1_780_272_000_000;
@@ -81,6 +86,47 @@ fn one_way_lhr_jfk(pre_travel_days: i32) -> SolverInput {
     }
 }
 
+/// Round trip LHR -> JFK -> LHR, eligible for the quick-turnaround comparator.
+fn round_trip_lhr_jfk() -> SolverInput {
+    let mut input = one_way_lhr_jfk(1);
+    input.legs.push(FlightLegUtc {
+        origin_iata: "JFK".to_owned(),
+        dest_iata: "LHR".to_owned(),
+        dep_utc_ms: BASE_MS + 5 * DAY_MS + 10 * HOUR_MS,
+        arr_utc_ms: BASE_MS + 5 * DAY_MS + 17 * HOUR_MS,
+        dep_tz_offset_min: -240,
+        arr_tz_offset_min: 60,
+        tzdata_version: "2026a".to_owned(),
+    });
+    input
+}
+
+/// Two-leg trip with a long layover so the facade splits it into two segments.
+fn two_segment_lhr_jfk_sfo() -> SolverInput {
+    let mut input = one_way_lhr_jfk(1);
+    input.legs = vec![
+        FlightLegUtc {
+            origin_iata: "LHR".to_owned(),
+            dest_iata: "JFK".to_owned(),
+            dep_utc_ms: BASE_MS + 2 * DAY_MS,
+            arr_utc_ms: BASE_MS + 2 * DAY_MS + 8 * HOUR_MS,
+            dep_tz_offset_min: 60,
+            arr_tz_offset_min: -240,
+            tzdata_version: "2026a".to_owned(),
+        },
+        FlightLegUtc {
+            origin_iata: "JFK".to_owned(),
+            dest_iata: "SFO".to_owned(),
+            dep_utc_ms: BASE_MS + 4 * DAY_MS,
+            arr_utc_ms: BASE_MS + 4 * DAY_MS + 6 * HOUR_MS,
+            dep_tz_offset_min: -240,
+            arr_tz_offset_min: -420,
+            tzdata_version: "2026a".to_owned(),
+        },
+    ];
+    input
+}
+
 #[test]
 fn scenario_01_solver_facade_one_way_certified() {
     let input = one_way_lhr_jfk(2);
@@ -115,7 +161,7 @@ fn scenario_04_beam_search_and_sleep_architecture_primary_blocks() {
     let solver = HierarchicalCircadianSolver;
     let input = one_way_lhr_jfk(2);
     let certified = solver
-        .solve(&input, None, false)
+        .solve(&input, None)
         .expect("hierarchical solve succeeds");
     let primaries: Vec<_> = certified
         .as_plan()
@@ -129,16 +175,7 @@ fn scenario_04_beam_search_and_sleep_architecture_primary_blocks() {
 
 #[test]
 fn scenario_05_quick_turnaround_round_trip_comparator() {
-    let mut input = one_way_lhr_jfk(1);
-    input.legs.push(FlightLegUtc {
-        origin_iata: "JFK".to_owned(),
-        dest_iata: "LHR".to_owned(),
-        dep_utc_ms: BASE_MS + 5 * DAY_MS + 10 * HOUR_MS,
-        arr_utc_ms: BASE_MS + 5 * DAY_MS + 17 * HOUR_MS,
-        dep_tz_offset_min: -240,
-        arr_tz_offset_min: 60,
-        tzdata_version: "2026a".to_owned(),
-    });
+    let input = round_trip_lhr_jfk();
     let eval = compare_quick_turnaround(&input, None).expect("compare_quick_turnaround succeeds");
     assert!(eval.eligible);
     assert!(eval.plan.is_some());
@@ -217,27 +254,7 @@ fn scenario_10_v1_evolution_eastward_strategy() {
 
 #[test]
 fn scenario_11_multi_leg_layover_segments() {
-    let mut input = one_way_lhr_jfk(1);
-    input.legs = vec![
-        FlightLegUtc {
-            origin_iata: "LHR".to_owned(),
-            dest_iata: "JFK".to_owned(),
-            dep_utc_ms: BASE_MS + 2 * DAY_MS,
-            arr_utc_ms: BASE_MS + 2 * DAY_MS + 8 * HOUR_MS,
-            dep_tz_offset_min: 60,
-            arr_tz_offset_min: -240,
-            tzdata_version: "2026a".to_owned(),
-        },
-        FlightLegUtc {
-            origin_iata: "JFK".to_owned(),
-            dest_iata: "SFO".to_owned(),
-            dep_utc_ms: BASE_MS + 4 * DAY_MS,
-            arr_utc_ms: BASE_MS + 4 * DAY_MS + 6 * HOUR_MS,
-            dep_tz_offset_min: -240,
-            arr_tz_offset_min: -420,
-            tzdata_version: "2026a".to_owned(),
-        },
-    ];
+    let input = two_segment_lhr_jfk_sfo();
     let res = solve_trip(&input).expect("multi-leg solve succeeds");
     assert_eq!(res.segments.len(), 2);
 }
@@ -358,7 +375,14 @@ fn scenario_16_segment_0_includes_initial_checkpoint() {
         .checkpoints
         .first()
         .expect("has checkpoints");
-    let seg0_first_cp = res.segments[0].plan.checkpoints.first().expect("seg0 cps");
+    let seg0_first_cp = res.segments[0]
+        .plan
+        .as_ref()
+        .expect("seg0 slice is certified")
+        .as_plan()
+        .checkpoints
+        .first()
+        .expect("seg0 cps");
     assert_eq!(seg0_first_cp.timestamp_utc_ms, first_cp.timestamp_utc_ms);
 }
 
@@ -487,7 +511,11 @@ fn scenario_22_melatonin_suppressed_when_disabled_or_contraindicated() {
     );
 }
 
-fn run_nap_fixture(use_naps: bool, biz_excluded: bool) -> Vec<ce_types::ActionBlock> {
+fn run_nap_fixture_with_pressure(
+    use_naps: bool,
+    biz_excluded: bool,
+    sleep_pressure: f64,
+) -> Vec<ce_types::ActionBlock> {
     use ce_core::clinical_gates::evaluate_clinical_gates;
     use ce_solver::post_pass::{PostPassInput, build_post_pass_blocks};
     use ce_types::ContextEnv;
@@ -500,7 +528,7 @@ fn run_nap_fixture(use_naps: bool, biz_excluded: bool) -> Vec<ce_types::ActionBl
             BASE_MS.saturating_add(i64::try_from(i).expect("fits i64").saturating_mul(slot_ms))
         })
         .collect();
-    let sleep_pressures = vec![0.9; n];
+    let sleep_pressures = vec![sleep_pressure; n];
     let context_envs = vec![ContextEnv::GroundDay; n];
     let solar_elevations = vec![20.0; n];
     let biz = vec![biz_excluded; n];
@@ -521,25 +549,35 @@ fn run_nap_fixture(use_naps: bool, biz_excluded: bool) -> Vec<ce_types::ActionBl
     })
 }
 
+fn run_nap_fixture(use_naps: bool, biz_excluded: bool) -> Vec<ce_types::ActionBlock> {
+    run_nap_fixture_with_pressure(use_naps, biz_excluded, 0.9)
+}
+
+/// Asserts every nap in `blocks` carries `tier` and spans its `duration_slots`.
+fn assert_nap_spans(blocks: &[ce_types::ActionBlock], tier: NapTier) {
+    let slot_ms = HOUR_MS / 4;
+    let naps: Vec<_> = blocks
+        .iter()
+        .filter(|b| b.action_type == ActionType::Nap)
+        .collect();
+    assert!(!naps.is_empty(), "expected NAP overlays for {tier:?}");
+    for nap in naps {
+        assert_eq!(nap.nap_tier, Some(tier));
+        assert_eq!(
+            nap.end_utc_ms - nap.start_utc_ms,
+            i64::try_from(tier.duration_slots()).expect("fits i64") * slot_ms,
+            "nap overlay span must equal the tier's duration_slots"
+        );
+    }
+}
+
 #[test]
 fn scenario_23_nap_overlays_respect_use_naps_and_business_hours() {
-    let blocks_on = run_nap_fixture(true, false);
-    let naps_on: Vec<_> = blocks_on
-        .iter()
-        .filter(|b| b.action_type == ActionType::Nap && b.priority == 2)
-        .collect();
-    assert!(
-        !naps_on.is_empty(),
-        "expected NAP overlay when use_naps=true and S > 0.65"
+    assert_nap_spans(&run_nap_fixture(true, false), NapTier::Recovery75Min);
+    assert_nap_spans(
+        &run_nap_fixture_with_pressure(true, false, 0.7),
+        NapTier::Power15Min,
     );
-    for nap in &naps_on {
-        let dur_min = (nap.end_utc_ms - nap.start_utc_ms) / 60_000;
-        assert!(
-            dur_min == 30 || dur_min == 90,
-            "nap overlay duration must be 30 or 90 min, got {dur_min}"
-        );
-        assert!(nap.nap_tier.is_some());
-    }
     assert!(
         !run_nap_fixture(false, false)
             .iter()
@@ -654,5 +692,117 @@ fn scenario_27_beam_arena_is_deterministic_and_bounded() {
     assert_eq!(
         a.stitched_plan.as_plan().checkpoints,
         b.stitched_plan.as_plan().checkpoints
+    );
+}
+
+#[test]
+fn scenario_28_quick_turnaround_plans_are_recertified_after_relabel() {
+    let input = round_trip_lhr_jfk();
+
+    // Force the Home-Anchor branch to win: the returned plan carries the
+    // relabelled strategy and must still pass the validator under HomeAnchor.
+    let anchor_eval = compare_quick_turnaround(&input, Some(QuickTurnaroundOverride::ForceAnchor))
+        .expect("anchor comparison succeeds");
+    let anchor_winner = anchor_eval.plan.as_ref().expect("anchor winner");
+    assert_eq!(anchor_eval.strategy, Strategy::QuickTurnaroundAnchor);
+    assert_eq!(
+        anchor_winner.as_plan().strategy,
+        Strategy::QuickTurnaroundAnchor
+    );
+    assert!(
+        validate_plan_result(
+            anchor_winner.as_plan().clone(),
+            &input,
+            Some(SolverTargetMode::HomeAnchor)
+        )
+        .is_ok(),
+        "relabelled Home-Anchor winner must re-validate under HomeAnchor"
+    );
+    let shift_candidate = anchor_eval.shift_plan.as_ref().expect("shift candidate");
+    assert!(
+        validate_plan_result(
+            shift_candidate.as_plan().clone(),
+            &input,
+            Some(SolverTargetMode::ShiftExcursion)
+        )
+        .is_ok(),
+        "relabelled Shift candidate must re-validate under ShiftExcursion"
+    );
+
+    // Force the Shift branch to win: the winner's strategy is the shift relabel
+    // and it must re-validate under ShiftExcursion.
+    let shift_eval = compare_quick_turnaround(&input, Some(QuickTurnaroundOverride::ForceShift))
+        .expect("shift comparison succeeds");
+    let shift_winner = shift_eval.plan.as_ref().expect("shift winner");
+    assert_eq!(shift_winner.as_plan().strategy, shift_eval.strategy);
+    assert!(matches!(
+        shift_winner.as_plan().strategy,
+        Strategy::ShiftAdvance | Strategy::ShiftDelay
+    ));
+    assert!(
+        validate_plan_result(
+            shift_winner.as_plan().clone(),
+            &input,
+            Some(SolverTargetMode::ShiftExcursion)
+        )
+        .is_ok(),
+        "relabelled Shift winner must re-validate under ShiftExcursion"
+    );
+}
+
+#[test]
+fn scenario_29_segment_slices_are_certified_or_filtered() {
+    // One segment covers the whole horizon, so its slice equals the certified plan.
+    let input = one_way_lhr_jfk(1);
+    let res = solve_trip(&input).expect("solve succeeds");
+    assert_eq!(res.segments.len(), 1);
+    let slice = res.segments[0]
+        .plan
+        .as_ref()
+        .expect("whole-horizon slice is certified");
+    assert_eq!(slice.as_plan(), res.stitched_plan.as_plan());
+
+    // A mid-trip slice cannot tile the whole-trip horizon, so it must be filtered
+    // out instead of shipped uncertified - and anything still exposed must validate.
+    let multi = two_segment_lhr_jfk_sfo();
+    let multi_res = solve_trip(&multi).expect("multi-leg solve succeeds");
+    assert_eq!(multi_res.segments.len(), 2);
+    for seg in &multi_res.segments {
+        if let Some(plan) = seg.plan.as_ref() {
+            assert!(
+                validate_plan_result(plan.as_plan().clone(), &multi, None).is_ok(),
+                "shipped slice for segment {} must validate",
+                seg.segment.index
+            );
+        }
+    }
+}
+
+#[test]
+fn scenario_30_solve_runs_one_beam_attempt_per_input() {
+    use ce_solver::beam::{beam_search_call_count, reset_beam_search_call_count};
+
+    // A successful solve runs the beam search exactly once.
+    let input = one_way_lhr_jfk(1);
+    reset_beam_search_call_count();
+    solve_trip(&input).expect("solve succeeds");
+    assert_eq!(
+        beam_search_call_count(),
+        1,
+        "a successful solve must run exactly one beam search"
+    );
+
+    // A failed attempt must not be retried: a retry would rerun identical inputs.
+    let mut failing = one_way_lhr_jfk(1);
+    failing.weights.phase = f64::NAN;
+    reset_beam_search_call_count();
+    assert!(
+        solve_trip(&failing).is_err(),
+        "non-finite cost weights must fail the solve"
+    );
+    assert_eq!(
+        beam_search_call_count(),
+        1,
+        "a failed beam attempt must not be retried"
     );
 }

@@ -294,6 +294,13 @@ jobs:
         # TODO(audit): raise back to 95 once ce-cli/ce-ffi/ce-types/ce-verify reach >=95%.
         run: cargo llvm-cov --fail-under-lines 84
 
+      - name: Verus model vector tests (ce-verify-verus)
+        # Standalone crate (own Cargo.lock and 1.82.0 rust-toolchain.toml), so
+        # rustup installs the pinned toolchain on demand. The nightly heavy job
+        # runs the same test; this gates it on every PR too.
+        working-directory: packages/circadian_engine_rs/crates/ce-verify-verus
+        run: cargo test
+
       - name: Differential fuzzing (Rust-only, 200 seeded cases)
         working-directory: .
         run: |
@@ -423,11 +430,13 @@ jobs:
   rust-verify-mutants:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - uses: model-checking/kani-github-action@v1
         with:
           working-directory: packages/circadian_engine_rs
+          args: -p ce-verify
           kani-version: "0.68.0"
       - name: Mutation matrix
         run: python3 scripts/kani_mutants.py

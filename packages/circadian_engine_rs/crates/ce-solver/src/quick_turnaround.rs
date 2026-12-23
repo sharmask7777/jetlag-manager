@@ -9,7 +9,7 @@ use ce_core::trip_segments::{
 use ce_types::{
     EngineError, PlanResult, QuickTurnaroundOverride, SolverInput, SolverTargetMode, Strategy,
 };
-use ce_verify::CertifiedPlan;
+use ce_verify::{CertifiedPlan, validate_plan_result};
 
 /// Weight of the daytime-sleepiness term in integrated misalignment (`pi / 6`).
 pub const QUICK_TURNAROUND_LAMBDA: f64 = core::f64::consts::PI / 6.0;
@@ -165,8 +165,8 @@ pub fn compare_quick_turnaround(
     }
 
     let solver = HierarchicalCircadianSolver;
-    let shift_res = solver.solve(input, Some(SolverTargetMode::ShiftExcursion), false);
-    let anchor_res = solver.solve(input, Some(SolverTargetMode::HomeAnchor), false);
+    let shift_res = solver.solve(input, Some(SolverTargetMode::ShiftExcursion));
+    let anchor_res = solver.solve(input, Some(SolverTargetMode::HomeAnchor));
     resolve_dual_results(
         input,
         shift_res,
@@ -187,45 +187,122 @@ fn resolve_dual_results(
     override_opt: Option<QuickTurnaroundOverride>,
 ) -> Result<QuickTurnaroundEvaluation, EngineError> {
     match (shift_res, anchor_res) {
-        (Ok(shift_raw), Ok(anchor_raw)) => {
-            let shift_plan = shift_raw.relabel_strategy(shift_strategy);
-            let anchor_plan = anchor_raw.relabel_strategy(Strategy::QuickTurnaroundAnchor);
-            let m_shift = integrated_misalignment_total(shift_plan.as_plan(), input);
-            let m_anchor = integrated_misalignment_total(anchor_plan.as_plan(), input);
-            let eff_override = override_opt.or(Some(input.quick_turnaround_override));
-            let anchor_wins = select_quick_turnaround_winner(m_shift, m_anchor, eff_override)?;
-            let (strategy, winner) = if anchor_wins {
-                (Strategy::QuickTurnaroundAnchor, anchor_plan.clone())
-            } else {
-                (shift_strategy, shift_plan.clone())
-            };
-            Ok(QuickTurnaroundEvaluation {
-                eligible: true,
-                strategy,
-                shape,
-                plan: Some(winner),
-                shift_plan: Some(shift_plan),
-                anchor_plan: Some(anchor_plan),
-                shift_misalignment_total: Some(m_shift),
-                anchor_misalignment_total: Some(m_anchor),
-            })
-        }
-        (Ok(shift_raw), Err(_)) => Ok(single_compatible_evaluation(
-            shift_raw.relabel_strategy(shift_strategy),
+        (Ok(shift_raw), Ok(anchor_raw)) => resolve_dual_plans(
+            input,
+            shift_raw,
+            anchor_raw,
             shift_strategy,
             shape,
-            input,
-            true,
-        )),
-        (Err(_), Ok(anchor_raw)) => Ok(single_compatible_evaluation(
-            anchor_raw.relabel_strategy(Strategy::QuickTurnaroundAnchor),
-            Strategy::QuickTurnaroundAnchor,
-            shape,
-            input,
-            false,
-        )),
+            override_opt,
+        ),
+        (Ok(shift_raw), Err(_)) => resolve_shift_only(input, shift_raw, shift_strategy, shape),
+        (Err(_), Ok(anchor_raw)) => resolve_anchor_only(input, anchor_raw, shape),
         (Err(e), Err(_)) => Err(e),
     }
+}
+
+/// Resolves the case where both the Shift and Home-Anchor solves succeeded.
+///
+/// Re-certifies both plans, scores them, and keeps the winner selected by
+/// [`select_quick_turnaround_winner`] while exposing both candidates.
+fn resolve_dual_plans(
+    input: &SolverInput,
+    shift_raw: CertifiedPlan,
+    anchor_raw: CertifiedPlan,
+    shift_strategy: Strategy,
+    shape: Option<TurnaroundShape>,
+    override_opt: Option<QuickTurnaroundOverride>,
+) -> Result<QuickTurnaroundEvaluation, EngineError> {
+    let shift_plan = relabel_recertified(
+        shift_raw,
+        shift_strategy,
+        input,
+        SolverTargetMode::ShiftExcursion,
+    )?;
+    let anchor_plan = relabel_recertified(
+        anchor_raw,
+        Strategy::QuickTurnaroundAnchor,
+        input,
+        SolverTargetMode::HomeAnchor,
+    )?;
+    let m_shift = integrated_misalignment_total(shift_plan.as_plan(), input);
+    let m_anchor = integrated_misalignment_total(anchor_plan.as_plan(), input);
+    let eff_override = override_opt.or(Some(input.quick_turnaround_override));
+    let anchor_wins = select_quick_turnaround_winner(m_shift, m_anchor, eff_override)?;
+    let (strategy, winner) = if anchor_wins {
+        (Strategy::QuickTurnaroundAnchor, anchor_plan.clone())
+    } else {
+        (shift_strategy, shift_plan.clone())
+    };
+    Ok(QuickTurnaroundEvaluation {
+        eligible: true,
+        strategy,
+        shape,
+        plan: Some(winner),
+        shift_plan: Some(shift_plan),
+        anchor_plan: Some(anchor_plan),
+        shift_misalignment_total: Some(m_shift),
+        anchor_misalignment_total: Some(m_anchor),
+    })
+}
+
+/// Resolves the case where only the Shift solve succeeded.
+fn resolve_shift_only(
+    input: &SolverInput,
+    shift_raw: CertifiedPlan,
+    shift_strategy: Strategy,
+    shape: Option<TurnaroundShape>,
+) -> Result<QuickTurnaroundEvaluation, EngineError> {
+    let plan = relabel_recertified(
+        shift_raw,
+        shift_strategy,
+        input,
+        SolverTargetMode::ShiftExcursion,
+    )?;
+    Ok(single_compatible_evaluation(
+        plan,
+        shift_strategy,
+        shape,
+        input,
+        true,
+    ))
+}
+
+/// Resolves the case where only the Home-Anchor solve succeeded.
+fn resolve_anchor_only(
+    input: &SolverInput,
+    anchor_raw: CertifiedPlan,
+    shape: Option<TurnaroundShape>,
+) -> Result<QuickTurnaroundEvaluation, EngineError> {
+    let plan = relabel_recertified(
+        anchor_raw,
+        Strategy::QuickTurnaroundAnchor,
+        input,
+        SolverTargetMode::HomeAnchor,
+    )?;
+    Ok(single_compatible_evaluation(
+        plan,
+        Strategy::QuickTurnaroundAnchor,
+        shape,
+        input,
+        false,
+    ))
+}
+
+/// Relabels `plan`'s strategy and re-validates it under `mode`.
+///
+/// Relabelling changes the plan's strategy without touching its blocks or
+/// checkpoints, so the plan is run through [`validate_plan_result`] again before
+/// it is exposed as a [`CertifiedPlan`]. A validation failure is returned as an
+/// [`EngineError`] rather than shipping an uncertified plan.
+fn relabel_recertified(
+    plan: CertifiedPlan,
+    strategy: Strategy,
+    input: &SolverInput,
+    mode: SolverTargetMode,
+) -> Result<CertifiedPlan, EngineError> {
+    let relabelled = plan.relabel_strategy(strategy);
+    validate_plan_result(relabelled.as_plan().clone(), input, Some(mode))
 }
 
 /// Fallback evaluation when only one of the two branches succeeded.
@@ -246,5 +323,119 @@ fn single_compatible_evaluation(
         anchor_plan: if is_shift { None } else { Some(plan) },
         shift_misalignment_total: if is_shift { Some(cost) } else { None },
         anchor_misalignment_total: if is_shift { None } else { Some(cost) },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Unit tests for re-certification after relabelling.
+
+    #![allow(clippy::expect_used)]
+
+    use std::collections::BTreeMap;
+
+    use ce_types::{
+        AirportLocation, FlightLegUtc, ProfileSnapshot, ProfileSnapshotInput, SolverWeights,
+    };
+
+    use super::*;
+
+    /// Base timestamp: 2026-06-01T00:00:00Z in epoch ms.
+    const BASE_MS: i64 = 1_780_272_000_000;
+    /// One hour in ms.
+    const HOUR_MS: i64 = 3_600_000;
+    /// One day in ms.
+    const DAY_MS: i64 = 24 * HOUR_MS;
+
+    /// Round trip LHR -> JFK -> LHR with a non-zero destination delta.
+    fn round_trip_input() -> SolverInput {
+        let mut airports = BTreeMap::new();
+        airports.insert(
+            "LHR".to_owned(),
+            AirportLocation {
+                lat: 51.47,
+                lon: -0.4543,
+                elevation_m: Some(25.0),
+            },
+        );
+        airports.insert(
+            "JFK".to_owned(),
+            AirportLocation {
+                lat: 40.6413,
+                lon: -73.7781,
+                elevation_m: Some(4.0),
+            },
+        );
+        SolverInput {
+            profile: ProfileSnapshot::new(ProfileSnapshotInput::default()).expect("valid profile"),
+            legs: vec![
+                FlightLegUtc {
+                    origin_iata: "LHR".to_owned(),
+                    dest_iata: "JFK".to_owned(),
+                    dep_utc_ms: BASE_MS + 3 * DAY_MS + 10 * HOUR_MS,
+                    arr_utc_ms: BASE_MS + 3 * DAY_MS + 18 * HOUR_MS,
+                    dep_tz_offset_min: 60,
+                    arr_tz_offset_min: -240,
+                    tzdata_version: "2026a".to_owned(),
+                },
+                FlightLegUtc {
+                    origin_iata: "JFK".to_owned(),
+                    dest_iata: "LHR".to_owned(),
+                    dep_utc_ms: BASE_MS + 5 * DAY_MS + 10 * HOUR_MS,
+                    arr_utc_ms: BASE_MS + 5 * DAY_MS + 17 * HOUR_MS,
+                    dep_tz_offset_min: -240,
+                    arr_tz_offset_min: 60,
+                    tzdata_version: "2026a".to_owned(),
+                },
+            ],
+            now_utc_ms: BASE_MS,
+            replan_from_now: false,
+            airport_locations: airports,
+            weights: SolverWeights::default(),
+            pre_travel_days: 1,
+            prior_plan: None,
+            target_mode: SolverTargetMode::FinalDestination,
+            quick_turnaround_override: QuickTurnaroundOverride::Auto,
+            compliance_confirmed: false,
+        }
+    }
+
+    /// A plan relabelled for a different mode than the one it was solved under
+    /// must be rejected, not silently shipped.
+    #[test]
+    fn relabel_recertified_rejects_a_mode_mismatch() {
+        let input = round_trip_input();
+        let anchor = HierarchicalCircadianSolver
+            .solve(&input, Some(SolverTargetMode::HomeAnchor))
+            .expect("anchor solve succeeds");
+        assert!(
+            relabel_recertified(
+                anchor,
+                Strategy::QuickTurnaroundAnchor,
+                &input,
+                SolverTargetMode::ShiftExcursion,
+            )
+            .is_err(),
+            "a HomeAnchor plan must not re-certify as a ShiftExcursion plan"
+        );
+    }
+
+    /// Re-certification under the original mode accepts the plan and returns the
+    /// relabelled strategy.
+    #[test]
+    fn relabel_recertified_returns_the_new_strategy_when_the_mode_matches() {
+        let input = round_trip_input();
+        let shift = HierarchicalCircadianSolver
+            .solve(&input, Some(SolverTargetMode::ShiftExcursion))
+            .expect("shift solve succeeds");
+        assert_eq!(shift.as_plan().strategy, Strategy::ShiftDelay);
+        let recertified = relabel_recertified(
+            shift,
+            Strategy::ShiftAdvance,
+            &input,
+            SolverTargetMode::ShiftExcursion,
+        )
+        .expect("matching mode re-certifies");
+        assert_eq!(recertified.as_plan().strategy, Strategy::ShiftAdvance);
     }
 }

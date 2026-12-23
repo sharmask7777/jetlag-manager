@@ -12,12 +12,12 @@ use std::collections::BTreeMap;
 use ce_core::context_mask::ContextMask;
 use ce_types::{
     ActionBlock, ActionType, AirportLocation, CaffeineMetabolism, Chronotype, ClinicalScreen,
-    ContextEnv, EngineState, FlightLegUtc, PlanResult, ProfileSnapshot, ProfileSnapshotInput, Sex,
-    SolverInput, SolverWeights, StateCheckpoint, Strategy,
+    ContextEnv, EngineState, FlightLegUtc, NapTier, PlanResult, ProfileSnapshot,
+    ProfileSnapshotInput, Sex, SolverInput, SolverWeights, StateCheckpoint, Strategy,
 };
 use ce_verify::{
-    CaffeineCapPolicy, caffeine_rolling_cap_exceeded, current_profile_clinical_warning_codes,
-    validate_amplitude_floor, validate_plan_result,
+    CaffeineCapPolicy, caffeine_dose_within_cap, caffeine_rolling_cap_exceeded,
+    current_profile_clinical_warning_codes, validate_amplitude_floor, validate_plan_result,
 };
 
 const SLOT_MS: i64 = 15 * 60 * 1000;
@@ -244,6 +244,77 @@ fn fail_closed_nan_inf_and_overflow_guards() {
 }
 
 #[test]
+fn caffeine_dose_within_cap_matches_window() {
+    // 100 mg nine hours before a 100 mg dose is 200 mg in the 24 h window.
+    assert!(caffeine_dose_within_cap(
+        10.0,
+        &[(1.0, 100.0)],
+        100.0,
+        200.0
+    ));
+    // One milligram under the window total is a cap breach.
+    assert!(!caffeine_dose_within_cap(
+        10.0,
+        &[(1.0, 100.0)],
+        100.0,
+        199.0
+    ));
+    // The cap tolerance is `CAFFEINE_CAP_EPSILON_MG` (1e-6).
+    assert!(caffeine_dose_within_cap(10.0, &[], 200.0 + 1e-7, 200.0));
+    assert!(!caffeine_dose_within_cap(10.0, &[], 200.0 + 1e-5, 200.0));
+}
+
+#[test]
+fn caffeine_dose_within_cap_accumulates_in_window_priors() {
+    // Multiple in-window doses accumulate (pairwise checks alone would pass).
+    assert!(!caffeine_dose_within_cap(
+        10.0,
+        &[(1.0, 100.0), (5.0, 100.0)],
+        100.0,
+        200.0
+    ));
+    // A prior dose 25 h older is excluded from the window...
+    assert!(caffeine_dose_within_cap(
+        30.0,
+        &[(5.0, 150.0)],
+        100.0,
+        200.0
+    ));
+    // ...and so is one exactly 24 h older (the window is strictly under 24 h).
+    assert!(caffeine_dose_within_cap(
+        30.0,
+        &[(6.0, 150.0)],
+        100.0,
+        200.0
+    ));
+}
+
+#[test]
+fn caffeine_dose_within_cap_fails_closed() {
+    assert!(!caffeine_dose_within_cap(f64::NAN, &[], 100.0, 200.0));
+    assert!(!caffeine_dose_within_cap(10.0, &[], -1.0, 200.0));
+    assert!(!caffeine_dose_within_cap(10.0, &[], 100.0, f64::INFINITY));
+    assert!(!caffeine_dose_within_cap(
+        10.0,
+        &[(-1.0, 100.0)],
+        100.0,
+        200.0
+    ));
+    assert!(!caffeine_dose_within_cap(
+        10.0,
+        &[(1.0, f64::NAN)],
+        100.0,
+        200.0
+    ));
+    assert!(!caffeine_dose_within_cap(
+        10.0,
+        &[(1.0, 100.0)],
+        100.0,
+        f64::NAN
+    ));
+}
+
+#[test]
 fn validate_plan_result_accepts_valid_and_rejects_violations() {
     let input = base_input(base_profile());
     let plan = valid_plan(&input);
@@ -436,4 +507,93 @@ fn validator_rejects_seek_light_exceeding_ocular_lux_cap() {
         validate_plan_result(plan, &input, None).is_err(),
         "SeekLight > 500 lux must be rejected for retinal disease"
     );
+}
+
+/// Builds a `NAP` block of `slots` 15-minute slots anchored at `anchor`'s start.
+fn nap_block(anchor: &ActionBlock, tier: NapTier, slots: usize, priority: i32) -> ActionBlock {
+    let dur_ms = i64::try_from(slots).expect("slots fit i64") * SLOT_MS;
+    let mut block = ActionBlock::new(
+        anchor.start_utc_ms,
+        anchor.start_utc_ms + dur_ms,
+        ActionType::Nap,
+        anchor.context_env,
+        "nap".to_owned(),
+    )
+    .expect("nap block");
+    block.priority = priority;
+    block.nap_tier = Some(tier);
+    block
+}
+
+#[test]
+fn nap_overlay_durations_come_from_nap_tier() {
+    let input = base_input(base_profile());
+    let plan = valid_plan(&input);
+    let anchor = plan
+        .blocks
+        .iter()
+        .find(|b| !ContextMask::sleep_forbidden(b.context_env))
+        .cloned()
+        .expect("plan has a non-forbidden slot");
+    for tier in [NapTier::Power15Min, NapTier::Recovery75Min] {
+        let slots = tier.duration_slots();
+        let mut ok_plan = plan.clone();
+        ok_plan.blocks.push(nap_block(&anchor, tier, slots, 2));
+        assert!(
+            validate_plan_result(ok_plan, &input, None).is_ok(),
+            "{tier:?} at {slots} slots must validate"
+        );
+        for bad in [slots - 1, slots + 1] {
+            let mut bad_plan = plan.clone();
+            bad_plan.blocks.push(nap_block(&anchor, tier, bad, 2));
+            assert!(
+                validate_plan_result(bad_plan, &input, None).is_err(),
+                "{tier:?} at {bad} slots must be rejected"
+            );
+        }
+    }
+}
+
+#[test]
+fn nap_primary_durations_come_from_nap_tier() {
+    let input = base_input(base_profile());
+    let plan = valid_plan(&input);
+    let max_slots = NapTier::Recovery75Min.duration_slots();
+    let start = plan
+        .blocks
+        .windows(max_slots)
+        .position(|w| {
+            w.iter().all(|b| {
+                b.context_env == w[0].context_env
+                    && b.action_type == ActionType::Neutral
+                    && !ContextMask::sleep_forbidden(b.context_env)
+            })
+        })
+        .expect("plan has six uniform primary slots");
+    for (tier, slots, accepted) in [
+        (
+            NapTier::Power15Min,
+            NapTier::Power15Min.duration_slots(),
+            true,
+        ),
+        (
+            NapTier::Power15Min,
+            NapTier::Power15Min.duration_slots() + 1,
+            false,
+        ),
+        (
+            NapTier::Recovery75Min,
+            NapTier::Recovery75Min.duration_slots(),
+            true,
+        ),
+    ] {
+        let mut plan = plan.clone();
+        let merged = nap_block(&plan.blocks[start], tier, slots, 1);
+        plan.blocks.splice(start..start + slots, [merged]);
+        assert_eq!(
+            validate_plan_result(plan, &input, None).is_ok(),
+            accepted,
+            "primary nap of {slots} slots ({tier:?})"
+        );
+    }
 }

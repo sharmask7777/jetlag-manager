@@ -210,8 +210,8 @@ fn build_slot_arrays(
     let mut cur_ms = bounds.horizon_start_ms;
     while cur_ms < bounds.horizon_end_ms {
         let mid_ms = cur_ms.saturating_add(SLOT_MS / 2);
-        let (mlat, mlon) = active_lat_lon(input, cur_ms);
-        let (lat, lon) = active_lat_lon(input, mid_ms);
+        let (mlat, mlon) = active_lat_lon(input, cur_ms)?;
+        let (lat, lon) = active_lat_lon(input, mid_ms)?;
         out.masks
             .push(ContextMask::for_slot(cur_ms, &input.legs, mlat, mlon)?);
         out.solar_elevations_deg
@@ -363,36 +363,43 @@ fn verify_delta_h_at(
 }
 
 /// Computes `(lat, lon)` at `mid_ms`.
-fn active_lat_lon(input: &SolverInput, mid_ms: i64) -> (f64, f64) {
+///
+/// # Errors
+///
+/// Returns [`EngineError::InvalidArgument`] if the flight endpoint or active
+/// airport at `mid_ms` has no entry in [`SolverInput::airport_locations`].
+fn active_lat_lon(input: &SolverInput, mid_ms: i64) -> Result<(f64, f64), EngineError> {
     if let Some(leg) = input
         .legs
         .iter()
         .find(|l| mid_ms >= l.dep_utc_ms && mid_ms < l.arr_utc_ms)
     {
-        let dep = input.airport_locations.get(&leg.origin_iata);
-        let arr = input.airport_locations.get(&leg.dest_iata);
-        return match (dep, arr) {
-            (Some(d), Some(a)) => {
-                let span = leg.arr_utc_ms.saturating_sub(leg.dep_utc_ms);
-                let frac = if span > 0 {
-                    let f = i64_to_f64(mid_ms.saturating_sub(leg.dep_utc_ms)) / i64_to_f64(span);
-                    f.clamp(0.0, 1.0)
-                } else {
-                    0.5
-                };
-                (
-                    d.lat + frac * (a.lat - d.lat),
-                    d.lon + frac * (a.lon - d.lon),
-                )
-            }
-            _ => (0.0, 0.0),
+        let dep = input
+            .airport_locations
+            .get(&leg.origin_iata)
+            .ok_or(EngineError::InvalidArgument)?;
+        let arr = input
+            .airport_locations
+            .get(&leg.dest_iata)
+            .ok_or(EngineError::InvalidArgument)?;
+        let span = leg.arr_utc_ms.saturating_sub(leg.dep_utc_ms);
+        let frac = if span > 0 {
+            let f = i64_to_f64(mid_ms.saturating_sub(leg.dep_utc_ms)) / i64_to_f64(span);
+            f.clamp(0.0, 1.0)
+        } else {
+            0.5
         };
+        return Ok((
+            dep.lat + frac * (arr.lat - dep.lat),
+            dep.lon + frac * (arr.lon - dep.lon),
+        ));
     }
     let iata = active_airport_iata(input, mid_ms);
-    input
+    let active = input
         .airport_locations
         .get(iata)
-        .map_or((0.0, 0.0), |a| (a.lat, a.lon))
+        .ok_or(EngineError::InvalidArgument)?;
+    Ok((active.lat, active.lon))
 }
 
 /// Returns the active airport IATA code at `mid_ms`.
@@ -425,4 +432,119 @@ fn is_business_hours_excluded(
     let local_ms = mid_ms.saturating_add(i64::from(dest_offset_min).saturating_mul(60_000));
     let local_min = i32::try_from(local_ms.div_euclid(60_000).rem_euclid(1440)).unwrap_or(0);
     (BUSINESS_START_MIN..BUSINESS_END_MIN).contains(&local_min)
+}
+
+#[cfg(test)]
+mod tests {
+    //! Unit tests for the airport-coordinate lookup in [`active_lat_lon`].
+
+    #![allow(clippy::expect_used)]
+
+    use std::collections::BTreeMap;
+
+    use ce_types::{
+        AirportLocation, FlightLegUtc, ProfileSnapshot, ProfileSnapshotInput,
+        QuickTurnaroundOverride, SolverWeights,
+    };
+
+    use super::*;
+
+    /// Base timestamp: 2026-06-01T00:00:00Z in epoch ms.
+    const BASE_MS: i64 = 1_780_272_000_000;
+
+    /// One hour in milliseconds.
+    const HOUR_MS: i64 = 3_600_000;
+
+    /// An airport location at `(lat, lon)` with a known elevation.
+    fn airport(lat: f64, lon: f64) -> AirportLocation {
+        AirportLocation {
+            lat,
+            lon,
+            elevation_m: Some(0.0),
+        }
+    }
+
+    /// One-hour `LHR -> JFK` leg departing at [`BASE_MS`].
+    fn leg() -> FlightLegUtc {
+        FlightLegUtc {
+            origin_iata: "LHR".to_owned(),
+            dest_iata: "JFK".to_owned(),
+            dep_utc_ms: BASE_MS,
+            arr_utc_ms: BASE_MS + HOUR_MS,
+            dep_tz_offset_min: 60,
+            arr_tz_offset_min: -240,
+            tzdata_version: "2026a".to_owned(),
+        }
+    }
+
+    /// A [`SolverInput`] holding [`leg`] and `airports`.
+    ///
+    /// Built as a struct literal on purpose: [`SolverInput::new`] rejects a
+    /// missing airport, so this is the only way to reach the lookup's
+    /// fail-closed branch.
+    fn input_with(airports: BTreeMap<String, AirportLocation>) -> SolverInput {
+        SolverInput {
+            profile: ProfileSnapshot::new(ProfileSnapshotInput::default())
+                .expect("default profile is valid"),
+            legs: vec![leg()],
+            now_utc_ms: BASE_MS,
+            replan_from_now: false,
+            airport_locations: airports,
+            prior_plan: None,
+            weights: SolverWeights::default(),
+            target_mode: SolverTargetMode::FinalDestination,
+            quick_turnaround_override: QuickTurnaroundOverride::Auto,
+            compliance_confirmed: true,
+            pre_travel_days: 1,
+        }
+    }
+
+    /// A complete airport map resolves to coordinates (departure endpoint here).
+    #[test]
+    fn active_lat_lon_resolves_known_airports() {
+        let mut airports = BTreeMap::new();
+        airports.insert("LHR".to_owned(), airport(51.47, -0.4543));
+        airports.insert("JFK".to_owned(), airport(40.6413, -73.7781));
+        let input = input_with(airports);
+        let (lat, lon) = active_lat_lon(&input, BASE_MS).expect("both endpoints are known");
+        assert!((lat - 51.47).abs() <= 1e-9, "lat = {lat}");
+        assert!((lon - -0.4543).abs() <= 1e-9, "lon = {lon}");
+    }
+
+    /// A mid-flight sample whose destination airport is missing fails closed
+    /// instead of substituting `(0.0, 0.0)`.
+    #[test]
+    fn active_lat_lon_rejects_a_missing_flight_endpoint() {
+        let mut airports = BTreeMap::new();
+        airports.insert("LHR".to_owned(), airport(51.47, -0.4543));
+        let input = input_with(airports);
+        assert!(matches!(
+            active_lat_lon(&input, BASE_MS + HOUR_MS / 2),
+            Err(EngineError::InvalidArgument)
+        ));
+    }
+
+    /// Outside any flight, a missing active airport fails closed instead of
+    /// substituting `(0.0, 0.0)`.
+    #[test]
+    fn active_lat_lon_rejects_a_missing_active_airport() {
+        let input = input_with(BTreeMap::new());
+        assert!(matches!(
+            active_lat_lon(&input, BASE_MS - HOUR_MS),
+            Err(EngineError::InvalidArgument)
+        ));
+    }
+
+    /// `build_stage0_context` propagates the lookup error from the in-flight
+    /// branch rather than returning a context with bogus coordinates.
+    #[test]
+    fn build_stage0_context_propagates_a_missing_airport() {
+        let mut airports = BTreeMap::new();
+        airports.insert("LHR".to_owned(), airport(51.47, -0.4543));
+        let input = input_with(airports);
+        assert!(matches!(
+            build_stage0_context(&input, SolverTargetMode::FinalDestination),
+            Err(EngineError::InvalidArgument)
+        ));
+    }
 }

@@ -3,7 +3,8 @@
 //!
 //! Every public solve path returns [`ce_verify::CertifiedPlan`] (or
 //! [`SegmentedPlanResult`] whose `stitched_plan` is a [`ce_verify::CertifiedPlan`]
-//! and whose [`SegmentPlan`] slices are constructed strictly from that certified plan).
+//! and whose [`SegmentPlan`] slices are re-validated from that certified plan -
+//! slices that cannot be certified on their own are filtered out, never shipped).
 
 #![forbid(unsafe_code)]
 

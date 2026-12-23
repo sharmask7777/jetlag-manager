@@ -7,6 +7,12 @@ set -euo pipefail
 ROOT="$(git rev-parse --show-toplevel)"
 cd "${ROOT}"
 
+# Git exports GIT_DIR (and friends) into hooks, which makes Flutter's version
+# probe read *this* repository instead of its own SDK checkout and report
+# 0.0.0-unknown. Run the gates in a clean git environment anchored at the
+# worktree root instead.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX
+
 export PATH="${HOME}/flutter/bin:${HOME}/Library/Android/sdk/platform-tools:${PATH}"
 
 printf 'pre-push: running the full P0 gate (scripts/check.sh)\n'

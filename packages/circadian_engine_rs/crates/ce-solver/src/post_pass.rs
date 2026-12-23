@@ -3,7 +3,7 @@
 use ce_core::clinical_gates::ClinicalGateResult;
 use ce_core::context_mask::ContextMask;
 use ce_core::sleep_caffeine::SleepCaffeine;
-use ce_core::sleep_policy::SleepBudget;
+use ce_core::sleep_policy::{SleepBudget, sleep_cap_violation};
 use ce_types::{
     ActionBlock, ActionType, CaffeineMetabolism, ContextEnv, MelatoninMode, NapTier,
     ProfileSnapshot,
@@ -32,23 +32,20 @@ pub const CORE_SLEEP_MIN_MS: i64 = 3 * HOUR_MS;
 /// Sleep pressure threshold above which a nap is considered.
 pub const HIGH_SLEEP_PRESSURE_THRESHOLD: f64 = 0.65;
 
-/// Sleep pressure threshold above which a 75-minute recovery nap is preferred.
+/// Sleep pressure threshold above which a recovery nap is preferred.
 pub const RECOVERY_NAP_PRESSURE_THRESHOLD: f64 = 0.85;
 
-/// Tactical power-nap duration in slots (15 min).
-pub const POWER_NAP_SLOTS: usize = 1;
+/// Tactical power-nap duration in slots (30 min).
+pub const POWER_NAP_SLOTS: usize = NapTier::Power15Min.duration_slots();
 
-/// Recovery-nap duration in slots (75 min).
-pub const RECOVERY_NAP_SLOTS: usize = 5;
+/// Recovery-nap duration in slots (90 min).
+pub const RECOVERY_NAP_SLOTS: usize = NapTier::Recovery75Min.duration_slots();
 
 /// Minimum pre-sleep caffeine cutoff floor in hours.
 pub const CAFFEINE_CUTOFF_FLOOR_H: f64 = 12.0;
 
 /// Minimum duration of a primary action run (60 minutes = 4 slots).
 pub const MIN_PRIMARY_RUN_SLOTS: usize = 4;
-
-/// Number of 15-minute slots in a rolling 24-hour sleep budget window.
-const ROLLING_SLEEP_WINDOW_SLOTS: usize = 96;
 
 /// Policy context for [`smooth_primary_actions`].
 struct SmoothCtx<'a> {
@@ -65,26 +62,13 @@ struct SmoothCtx<'a> {
 }
 
 /// Checks whether `actions` satisfies continuous and rolling 24h sleep caps.
+///
+/// The continuous cap counts core `SLEEP` runs; the rolling cap counts `SLEEP`
+/// or `NAP`, matching the validator's shared cap policy.
 fn sleep_caps_satisfied(actions: &[ActionType], max_cont: usize, max_roll: usize) -> bool {
-    let mut cont = 0_usize;
-    for (idx, &action) in actions.iter().enumerate() {
-        if action == ActionType::Sleep {
-            cont = cont.saturating_add(1);
-        } else {
-            cont = 0;
-        }
-        if cont > max_cont {
-            return false;
-        }
-        let start = idx.saturating_sub(ROLLING_SLEEP_WINDOW_SLOTS.saturating_sub(1));
-        let roll = actions
-            .get(start..=idx)
-            .map_or(0, |s| s.iter().filter(|a| **a == ActionType::Sleep).count());
-        if roll > max_roll {
-            return false;
-        }
-    }
-    true
+    let max_continuous = i32::try_from(max_cont).unwrap_or(i32::MAX);
+    let max_rolling = i32::try_from(max_roll).unwrap_or(i32::MAX);
+    sleep_cap_violation(actions, max_continuous, max_rolling).is_none()
 }
 
 /// Checks whether assigning `target` to `[start, end)` is allowed under policy.
@@ -447,14 +431,16 @@ fn try_build_nap_overlay(
     if s_val <= HIGH_SLEEP_PRESSURE_THRESHOLD {
         return None;
     }
-    let (span_slots, nap_tier) =
-        if s_val > RECOVERY_NAP_PRESSURE_THRESHOLD && nap_span_allowed(input, idx, 6, n) {
-            (6_usize, NapTier::Recovery75Min)
-        } else if nap_span_allowed(input, idx, 2, n) {
-            (2_usize, NapTier::Power15Min)
-        } else {
-            return None;
-        };
+    let nap_tier = if s_val > RECOVERY_NAP_PRESSURE_THRESHOLD
+        && nap_span_allowed(input, idx, NapTier::Recovery75Min.duration_slots(), n)
+    {
+        NapTier::Recovery75Min
+    } else if nap_span_allowed(input, idx, NapTier::Power15Min.duration_slots(), n) {
+        NapTier::Power15Min
+    } else {
+        return None;
+    };
+    let span_slots = nap_tier.duration_slots();
     let start_ms = input.slot_starts_ms.get(idx).copied()?;
     let end_ms = start_ms.saturating_add(i64::try_from(span_slots).ok()?.saturating_mul(SLOT_MS));
     let context_env = input
