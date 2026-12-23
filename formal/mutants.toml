@@ -7,9 +7,9 @@
 # Paths are relative to the lusca/ repo root; scripts/kani_mutants.py runs
 # `cargo kani` with cwd packages/circadian_engine_rs.
 #
-# Coverage: 14 mutants over 7 of the 14 Kani harnesses. The spec's per-harness
-# criterion (every harness kills >= 2 mutants) is not yet met - roadmap.
-# Validate offline with: python3 scripts/kani_mutants.py --dry-run
+# Coverage: 28 mutants over 14 of the 25 Kani harnesses; every seeded harness
+# kills at least 2 mutants. Validate offline with:
+# python3 scripts/kani_mutants.py --dry-run
 
 [[mutant]]
 name = "sleep-max-target"
@@ -108,3 +108,115 @@ file = "packages/circadian_engine_rs/crates/ce-core/src/trip_segments.rs"
 find = "prev_arr_ms) > SEGMENT_SPLIT_LAYOVER_MS"
 replace = "prev_arr_ms) >= SEGMENT_SPLIT_LAYOVER_MS"
 harness = "proof_should_split_segment_boundary"
+
+# --- proof_caffeine_rolling_nan_fails_closed ---
+
+[[mutant]]
+name = "rolling-cap-nan-guard"
+file = "packages/circadian_engine_rs/crates/ce-verify/src/lib.rs"
+find = "    if !cap_mg.is_finite()\n        || cap_mg < 0.0\n        || !mg1.is_finite()"
+replace = "    if cap_mg < 0.0\n        || !mg1.is_finite()"
+harness = "proof_caffeine_rolling_nan_fails_closed"
+
+[[mutant]]
+name = "rolling-nan-guard-fails-open"
+file = "packages/circadian_engine_rs/crates/ce-verify/src/lib.rs"
+find = "    if !cap_mg.is_finite()\n        || cap_mg < 0.0\n        || !mg1.is_finite()\n        || mg1 < 0.0\n        || !mg2.is_finite()\n        || mg2 < 0.0\n    {\n        return true;\n    }"
+replace = "    if !cap_mg.is_finite()\n        || cap_mg < 0.0\n        || !mg1.is_finite()\n        || mg1 < 0.0\n        || !mg2.is_finite()\n        || mg2 < 0.0\n    {\n        return false;\n    }"
+harness = "proof_caffeine_rolling_nan_fails_closed"
+
+# --- proof_caffeine_rolling_argument_symmetry ---
+
+[[mutant]]
+name = "rolling-no-argument-swap"
+file = "packages/circadian_engine_rs/crates/ce-verify/src/lib.rs"
+find = "(t2_ms, mg2, t1_ms, mg1)"
+replace = "(t1_ms, mg1, t2_ms, mg2)"
+harness = "proof_caffeine_rolling_argument_symmetry"
+
+[[mutant]]
+name = "rolling-cutoff-from-first-timestamp"
+file = "packages/circadian_engine_rs/crates/ce-verify/src/lib.rs"
+find = "later_ms.checked_sub(DAY_MS)"
+replace = "t1_ms.checked_sub(DAY_MS)"
+harness = "proof_caffeine_rolling_argument_symmetry"
+
+# --- proof_caffeine_rolling_window_spec ---
+
+[[mutant]]
+name = "rolling-window-inclusive"
+file = "packages/circadian_engine_rs/crates/ce-verify/src/lib.rs"
+find = "earlier_ms > cutoff_ms"
+replace = "earlier_ms >= cutoff_ms"
+harness = "proof_caffeine_rolling_window_spec"
+
+[[mutant]]
+name = "rolling-window-short-by-one"
+file = "packages/circadian_engine_rs/crates/ce-verify/src/lib.rs"
+find = "later_ms.checked_sub(DAY_MS)"
+replace = "later_ms.checked_sub(DAY_MS - 1)"
+harness = "proof_caffeine_rolling_window_spec"
+
+# --- proof_caffeine_rolling_i64_overflow_fails_closed ---
+
+[[mutant]]
+name = "rolling-overflow-saturating-cutoff"
+file = "packages/circadian_engine_rs/crates/ce-verify/src/lib.rs"
+find = "let Some(cutoff_ms) = later_ms.checked_sub(DAY_MS) else {\n        return true;\n    };"
+replace = "let cutoff_ms = later_ms.saturating_sub(DAY_MS);"
+harness = "proof_caffeine_rolling_i64_overflow_fails_closed"
+
+[[mutant]]
+name = "rolling-overflow-not-fail-closed"
+file = "packages/circadian_engine_rs/crates/ce-verify/src/lib.rs"
+find = "let Some(cutoff_ms) = later_ms.checked_sub(DAY_MS) else {\n        return true;\n    };"
+replace = "let Some(cutoff_ms) = later_ms.checked_sub(DAY_MS) else {\n        return false;\n    };"
+harness = "proof_caffeine_rolling_i64_overflow_fails_closed"
+
+# --- proof_context_mask_precedence_overlapping ---
+
+[[mutant]]
+name = "context-precedence-inflight-first"
+file = "packages/circadian_engine_rs/crates/ce-core/src/context_mask.rs"
+find = "    if legs.iter().any(|leg| is_takeoff_or_landing(slot_ms, leg)) {\n        return Some(ContextEnv::TakeoffLanding);\n    }\n    if legs.iter().any(|leg| is_in_flight(slot_ms, leg)) {\n        return Some(ContextEnv::InFlight);\n    }"
+replace = "    if legs.iter().any(|leg| is_in_flight(slot_ms, leg)) {\n        return Some(ContextEnv::InFlight);\n    }\n    if legs.iter().any(|leg| is_takeoff_or_landing(slot_ms, leg)) {\n        return Some(ContextEnv::TakeoffLanding);\n    }"
+harness = "proof_context_mask_precedence_overlapping"
+
+[[mutant]]
+name = "context-takeoff-all-legs"
+file = "packages/circadian_engine_rs/crates/ce-core/src/context_mask.rs"
+find = "if legs.iter().any(|leg| is_takeoff_or_landing(slot_ms, leg)) {"
+replace = "if legs.iter().all(|leg| is_takeoff_or_landing(slot_ms, leg)) {"
+harness = "proof_context_mask_precedence_overlapping"
+
+# --- proof_context_mask_precedence_order_independent ---
+
+[[mutant]]
+name = "context-takeoff-first-leg-only"
+file = "packages/circadian_engine_rs/crates/ce-core/src/context_mask.rs"
+find = "if legs.iter().any(|leg| is_takeoff_or_landing(slot_ms, leg)) {"
+replace = "if legs.first().is_some_and(|leg| is_takeoff_or_landing(slot_ms, leg)) {"
+harness = "proof_context_mask_precedence_order_independent"
+
+[[mutant]]
+name = "context-transit-first-leg-only"
+file = "packages/circadian_engine_rs/crates/ce-core/src/context_mask.rs"
+find = "if legs.iter().any(|leg| is_transit(slot_ms, leg)) {"
+replace = "if legs.first().is_some_and(|leg| is_transit(slot_ms, leg)) {"
+harness = "proof_context_mask_precedence_order_independent"
+
+# --- proof_segment_type_mapping ---
+
+[[mutant]]
+name = "segment-index-zero"
+file = "packages/circadian_engine_rs/crates/ce-core/src/trip_segments.rs"
+find = "if count <= 1 || index == 0 {"
+replace = "if count <= 1 || index == 1 {"
+harness = "proof_segment_type_mapping"
+
+[[mutant]]
+name = "segment-homebound-never"
+file = "packages/circadian_engine_rs/crates/ce-core/src/trip_segments.rs"
+find = "} else if index == count.saturating_sub(1) {"
+replace = "} else if index == count {"
+harness = "proof_segment_type_mapping"
