@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "samples": [
+    {
+      "file": "single_leg.pdf",
+      "mime": "application/pdf",
+      "pages": [["BOARDING PASS", "AIR INDIA", "AI 173", "DEL → SFO", "24 Dec 2031", "02:15 09:55", "SEAT 32A GATE 14"]],
+      "legs": [{"origin": "DEL", "dest": "SFO", "carrier": "AI", "flightNumber": "173", "depWall": "2031-12-24T02:15", "arrWall": "2031-12-24T09:55"}]
+    },
+    {
+      "file": "multi_leg.pdf",
+      "mime": "application/pdf",
+      "pages": [["E-TICKET ITINERARY", "AI 101", "BLR → LHR", "24 Dec 2031 09:30 14:00", "BA 118", "LHR → JFK", "24 Dec 2031 18:00 21:00"]],
+      "legs": [
+        {"origin": "BLR", "dest": "LHR", "carrier": "AI", "flightNumber": "101", "depWall": "2031-12-24T09:30", "arrWall": "2031-12-24T14:00"},
+        {"origin": "LHR", "dest": "JFK", "carrier": "BA", "flightNumber": "118", "depWall": "2031-12-24T18:00", "arrWall": "2031-12-24T21:00"}
+      ]
+    },
+    {
+      "file": "multi_page.pdf",
+      "mime": "application/pdf",
+      "pages": [["JETLAG AIR", "E-TICKET RECEIPT"], ["JL 42", "DEL → BLR", "26 Dec 2031 10:00 12:30"]],
+      "legs": [{"origin": "DEL", "dest": "BLR", "carrier": "JL", "flightNumber": "42", "depWall": "2031-12-26T10:00", "arrWall": "2031-12-26T12:30"}]
+    },
+    {
+      "file": "single_leg.png",
+      "mime": "image/png",
+      "source": "single_leg.pdf",
+      "pages": [["BOARDING PASS", "AIR INDIA", "AI 173", "DEL → SFO", "24 Dec 2031", "02:15 09:55", "SEAT 32A GATE 14"]],
+      "legs": [{"origin": "DEL", "dest": "SFO", "carrier": "AI", "flightNumber": "173", "depWall": "2031-12-24T02:15", "arrWall": "2031-12-24T09:55"}]
+    },
+    {
+      "file": "multi_leg.jpg",
+      "mime": "image/jpeg",
+      "source": "multi_leg.pdf",
+      "pages": [["E-TICKET ITINERARY", "AI 101", "BLR → LHR", "24 Dec 2031 09:30 14:00", "BA 118", "LHR → JFK", "24 Dec 2031 18:00 21:00"]],
+      "legs": [
+        {"origin": "BLR", "dest": "LHR", "carrier": "AI", "flightNumber": "101", "depWall": "2031-12-24T09:30", "arrWall": "2031-12-24T14:00"},
+        {"origin": "LHR", "dest": "JFK", "carrier": "BA", "flightNumber": "118", "depWall": "2031-12-24T18:00", "arrWall": "2031-12-24T21:00"}
+      ]
+    },
+    {
+      "file": "noise_only.pdf",
+      "mime": "application/pdf",
+      "pages": [["TRAVEL NEWSLETTER", "Winter deals and member offers", "Visit our blog anytime"]],
+      "legs": []
+    }
+  ]
+}
