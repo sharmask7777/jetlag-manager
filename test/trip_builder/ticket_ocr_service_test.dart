@@ -264,6 +264,62 @@ void main() {
     });
   });
 
+  group('upload and file methods', () {
+    test('pickAndRecognize invokes pickAndScanFile and maps ok payload', () async {
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, jetlagTicketOcrUploadMethod);
+        return <String, Object?>{
+          'status': 'ok',
+          'text': 'DEL → SFO',
+          'lines': <String>['DEL → SFO'],
+        };
+      });
+
+      final success = await service.pickAndRecognize() as TicketOcrSuccess;
+
+      expect(success.rawText, 'DEL → SFO');
+      expect(success.lines, ['DEL → SFO']);
+    });
+
+    test('recognizeFile sends the path and maps cancelled', () async {
+      Object? sentPath;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, jetlagTicketOcrFileMethod);
+        sentPath = (call.arguments as Map<Object?, Object?>)['path'];
+        return <String, Object?>{'status': 'cancelled'};
+      });
+
+      expect(await service.recognizeFile('/tmp/ticket.pdf'), isA<TicketOcrCancelled>());
+      expect(sentPath, '/tmp/ticket.pdf');
+    });
+
+    test('upload PlatformException maps to unavailable', () async {
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        throw PlatformException(code: 'OCR_BUSY', message: 'A ticket scan is already in progress');
+      });
+
+      final result = await service.pickAndRecognize() as TicketOcrUnavailable;
+
+      expect(result.reason, 'A ticket scan is already in progress');
+    });
+
+    test('fake tracks camera, upload and file calls separately', () async {
+      final fake = FakeTicketOcrService(
+        uploadResult: const TicketOcrUnavailable('no picker'),
+        fileResult: const TicketOcrSuccess(rawText: 'ok', lines: ['ok']),
+      );
+
+      await fake.captureAndRecognize();
+      await fake.pickAndRecognize();
+      await fake.recognizeFile('/tmp/a.pdf');
+
+      expect(fake.callCount, 1);
+      expect(fake.uploadCallCount, 1);
+      expect(fake.fileCallCount, 1);
+      expect(fake.lastFilePath, '/tmp/a.pdf');
+    });
+  });
+
   test('ticketOcrServiceProvider defaults to MethodChannelTicketOcrService', () {
     final container = ProviderContainer();
     addTearDown(container.dispose);

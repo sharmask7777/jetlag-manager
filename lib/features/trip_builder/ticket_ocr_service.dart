@@ -9,14 +9,14 @@ library;
 import 'package:flutter/services.dart';
 import 'package:jetlag_platform_plugin/jetlag_platform_plugin.dart';
 
-/// Outcome of [TicketOcrService.captureAndRecognize].
+/// Outcome of a [TicketOcrService] request.
 sealed class TicketOcrResult {
   const new();
 }
 
-/// The camera capture produced text (possibly empty when nothing legible was
-/// found). [rawText] is the full recognized text; [lines] preserves the
-/// native top-to-bottom line order for the parser.
+/// OCR produced text (possibly empty when nothing legible was found).
+/// [rawText] is the full recognized text; [lines] preserves the native
+/// top-to-bottom line order for the parser.
 final class TicketOcrSuccess extends TicketOcrResult {
   const new({required this.rawText, required this.lines});
 
@@ -24,7 +24,7 @@ final class TicketOcrSuccess extends TicketOcrResult {
   final List<String> lines;
 }
 
-/// The user dismissed the camera without taking a photo.
+/// The user dismissed the camera or document picker without choosing a ticket.
 final class TicketOcrCancelled extends TicketOcrResult {
   const new();
 }
@@ -50,20 +50,31 @@ final class TicketOcrUnavailable extends TicketOcrResult {
 /// throw: every failure maps to a typed [TicketOcrResult].
 abstract interface class TicketOcrService {
   Future<TicketOcrResult> captureAndRecognize();
+  Future<TicketOcrResult> pickAndRecognize();
+  Future<TicketOcrResult> recognizeFile(String path);
 }
 
-/// Production implementation over the native
-/// [jetlagTicketOcrChannel] `captureAndScanText` method.
+/// Production implementation over the native [jetlagTicketOcrChannel]
+/// `captureAndScanText`, `pickAndScanFile` and `recognizeFile` methods.
 final class MethodChannelTicketOcrService implements TicketOcrService {
   const new({this.channel = const MethodChannel(jetlagTicketOcrChannel)});
 
   final MethodChannel channel;
 
   @override
-  Future<TicketOcrResult> captureAndRecognize() async {
+  Future<TicketOcrResult> captureAndRecognize() => _invoke(jetlagTicketOcrMethod);
+
+  @override
+  Future<TicketOcrResult> pickAndRecognize() => _invoke(jetlagTicketOcrUploadMethod);
+
+  @override
+  Future<TicketOcrResult> recognizeFile(String path) =>
+      _invoke(jetlagTicketOcrFileMethod, <String, Object?>{'path': path});
+
+  Future<TicketOcrResult> _invoke(String method, [Object? arguments]) async {
     final Object? payload;
     try {
-      payload = await channel.invokeMethod<Object?>(jetlagTicketOcrMethod);
+      payload = await channel.invokeMethod<Object?>(method, arguments);
     } on MissingPluginException {
       return const TicketOcrUnavailable('ticket OCR is not available on this platform');
     } on PlatformException catch (error) {
@@ -136,19 +147,50 @@ final class MethodChannelTicketOcrService implements TicketOcrService {
 
 /// Deterministic test double for [TicketOcrService].
 ///
-/// Returns [result] after [delay]; when [error] is set, throws it instead.
-/// [callCount] tracks how many scans were requested.
+/// Returns [result] (camera), [uploadResult] (document picker) or
+/// [fileResult] (file path) after [delay]; when [error] is set, throws it
+/// instead. [callCount], [uploadCallCount] and [fileCallCount] track requests
+/// per method; [lastFilePath] records the path given to the last
+/// [recognizeFile] call.
 final class FakeTicketOcrService implements TicketOcrService {
-  new({this.result = const TicketOcrCancelled(), this.delay = Duration.zero, this.error});
+  new({
+    this.result = const TicketOcrCancelled(),
+    this.uploadResult = const TicketOcrCancelled(),
+    this.fileResult = const TicketOcrCancelled(),
+    this.delay = Duration.zero,
+    this.error,
+  });
 
   final TicketOcrResult result;
+  final TicketOcrResult uploadResult;
+  final TicketOcrResult fileResult;
   final Duration delay;
   final Object? error;
   int callCount = 0;
+  int uploadCallCount = 0;
+  int fileCallCount = 0;
+  String? lastFilePath;
 
   @override
-  Future<TicketOcrResult> captureAndRecognize() async {
+  Future<TicketOcrResult> captureAndRecognize() {
     callCount += 1;
+    return _respond(result);
+  }
+
+  @override
+  Future<TicketOcrResult> pickAndRecognize() {
+    uploadCallCount += 1;
+    return _respond(uploadResult);
+  }
+
+  @override
+  Future<TicketOcrResult> recognizeFile(String path) {
+    fileCallCount += 1;
+    lastFilePath = path;
+    return _respond(fileResult);
+  }
+
+  Future<TicketOcrResult> _respond(TicketOcrResult configured) async {
     if (delay > Duration.zero) {
       await Future<void>.delayed(delay);
     }
@@ -159,6 +201,6 @@ final class FakeTicketOcrService implements TicketOcrService {
       // ignore: only_throw_errors
       throw failure;
     }
-    return result;
+    return configured;
   }
 }

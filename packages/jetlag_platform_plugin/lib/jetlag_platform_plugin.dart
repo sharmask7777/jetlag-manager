@@ -23,10 +23,13 @@ const String jetlagFileProtectionChannel = 'jetlag_manager/file_protection';
 /// `UIApplication.openSettingsURLString`, best-effort).
 const String jetlagNotificationSettingsChannel = 'jetlag_manager/notification_settings';
 
-/// Ticket OCR channel (on-device camera capture + text recognition):
-/// `captureAndScanText` → `{status: ok, text: String, lines: List<String>}`
-/// | `{status: cancelled}` | `{status: denied}`
-/// | `{status: unavailable, reason: String}`.
+/// Ticket OCR channel (on-device camera capture, document upload + text
+/// recognition): `captureAndScanText` / `pickAndScanFile` →
+/// `{status: ok, text: String, lines: List<String>}` | `{status: cancelled}`
+/// | `{status: denied}` | `{status: unavailable, reason: String}`;
+/// `recognizeFile` with `{path: String}` → the same payload.
+/// `denied` is camera-only: `captureAndScanText` can return it when camera
+/// permission is refused; `pickAndScanFile` and `recognizeFile` cannot.
 const String jetlagTicketOcrChannel = 'jetlag_manager/ticket_ocr';
 
 /// Method name of the monotonic-clock read.
@@ -43,6 +46,12 @@ const String jetlagNotificationSettingsMethod = 'openNotificationSettings';
 
 /// Method name of the camera capture + on-device OCR request.
 const String jetlagTicketOcrMethod = 'captureAndScanText';
+
+/// Method name of the document-picker (PDF / image upload) OCR request.
+const String jetlagTicketOcrUploadMethod = 'pickAndScanFile';
+
+/// Method name of the no-UI file OCR request: `{path: String}` → same payload.
+const String jetlagTicketOcrFileMethod = 'recognizeFile';
 
 /// Every channel this plugin registers, for diagnostics and tests.
 List<String> jetlagChannelNames() => [

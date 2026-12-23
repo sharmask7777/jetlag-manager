@@ -16,6 +16,8 @@ void main() {
     expect(jetlagFileProtectionMethod, 'protectFile');
     expect(jetlagNotificationSettingsMethod, 'openNotificationSettings');
     expect(jetlagTicketOcrMethod, 'captureAndScanText');
+    expect(jetlagTicketOcrUploadMethod, 'pickAndScanFile');
+    expect(jetlagTicketOcrFileMethod, 'recognizeFile');
   });
 
   test('jetlagChannelNames lists exactly the five registered channels', () {

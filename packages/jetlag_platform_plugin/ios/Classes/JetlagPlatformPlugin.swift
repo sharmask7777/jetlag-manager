@@ -2,8 +2,10 @@ import AVFoundation
 import Flutter
 import Foundation
 import ImageIO
+import PDFKit
 import Security
 import UIKit
+import UniformTypeIdentifiers
 import Vision
 
 /// Registers the `jetlag_manager/*` channels on every Flutter engine —
@@ -217,11 +219,25 @@ import Vision
       name: "jetlag_manager/ticket_ocr",
       binaryMessenger: messenger)
     channel.setMethodCallHandler { call, result in
-      guard call.method == "captureAndScanText" else {
+      switch call.method {
+      case "captureAndScanText":
+        startTicketOcr(result: result)
+      case "pickAndScanFile":
+        startTicketFilePick(result: result)
+      case "recognizeFile":
+        guard let args = call.arguments as? [String: Any],
+          let path = args["path"] as? String, !path.isEmpty
+        else {
+          result(FlutterError(
+            code: "BAD_ARGS",
+            message: "recognizeFile needs a path",
+            details: nil))
+          return
+        }
+        startTicketFileRecognize(path: path, result: result)
+      default:
         result(FlutterMethodNotImplemented)
-        return
       }
-      startTicketOcr(result: result)
     }
   }
 
@@ -265,6 +281,48 @@ import Vision
     }
   }
 
+  private static func startTicketFilePick(result: @escaping FlutterResult) {
+    DispatchQueue.main.async {
+      guard activeTicketOcr == nil else {
+        result(FlutterError(
+          code: "OCR_BUSY",
+          message: "A ticket scan is already in progress",
+          details: nil))
+        return
+      }
+      guard let presenter = topViewController() else {
+        result([
+          "status": "unavailable",
+          "reason": "No view controller available to present the document picker",
+        ])
+        return
+      }
+      let coordinator = TicketOcrCoordinator(result: result)
+      activeTicketOcr = coordinator
+      let picker = UIDocumentPickerViewController(
+        forOpeningContentTypes: [.pdf, .png, .jpeg, .heic, .tiff],
+        asCopy: true)
+      picker.delegate = coordinator
+      coordinator.documentPicker = picker
+      presenter.present(picker, animated: true)
+    }
+  }
+
+  private static func startTicketFileRecognize(path: String, result: @escaping FlutterResult) {
+    DispatchQueue.main.async {
+      guard activeTicketOcr == nil else {
+        result(FlutterError(
+          code: "OCR_BUSY",
+          message: "A ticket scan is already in progress",
+          details: nil))
+        return
+      }
+      let coordinator = TicketOcrCoordinator(result: result)
+      activeTicketOcr = coordinator
+      coordinator.recognizeFile(at: URL(fileURLWithPath: path))
+    }
+  }
+
   private static func presentTicketOcrPicker(_ coordinator: TicketOcrCoordinator) {
     guard let presenter = topViewController() else {
       coordinator.finish([
@@ -301,15 +359,25 @@ import Vision
   }
 }
 
-/// Drives one camera capture + Vision OCR pass and guarantees the Flutter
-/// result is completed exactly once on the main thread. The captured image
-/// lives only in memory: it is never written to disk or to Photos.
+/// Drives one camera capture or picked-file Vision OCR pass and guarantees the
+/// Flutter result is completed exactly once on the main thread. Captured
+/// images live only in memory: they are never written to disk or to Photos. A
+/// picked file's `asCopy` temp URL is deleted on every outcome.
 private final class TicketOcrCoordinator: NSObject, UIImagePickerControllerDelegate,
-  UINavigationControllerDelegate
+  UINavigationControllerDelegate, UIDocumentPickerDelegate
 {
+  private static let maxPDFPages = 10
+  private static let maxPDFPixelSide: CGFloat = 2000
+  private static let maxPDFScale: CGFloat = 3
+  private static let maxCombinedTextLength = 200_000
+
   private let result: FlutterResult
   private var _finished = false
   var picker: UIImagePickerController?
+  var documentPicker: UIDocumentPickerViewController?
+  private var pickedURL: URL?
+  private var pickedScopedAccess = false
+  private var documentPickerDismissed = false
 
   /// Accessed on the main thread only.
   var isFinished: Bool { _finished }
@@ -338,8 +406,20 @@ private final class TicketOcrCoordinator: NSObject, UIImagePickerControllerDeleg
       picker.dismiss(animated: true)
     }
     picker = nil
+    dismissDocumentPicker()
+    documentPicker = nil
     JetlagPlatformPlugin.releaseTicketOcr(self)
     result(value)
+    // The picker's asCopy file is private to this scan: remove it on every
+    // outcome, including cancel and failure.
+    if pickedScopedAccess {
+      pickedURL?.stopAccessingSecurityScopedResource()
+      pickedScopedAccess = false
+    }
+    if let pickedURL = pickedURL {
+      try? FileManager.default.removeItem(at: pickedURL)
+      self.pickedURL = nil
+    }
   }
 
   func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
@@ -364,31 +444,42 @@ private final class TicketOcrCoordinator: NSObject, UIImagePickerControllerDeleg
     recognizeText(cgImage: cgImage, orientation: orientation)
   }
 
+  func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+    finish(["status": "cancelled"])
+  }
+
+  func documentPicker(
+    _ controller: UIDocumentPickerViewController,
+    didPickDocumentsAt urls: [URL]
+  ) {
+    dismissDocumentPicker()
+    guard let url = urls.first else {
+      finish(["status": "unavailable", "reason": "No file was selected"])
+      return
+    }
+    pickedURL = url
+    pickedScopedAccess = url.startAccessingSecurityScopedResource()
+    recognizeFile(at: url)
+  }
+
+  /// Dismisses the document picker at most once. `didPickDocumentsAt` closes it
+  /// before OCR starts, so `complete()` must not dismiss it again when a fast
+  /// failure lands while the first dismissal is still in flight.
+  private func dismissDocumentPicker() {
+    guard !documentPickerDismissed else { return }
+    documentPickerDismissed = true
+    if let documentPicker = documentPicker,
+      documentPicker.presentingViewController != nil,
+      !documentPicker.isBeingDismissed
+    {
+      documentPicker.dismiss(animated: true)
+    }
+  }
+
   private func recognizeText(cgImage: CGImage, orientation: UIImage.Orientation) {
-    let request = VNRecognizeTextRequest()
-    request.recognitionLevel = .accurate
-    // Critical: keep flight numbers and IATA codes from being autocorrected
-    // into dictionary words.
-    request.usesLanguageCorrection = false
-    let handler = VNImageRequestHandler(
-      cgImage: cgImage,
-      orientation: CGImagePropertyOrientation(orientation),
-      options: [:])
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
       do {
-        try handler.perform([request])
-        let observations = request.results ?? []
-        // Vision's normalized bounding-box origin is bottom-left, so higher
-        // midY means visually higher. Sort top-to-bottom, then left-to-right.
-        let sorted = observations.sorted { lhs, rhs in
-          let ly = lhs.boundingBox.midY
-          let ry = rhs.boundingBox.midY
-          if abs(ly - ry) > 0.01 {
-            return ly > ry
-          }
-          return lhs.boundingBox.minX < rhs.boundingBox.minX
-        }
-        let lines = sorted.compactMap { $0.topCandidates(1).first?.string }
+        let lines = try Self.recognizeLines(cgImage: cgImage, orientation: orientation)
         self?.finish([
           "status": "ok",
           "text": lines.joined(separator: "\n"),
@@ -399,6 +490,223 @@ private final class TicketOcrCoordinator: NSObject, UIImagePickerControllerDeleg
           "status": "unavailable",
           "reason": "Text recognition failed: \(error.localizedDescription)",
         ])
+      }
+    }
+  }
+
+  func recognizeFile(at url: URL) {
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      guard let self = self else { return }
+      let header: Data
+      do {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        header = try handle.read(upToCount: 5) ?? Data()
+      } catch {
+        self.finish([
+          "status": "unavailable",
+          "reason": "Could not read the file: \(error.localizedDescription)",
+        ])
+        return
+      }
+      let hasPDFMagic = header.starts(with: Data("%PDF-".utf8))
+      let hasPDFExtension = url.pathExtension.lowercased() == "pdf"
+      if hasPDFMagic || hasPDFExtension {
+        self.recognizePDF(at: url)
+      } else {
+        self.recognizeImage(at: url)
+      }
+    }
+  }
+
+  private func recognizeImage(at url: URL) {
+    guard let image = UIImage(contentsOfFile: url.path) else {
+      finish(["status": "unavailable", "reason": "Could not read the image file"])
+      return
+    }
+    guard let cgImage = image.cgImage else {
+      finish(["status": "unavailable", "reason": "Could not decode the image file"])
+      return
+    }
+    do {
+      let lines = try Self.recognizeLines(cgImage: cgImage, orientation: image.imageOrientation)
+      finishLines(lines)
+    } catch {
+      finish([
+        "status": "unavailable",
+        "reason": "Text recognition failed: \(error.localizedDescription)",
+      ])
+    }
+  }
+
+  private func recognizePDF(at url: URL) {
+    guard let document = PDFDocument(url: url) else {
+      finish(["status": "unavailable", "reason": "Could not open the PDF file"])
+      return
+    }
+    if document.isLocked {
+      finish(["status": "unavailable", "reason": "PDF is password protected"])
+      return
+    }
+    let pageCount = document.pageCount
+    guard pageCount > 0 else {
+      finish(["status": "unavailable", "reason": "PDF has no pages"])
+      return
+    }
+    let pagesToScan = min(pageCount, Self.maxPDFPages)
+    var lines: [String] = []
+    var totalChars = 0
+    for index in 0..<pagesToScan {
+      let outcome = autoreleasepool { () -> PageOutcome in
+        guard let page = document.page(at: index) else {
+          finish([
+            "status": "unavailable",
+            "reason": "Could not read page \(index + 1) of the PDF",
+          ])
+          return .failed
+        }
+        guard let cgImage = Self.renderPDFPage(page) else {
+          finish([
+            "status": "unavailable",
+            "reason": "Could not render page \(index + 1) of the PDF",
+          ])
+          return .failed
+        }
+        let pageLines: [String]
+        do {
+          // Rendered pages are upright, so no orientation correction is needed.
+          pageLines = try Self.recognizeLines(cgImage: cgImage, orientation: .up)
+        } catch {
+          let reason =
+            "Text recognition failed on page \(index + 1): \(error.localizedDescription)"
+          finish(["status": "unavailable", "reason": reason])
+          return .failed
+        }
+        Self.appendCappedLines(pageLines, to: &lines, totalChars: &totalChars)
+        return totalChars >= Self.maxCombinedTextLength ? .stop : .next
+      }
+      switch outcome {
+      case .next:
+        continue
+      case .stop:
+        finish([
+          "status": "ok",
+          "text": lines.joined(separator: "\n"),
+          "lines": lines,
+        ])
+        return
+      case .failed:
+        return
+      }
+    }
+    finish([
+      "status": "ok",
+      "text": lines.joined(separator: "\n"),
+      "lines": lines,
+    ])
+  }
+
+  private func finishLines(_ allLines: [String]) {
+    var lines: [String] = []
+    var totalChars = 0
+    Self.appendCappedLines(allLines, to: &lines, totalChars: &totalChars)
+    finish([
+      "status": "ok",
+      "text": lines.joined(separator: "\n"),
+      "lines": lines,
+    ])
+  }
+
+  private static func recognizeLines(
+    cgImage: CGImage,
+    orientation: UIImage.Orientation
+  ) throws -> [String] {
+    let request = VNRecognizeTextRequest()
+    request.recognitionLevel = .accurate
+    // Critical: keep flight numbers and IATA codes from being autocorrected
+    // into dictionary words.
+    request.usesLanguageCorrection = false
+    let handler = VNImageRequestHandler(
+      cgImage: cgImage,
+      orientation: CGImagePropertyOrientation(orientation),
+      options: [:])
+    try handler.perform([request])
+    let observations = request.results ?? []
+    // Vision's normalized bounding-box origin is bottom-left, so higher
+    // midY means visually higher. Sort top-to-bottom, then left-to-right.
+    let sorted = observations.sorted { lhs, rhs in
+      let ly = lhs.boundingBox.midY
+      let ry = rhs.boundingBox.midY
+      if abs(ly - ry) > 0.01 {
+        return ly > ry
+      }
+      return lhs.boundingBox.minX < rhs.boundingBox.minX
+    }
+    return sorted.compactMap { $0.topCandidates(1).first?.string }
+  }
+
+  private enum PageOutcome {
+    case next
+    case stop
+    case failed
+  }
+
+  /// Renders one PDF page on white at <= maxPDFPixelSide on its longest side,
+  /// never scaling up by more than maxPDFScale, honoring `/Rotate` pages.
+  private static func renderPDFPage(_ page: PDFPage) -> CGImage? {
+    let bounds = page.bounds(for: .mediaBox)
+    // /Rotate 90 and 270 swap the displayed width and height. PDFPage.draw
+    // already applies the rotation itself, so only the target size changes.
+    let rotation = ((page.rotation % 360) + 360) % 360
+    let swapsAxes = rotation == 90 || rotation == 270
+    let width = swapsAxes ? bounds.height : bounds.width
+    let height = swapsAxes ? bounds.width : bounds.height
+    let maxSide = max(width, height)
+    guard width > 0, height > 0, maxSide > 0 else { return nil }
+    let scale = min(maxPDFScale, maxPDFPixelSide / maxSide)
+    let pixelWidth = min(
+      Int(maxPDFPixelSide), max(1, Int((width * scale).rounded(.up))))
+    let pixelHeight = min(
+      Int(maxPDFPixelSide), max(1, Int((height * scale).rounded(.up))))
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    format.opaque = true
+    let renderer = UIGraphicsImageRenderer(
+      size: CGSize(width: pixelWidth, height: pixelHeight),
+      format: format)
+    let image = renderer.image { context in
+      let cgContext = context.cgContext
+      UIColor.white.setFill()
+      cgContext.fill(CGRect(x: 0, y: 0, width: pixelWidth, height: pixelHeight))
+      // Flip from UIKit's top-left space into PDF's bottom-left space.
+      cgContext.translateBy(x: 0, y: CGFloat(pixelHeight))
+      cgContext.scaleBy(x: scale, y: -scale)
+      cgContext.translateBy(x: -bounds.minX, y: -bounds.minY)
+      page.draw(with: .mediaBox, to: cgContext)
+    }
+    return image.cgImage
+  }
+
+  private static func appendCappedLines(
+    _ newLines: [String],
+    to lines: inout [String],
+    totalChars: inout Int
+  ) {
+    for line in newLines {
+      if totalChars >= maxCombinedTextLength { return }
+      let separator = lines.isEmpty ? 0 : 1
+      let remaining = maxCombinedTextLength - totalChars - separator
+      if remaining <= 0 { return }
+      if line.count <= remaining {
+        lines.append(line)
+        totalChars += separator + line.count
+      } else {
+        let truncated = String(line.prefix(remaining))
+        if !truncated.isEmpty {
+          lines.append(truncated)
+          totalChars += separator + truncated.count
+        }
+        return
       }
     }
   }

@@ -1,0 +1,18 @@
+# Drives one bundled OCR sample through the real native OCR path and checks the
+# review sheet. Params: SAMPLE (id suffix), ROUTE (expected route text).
+# appId is ignored under runFlow: the parent flow's appId applies.
+appId: com.jetlagmanager.jetlag_manager
+---
+- tapOn:
+    id: "ocr_samples_menu"
+- tapOn:
+    id: "ocr_sample_${SAMPLE}"
+- extendedWaitUntil:
+    visible:
+      id: "scan_review_leg_0"
+    timeout: 90000
+# The row's accessibility text is "<route>\n<status>" (e.g. "DEL → SFO\nReady"),
+# so allow the trailing status while still requiring the parsed route text.
+- assertVisible: "${ROUTE}.*"
+- tapOn:
+    id: "scan_review_cancel"
