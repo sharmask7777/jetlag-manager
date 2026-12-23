@@ -194,9 +194,16 @@ pub fn sleep_cap_violation(
 /// Whether `slot_mid_ms` lies inside the shifted sleep opportunity.
 ///
 /// The target local clock at the slot midpoint is
-/// `home_local(slot_mid_ms) - target_delta_h * 60 min` (design §5.2).
+/// `home_local(slot_mid_ms) - target_delta_h * 60 min` (design §5.2). Exact for
+/// every finite shift: the Euclidean wrap is computed from an integer
+/// decomposition, never from a floating-point remainder.
 #[must_use]
-#[allow(clippy::cast_precision_loss, clippy::as_conversions, clippy::float_cmp)]
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::as_conversions,
+    clippy::float_cmp
+)]
 pub fn is_in_sleep_opportunity(
     slot_mid_ms: i64,
     home_offset_min: i32,
@@ -208,12 +215,154 @@ pub fn is_in_sleep_opportunity(
         - target_delta_h * (HOUR_MS as f64);
     let start_ms = f64::from(sleep_start_min) * (MINUTE_MS as f64);
     let day_ms = DAY_MS as f64;
-    let mut elapsed_ms = (local_ms - start_ms).rem_euclid(day_ms);
-    if elapsed_ms == 0.0 {
-        elapsed_ms = 0.0;
+    let target_ms_f = f64::from(target_sleep_min) * (MINUTE_MS as f64);
+    let shifted_ms = local_ms - start_ms;
+    if !shifted_ms.is_finite() {
+        return false;
     }
-    if elapsed_ms == day_ms {
-        elapsed_ms = 0.0;
+    // Euclidean wrap without f64 `%`: Kani 0.68 lowers a float remainder to
+    // CBMC's integer `mod`, which CBMC ignores for float bit-vectors, so a
+    // `%`-based wrap cannot be verified. The integral part wraps exactly in
+    // i128; the fractional part only moves the window's end boundary, so the
+    // comparison is decided exactly.
+    let whole_ms = shifted_ms as i128;
+    if whole_ms == i128::MAX || whole_ms == i128::MIN {
+        // Beyond i128's exact cast range (an astronomically large shift):
+        // keep the original floating-point wrap.
+        return shifted_ms.rem_euclid(day_ms) < target_ms_f;
     }
-    elapsed_ms < f64::from(target_sleep_min) * (MINUTE_MS as f64)
+    let frac_ms = shifted_ms - (whole_ms as f64);
+    let day = i128::from(DAY_MS);
+    let wrapped_ms = whole_ms.rem_euclid(day);
+    let target_ms = i128::from(target_sleep_min).saturating_mul(i128::from(MINUTE_MS));
+    if wrapped_ms == 0 && frac_ms < 0.0 {
+        // `wrapped + frac` is just below a full day: inside the window only if
+        // the window itself is longer than a day.
+        return target_ms >= day;
+    }
+    wrapped_ms < target_ms || (wrapped_ms == target_ms && frac_ms < 0.0)
+}
+
+#[cfg(test)]
+mod tests {
+    //! Equivalence tests for the `%`-free Euclidean wrap.
+
+    #![allow(clippy::arithmetic_side_effects)]
+
+    use super::*;
+
+    /// The pre-refactor implementation. Its `f64::rem_euclid` is exact in
+    /// native Rust; Kani 0.68 mis-models it, which is why the shipped wrap no
+    /// longer uses `%`.
+    #[allow(clippy::cast_precision_loss, clippy::as_conversions, clippy::float_cmp)]
+    fn reference(
+        slot_mid_ms: i64,
+        home_offset_min: i32,
+        sleep_start_min: i32,
+        target_sleep_min: i32,
+        target_delta_h: f64,
+    ) -> bool {
+        let local_ms = (slot_mid_ms as f64) + f64::from(home_offset_min) * (MINUTE_MS as f64)
+            - target_delta_h * (HOUR_MS as f64);
+        let start_ms = f64::from(sleep_start_min) * (MINUTE_MS as f64);
+        let day_ms = DAY_MS as f64;
+        let mut elapsed_ms = (local_ms - start_ms).rem_euclid(day_ms);
+        if elapsed_ms == 0.0 {
+            elapsed_ms = 0.0;
+        }
+        if elapsed_ms == day_ms {
+            elapsed_ms = 0.0;
+        }
+        elapsed_ms < f64::from(target_sleep_min) * (MINUTE_MS as f64)
+    }
+
+    /// Asserts the shipped wrap and the f64 remainder agree for one input tuple.
+    fn assert_same(slot_mid_ms: i64, home: i32, start: i32, target: i32, delta: f64) {
+        assert_eq!(
+            is_in_sleep_opportunity(slot_mid_ms, home, start, target, delta),
+            reference(slot_mid_ms, home, start, target, delta),
+            "slot={slot_mid_ms} home={home} start={start} target={target} delta={delta}"
+        );
+    }
+
+    /// Fractional, exact-grid, huge and non-finite target shifts.
+    const DELTAS: [f64; 12] = [
+        0.0,
+        0.1,
+        -0.1,
+        5.5,
+        -8.0,
+        1.37,
+        -11.999,
+        12.0,
+        -12.0,
+        1e300,
+        f64::INFINITY,
+        f64::NAN,
+    ];
+
+    /// The slot nearest the window's end boundary for one window and shift.
+    #[allow(clippy::cast_possible_truncation, clippy::as_conversions)]
+    fn boundary_slot(start: i32, target: i32, home: i32, delta: f64) -> i64 {
+        (f64::from(start + target - home) * 60_000.0 + delta * 3_600_000.0) as i64
+    }
+
+    /// Asserts agreement at the boundary, a few milliseconds on each side, and
+    /// a day away from it.
+    fn check_boundary(start: i32, target: i32, home: i32, delta: f64) {
+        let slot = boundary_slot(start, target, home, delta);
+        for step in [-2_i64, -1, 0, 1, 2] {
+            assert_same(slot.saturating_add(step), home, start, target, delta);
+        }
+        if let Some(prev) = slot.checked_sub(DAY_MS) {
+            assert_same(prev, home, start, target, delta);
+        }
+        if let Some(next) = slot.checked_add(DAY_MS) {
+            assert_same(next, home, start, target, delta);
+        }
+    }
+
+    /// Both wraps agree around the window boundary, where the fractional part
+    /// of the shift decides the boundary.
+    #[test]
+    fn wrap_matches_at_window_boundary() {
+        let windows = [
+            (0_i32, 240_i32),
+            (1, 480),
+            (359, 480),
+            (1380, 720),
+            (1439, 240),
+        ];
+        for &home in &[-720_i32, -480, 0, 330, 840] {
+            for &(start, target) in &windows {
+                for &delta in &DELTAS {
+                    check_boundary(start, target, home, delta);
+                }
+            }
+        }
+    }
+
+    /// Both wraps agree at the i64 extremes and for non-finite shifts.
+    #[test]
+    fn wrap_matches_at_extremes() {
+        let extremes = [
+            i64::MIN,
+            i64::MIN + 1,
+            -DAY_MS,
+            -1,
+            0,
+            1,
+            DAY_MS,
+            i64::MAX - 1,
+            i64::MAX,
+        ];
+        for &slot in &extremes {
+            for &home in &[-720_i32, 840] {
+                for &delta in &DELTAS {
+                    assert_same(slot, home, 0, 480, delta);
+                    assert_same(slot, home, 1439, 720, delta);
+                }
+            }
+        }
+    }
 }
