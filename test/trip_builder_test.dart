@@ -14,12 +14,35 @@ import 'package:jetlag_manager/data/repositories/airport_repository.dart';
 import 'package:jetlag_manager/data/repositories/profile_repository.dart';
 import 'package:jetlag_manager/data/repositories/trip_repository.dart';
 import 'package:jetlag_manager/data/sync/flight_lookup_service.dart';
+import 'package:jetlag_manager/features/trip_builder/ticket_ocr_service.dart';
 import 'package:jetlag_manager/features/trip_builder/trip_builder_screen.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite3pkg;
 
 Finder byId(String id) =>
     find.byWidgetPredicate((widget) => widget is Semantics && widget.properties.identifier == id);
+
+const _twoLegOcrText = '''
+AI 101
+BLR → LHR
+24 Dec 2026 09:30 14:00
+BA 118
+LHR → JFK
+24 Dec 2026 18:00 21:00''';
+
+const _twoLegOcrLines = [
+  'AI 101',
+  'BLR → LHR',
+  '24 Dec 2026 09:30 14:00',
+  'BA 118',
+  'LHR → JFK',
+  '24 Dec 2026 18:00 21:00',
+];
+
+String saveErrorText(WidgetTester tester) {
+  final finder = find.descendant(of: byId('trip_save_error'), matching: find.byType(Text));
+  return tester.widget<Text>(finder).data ?? '';
+}
 
 /// Bounded pumpAndSettle: the unbounded default (10 fake minutes) turns a
 /// never-settling frame schedule into a multi-minute real-time hang.
@@ -67,6 +90,22 @@ String fieldText(WidgetTester tester, String key) {
       )
       .controller
       .text;
+}
+
+String? dropdownValue(WidgetTester tester, String key) {
+  return tester.state<FormFieldState<String>>(find.byKey(ValueKey(key))).value;
+}
+
+Future<void> selectHomeTz(WidgetTester tester, String tz) async {
+  final dropdown = find.byKey(const ValueKey('trip_home_tz'));
+  await ensureVisibleSlow(tester, dropdown);
+  await tester.tap(dropdown);
+  await settle(tester);
+  final option = find.text(tz);
+  await tester.scrollUntilVisible(option, -400, scrollable: find.byType(Scrollable).last);
+  await settle(tester);
+  await tester.tap(option.last);
+  await settle(tester);
 }
 
 AirportDatabase makeAirportDb() {
@@ -354,21 +393,55 @@ void main() {
       expect(legs.last.arrTzOffsetMin, 330);
     });
 
-    testWidgets('trip save validation: title, home timezone, at least one leg', (tester) async {
+    testWidgets('home timezone is a dropdown backed by bundled IANA zones', (tester) async {
       await pumpApp(tester);
 
+      final dropdown = find.byKey(const ValueKey('trip_home_tz'));
+      expect(dropdown, findsOneWidget);
+      expect(tester.widget(dropdown), isA<DropdownButtonFormField<String>>());
+
+      await tester.tap(dropdown);
+      await settle(tester);
+
+      // The menu opens at the current value ('UTC' by default, near the bottom
+      // of the sorted list), so scroll upward to reach 'Asia/Kolkata'.
+      final option = find.text('Asia/Kolkata');
+      await tester.scrollUntilVisible(option, -400, scrollable: find.byType(Scrollable).last);
+      await settle(tester);
+      await tester.tap(option.last);
+      await settle(tester);
+
+      await enterByKey(tester, 'trip_title', 'Dropdown trip');
+      await enterDefaultLeg(tester);
+      await tapId(tester, 'trip_save');
+
+      final trips = await TripRepository(db).listActive();
+      expect(trips.single.homeIanaTz, 'Asia/Kolkata');
+    });
+
+    testWidgets('trip save validation: title, home timezone, at least one leg', (tester) async {
+      final trips = TripRepository(db);
+      final invalid = await trips.createTrip(
+        TripUpsert(
+          profileId: profile.id,
+          title: 'Bad zone trip',
+          status: 'UPCOMING',
+          homeIanaTz: 'Nowhere/Special',
+        ),
+      );
+
+      await pumpApp(tester);
       await tapId(tester, 'trip_save');
       expect(find.text('Enter a trip title'), findsOneWidget);
 
       await enterByKey(tester, 'trip_title', 'Some trip');
-      await enterByKey(tester, 'trip_home_tz', 'Nowhere/Special');
-      await tapId(tester, 'trip_save');
-      expect(find.textContaining('valid IANA timezone'), findsOneWidget);
-
-      await enterByKey(tester, 'trip_home_tz', 'Asia/Kolkata');
       await tapId(tester, 'trip_save');
       expect(find.text('Add at least one flight leg'), findsOneWidget);
-      expect(await TripRepository(db).listActive(), isEmpty);
+      expect(await trips.listActive(), hasLength(1));
+
+      await pumpApp(tester, initialLocation: '/trips/${invalid.id}');
+      await tapId(tester, 'trip_save');
+      expect(find.textContaining('valid IANA timezone'), findsOneWidget);
     });
 
     testWidgets('builder without a profile cannot save', (tester) async {
@@ -427,20 +500,304 @@ void main() {
     });
   });
 
+  group('ticket scan (Task 7)', () {
+    List<Override> scanOverrides(FakeTicketOcrService ocr) => [
+      ticketOcrServiceProvider.overrideWithValue(ocr),
+      nowUtcMsProvider.overrideWithValue(() => DateTime.utc(2026, 12, 20).millisecondsSinceEpoch),
+    ];
+
+    testWidgets('multi-leg scan adds selected legs once and persists them', (tester) async {
+      final ocr = FakeTicketOcrService(
+        result: const TicketOcrSuccess(rawText: _twoLegOcrText, lines: _twoLegOcrLines),
+      );
+      await pumpApp(tester, extraOverrides: scanOverrides(ocr));
+      await enterByKey(tester, 'trip_title', 'Scanned trip');
+
+      await tapId(tester, 'trip_scan_ticket');
+      expect(ocr.callCount, 1);
+      expect(byId('scan_review_leg_0'), findsOneWidget);
+      expect(byId('scan_review_leg_1'), findsOneWidget);
+
+      await tapId(tester, 'scan_review_add');
+      expect(byId('scan_review_add'), findsNothing);
+      expect(byId('saved_leg_0'), findsOneWidget);
+      expect(byId('saved_leg_1'), findsOneWidget);
+      expect(find.text('BLR → LHR'), findsOneWidget);
+      expect(find.text('LHR → JFK'), findsOneWidget);
+
+      final scanButton = tester.widget<FilledButton>(
+        find.descendant(of: byId('trip_scan_ticket'), matching: find.byType(FilledButton)),
+      );
+      expect(scanButton.onPressed, isNotNull);
+
+      await tapId(tester, 'trip_save');
+      final trips = await TripRepository(db).listActive();
+      final legs = await TripRepository(db).getLegsForTrip(trips.single.id);
+      expect(legs, hasLength(2));
+      expect(legs.first.originIata, 'BLR');
+      expect(legs.first.destIata, 'LHR');
+      expect(legs.first.carrierIata, 'AI');
+      expect(legs.first.flightNumber, '101');
+      expect(legs.last.originIata, 'LHR');
+      expect(legs.last.destIata, 'JFK');
+      expect(legs.last.carrierIata, 'BA');
+      expect(legs.last.flightNumber, '118');
+    });
+
+    testWidgets('scan-first fills an untouched home timezone from the first scanned leg', (
+      tester,
+    ) async {
+      final ocr = FakeTicketOcrService(
+        result: const TicketOcrSuccess(rawText: _twoLegOcrText, lines: _twoLegOcrLines),
+      );
+      await pumpApp(tester, extraOverrides: scanOverrides(ocr));
+
+      await tapId(tester, 'trip_scan_ticket');
+      await tapId(tester, 'scan_review_add');
+
+      expect(byId('saved_leg_0'), findsOneWidget);
+      expect(dropdownValue(tester, 'trip_home_tz'), 'Asia/Kolkata');
+    });
+
+    testWidgets('a user-edited home timezone is not overwritten by a scanned leg', (tester) async {
+      final ocr = FakeTicketOcrService(
+        result: const TicketOcrSuccess(rawText: _twoLegOcrText, lines: _twoLegOcrLines),
+      );
+      await pumpApp(tester, extraOverrides: scanOverrides(ocr));
+      await selectHomeTz(tester, 'Europe/Paris');
+
+      await tapId(tester, 'trip_scan_ticket');
+      await tapId(tester, 'scan_review_add');
+
+      expect(byId('saved_leg_0'), findsOneWidget);
+      expect(dropdownValue(tester, 'trip_home_tz'), 'Europe/Paris');
+    });
+
+    testWidgets('scan cancel leaves existing legs untouched and shows no error', (tester) async {
+      final ocr = FakeTicketOcrService();
+      await pumpApp(tester, extraOverrides: scanOverrides(ocr));
+      await enterDefaultLeg(tester);
+
+      await tapId(tester, 'trip_scan_ticket');
+      expect(ocr.callCount, 1);
+      expect(byId('scan_review_leg_0'), findsNothing);
+      expect(byId('trip_save_error'), findsNothing);
+      expect(byId('saved_leg_0'), findsOneWidget);
+      final scanButton = tester.widget<FilledButton>(
+        find.descendant(of: byId('trip_scan_ticket'), matching: find.byType(FilledButton)),
+      );
+      expect(scanButton.onPressed, isNotNull);
+    });
+
+    testWidgets('permission denied shows inline message and manual entry still works', (
+      tester,
+    ) async {
+      final ocr = FakeTicketOcrService(result: const TicketOcrPermissionDenied());
+      await pumpApp(tester, extraOverrides: scanOverrides(ocr));
+      await enterDefaultLeg(tester);
+
+      await tapId(tester, 'trip_scan_ticket');
+      expect(byId('scan_review_leg_0'), findsNothing);
+      expect(byId('trip_save_error'), findsOneWidget);
+      final message = saveErrorText(tester).toLowerCase();
+      expect(message, contains('camera'));
+      expect(message, contains('permission'));
+      expect(message, contains('manual'));
+      expect(byId('saved_leg_0'), findsOneWidget);
+
+      await enterLeg(
+        tester,
+        origin: 'SFO',
+        dest: 'BLR',
+        dep: '2026-12-21T13:45',
+        arr: '2026-12-22T22:35',
+      );
+      expect(byId('saved_leg_0'), findsOneWidget);
+      expect(byId('saved_leg_1'), findsOneWidget);
+      expect(byId('trip_save_error'), findsNothing);
+    });
+
+    testWidgets('unavailable scan shows reason inline and preserves existing legs', (tester) async {
+      final ocr = FakeTicketOcrService(result: const TicketOcrUnavailable('no camera'));
+      await pumpApp(tester, extraOverrides: scanOverrides(ocr));
+      await enterDefaultLeg(tester);
+
+      await tapId(tester, 'trip_scan_ticket');
+      expect(byId('scan_review_leg_0'), findsNothing);
+      expect(byId('trip_save_error'), findsOneWidget);
+      final message = saveErrorText(tester);
+      expect(message.toLowerCase(), contains('unavailable'));
+      expect(message, contains('no camera'));
+      expect(message.toLowerCase(), contains('manual'));
+      expect(byId('saved_leg_0'), findsOneWidget);
+    });
+
+    testWidgets('scan uses the local calendar for year inference near New Year', (tester) async {
+      final ocr = FakeTicketOcrService(
+        result: const TicketOcrSuccess(
+          rawText: 'AI 101\nBLR → LHR\n01 Jan 09:30 14:00',
+          lines: ['AI 101', 'BLR → LHR', '01 Jan 09:30 14:00'],
+        ),
+      );
+      final nowMs = DateTime(2026, 1, 1, 0, 30).toUtc().millisecondsSinceEpoch;
+      await pumpApp(
+        tester,
+        extraOverrides: [
+          ticketOcrServiceProvider.overrideWithValue(ocr),
+          nowUtcMsProvider.overrideWithValue(() => nowMs),
+        ],
+      );
+
+      await tapId(tester, 'trip_scan_ticket');
+      expect(byId('scan_review_leg_0'), findsOneWidget);
+      await tapId(tester, 'scan_review_edit_0');
+
+      final depWall = fieldText(tester, 'leg_dep_wall');
+      expect(depWall, startsWith('2026-01-01'));
+      expect(depWall, isNot(contains('2027')));
+      expect(depWall, '2026-01-01T09:30');
+    });
+
+    testWidgets('scan respects remaining capacity and appends only one leg from eleven', (
+      tester,
+    ) async {
+      final ocr = FakeTicketOcrService(
+        result: const TicketOcrSuccess(rawText: _twoLegOcrText, lines: _twoLegOcrLines),
+      );
+      final seeded = await TripRepository(db).createTrip(
+        TripUpsert(
+          profileId: profile.id,
+          title: 'Near full trip',
+          status: 'UPCOMING',
+          homeIanaTz: 'Asia/Kolkata',
+        ),
+        legs: [for (var i = 0; i < 11; i++) LegUpsert(legOrder: i, resolved: mustLeg())],
+      );
+      await pumpApp(
+        tester,
+        initialLocation: '/trips/${seeded.id}',
+        extraOverrides: scanOverrides(ocr),
+      );
+      expect(byId('saved_leg_10'), findsOneWidget);
+
+      await tapId(tester, 'trip_scan_ticket');
+      expect(byId('scan_review_leg_0'), findsOneWidget);
+      expect(byId('scan_review_leg_1'), findsOneWidget);
+      await tapId(tester, 'scan_review_add');
+
+      expect(byId('scan_review_add'), findsNothing);
+      expect(byId('saved_leg_11'), findsOneWidget);
+      expect(byId('saved_leg_12'), findsNothing);
+      expect(find.text('BLR → LHR'), findsOneWidget);
+      expect(find.text('LHR → JFK'), findsNothing);
+    });
+
+    testWidgets('unexpected scan exception shows inline error and keeps legs', (tester) async {
+      final ocr = FakeTicketOcrService(error: StateError('boom'));
+      await pumpApp(tester, extraOverrides: scanOverrides(ocr));
+      await enterDefaultLeg(tester);
+
+      await tapId(tester, 'trip_scan_ticket');
+      expect(byId('scan_review_leg_0'), findsNothing);
+      expect(byId('trip_save_error'), findsOneWidget);
+      final message = saveErrorText(tester).toLowerCase();
+      expect(message, contains('failed'));
+      expect(message, contains('manual'));
+      expect(byId('saved_leg_0'), findsOneWidget);
+      final scanButton = tester.widget<FilledButton>(
+        find.descendant(of: byId('trip_scan_ticket'), matching: find.byType(FilledButton)),
+      );
+      expect(scanButton.onPressed, isNotNull);
+    });
+
+    testWidgets('scan button is disabled while the leg form is open', (tester) async {
+      final ocr = FakeTicketOcrService();
+      await pumpApp(tester, extraOverrides: scanOverrides(ocr));
+      await tapId(tester, 'trip_add_leg');
+
+      final disabled = tester.widget<FilledButton>(
+        find.descendant(of: byId('trip_scan_ticket'), matching: find.byType(FilledButton)),
+      );
+      expect(disabled.onPressed, isNull);
+
+      await tapId(tester, 'leg_cancel');
+      final enabled = tester.widget<FilledButton>(
+        find.descendant(of: byId('trip_scan_ticket'), matching: find.byType(FilledButton)),
+      );
+      expect(enabled.onPressed, isNotNull);
+    });
+
+    testWidgets('scan button is disabled at the 12-leg maximum', (tester) async {
+      final ocr = FakeTicketOcrService();
+      final trips = TripRepository(db);
+      final seeded = await trips.createTrip(
+        TripUpsert(
+          profileId: profile.id,
+          title: 'Full trip',
+          status: 'UPCOMING',
+          homeIanaTz: 'Asia/Kolkata',
+        ),
+        legs: [for (var i = 0; i < 12; i++) LegUpsert(legOrder: i, resolved: mustLeg())],
+      );
+      await pumpApp(
+        tester,
+        initialLocation: '/trips/${seeded.id}',
+        extraOverrides: scanOverrides(ocr),
+      );
+      expect(byId('saved_leg_11'), findsOneWidget);
+      final button = tester.widget<FilledButton>(
+        find.descendant(of: byId('trip_scan_ticket'), matching: find.byType(FilledButton)),
+      );
+      expect(button.onPressed, isNull);
+    });
+
+    testWidgets('empty parse opens review empty state and manual entry opens the leg form', (
+      tester,
+    ) async {
+      final ocr = FakeTicketOcrService(
+        result: const TicketOcrSuccess(
+          rawText: 'No flight details found.',
+          lines: ['No flight details found.'],
+        ),
+      );
+      await pumpApp(tester, extraOverrides: scanOverrides(ocr));
+
+      await tapId(tester, 'trip_scan_ticket');
+      expect(find.text('No flight legs were detected in the scanned text.'), findsOneWidget);
+      expect(byId('scan_review_leg_0'), findsNothing);
+
+      await tapId(tester, 'scan_review_manual');
+      expect(find.text('No flight legs were detected in the scanned text.'), findsNothing);
+      expect(find.byKey(const ValueKey('leg_origin')), findsOneWidget);
+      final scanButton = tester.widget<FilledButton>(
+        find.descendant(of: byId('trip_scan_ticket'), matching: find.byType(FilledButton)),
+      );
+      expect(scanButton.onPressed, isNull);
+    });
+  });
+
   group('home timezone (UI-10)', () {
     testWidgets('first saved leg fills an untouched home timezone', (tester) async {
       await pumpApp(tester);
       await enterDefaultLeg(tester);
 
-      expect(fieldText(tester, 'trip_home_tz'), 'Asia/Kolkata');
+      expect(dropdownValue(tester, 'trip_home_tz'), 'Asia/Kolkata');
     });
 
     testWidgets('a user-edited home timezone is not overwritten', (tester) async {
       await pumpApp(tester);
-      await enterByKey(tester, 'trip_home_tz', 'Europe/Paris');
+      final dropdown = find.byKey(const ValueKey('trip_home_tz'));
+      await tester.tap(dropdown);
+      await settle(tester);
+      final option = find.text('Europe/Paris');
+      await tester.scrollUntilVisible(option, -400, scrollable: find.byType(Scrollable).last);
+      await settle(tester);
+      await tester.tap(option.last);
+      await settle(tester);
+
       await enterDefaultLeg(tester);
 
-      expect(fieldText(tester, 'trip_home_tz'), 'Europe/Paris');
+      expect(dropdownValue(tester, 'trip_home_tz'), 'Europe/Paris');
     });
 
     testWidgets('editing a trip keeps its loaded home timezone when legs change', (tester) async {
@@ -453,16 +810,16 @@ void main() {
         ),
       );
       await pumpApp(tester, initialLocation: '/trips/${seeded.id}');
-      expect(fieldText(tester, 'trip_home_tz'), 'Europe/Paris');
+      expect(dropdownValue(tester, 'trip_home_tz'), 'Europe/Paris');
 
       // Zero-leg edit: the first added leg must not overwrite the loaded zone.
       await enterDefaultLeg(tester);
-      expect(fieldText(tester, 'trip_home_tz'), 'Europe/Paris');
+      expect(dropdownValue(tester, 'trip_home_tz'), 'Europe/Paris');
 
       // Removing the last leg and adding a corrected one must not either.
       await tapId(tester, 'leg_remove_0');
       await enterDefaultLeg(tester);
-      expect(fieldText(tester, 'trip_home_tz'), 'Europe/Paris');
+      expect(dropdownValue(tester, 'trip_home_tz'), 'Europe/Paris');
     });
   });
 
@@ -483,7 +840,12 @@ void main() {
 
       await pumpApp(tester, initialLocation: '/trips/${seeded.id}');
       expect(fieldText(tester, 'trip_title'), 'Old title');
-      expect(fieldText(tester, 'trip_home_tz'), 'Asia/Kolkata');
+      expect(
+        tester
+            .widget<DropdownButtonFormField<String>>(find.byKey(const ValueKey('trip_home_tz')))
+            .initialValue,
+        'Asia/Kolkata',
+      );
 
       await enterByKey(tester, 'trip_title', 'New title');
       await tapId(tester, 'trip_save');

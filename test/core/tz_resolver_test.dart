@@ -196,4 +196,12 @@ void main() {
     expect(kind(resolveWall(ianaTz: 'America/New_York', wallIso: '2026-11-01T01:30')), 'ambiguous');
     expect(kind(resolveWall(ianaTz: 'Asia/Kolkata', wallIso: 'junk')), 'invalid');
   });
+
+  test('availableIanaTimezones returns sorted, unmodifiable bundled zones', () {
+    final zones = availableIanaTimezones();
+    expect(zones, containsAll(<String>['Asia/Kolkata', 'America/Los_Angeles', 'UTC']));
+    expect(zones, [...zones]..sort());
+    expect(() => zones.add('Mars/Olympus_Mons'), throwsUnsupportedError);
+    expect(identical(zones, availableIanaTimezones()), isTrue);
+  });
 }
