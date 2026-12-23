@@ -401,14 +401,19 @@ fn proof_should_split_segment_boundary() {
     );
 }
 
-/// Pins [`segment_type_for_core`] to the documented mapping for `1..=8`
-/// segments: `Outbound` at index 0 (or a single segment), `Homebound` at the
-/// last index, `Stopover` in between.
+/// Pins [`segment_type_for_core`] to the documented mapping for every segment
+/// count: `Outbound` at index 0 (or a single segment), `Homebound` at the last
+/// index, `Stopover` in between.
+///
+/// `count` is fully symbolic (`usize`, assumed `>= 1`, no upper cap): the
+/// function is branch-only, so the unbounded count needs no unwinding. The
+/// implementation uses `count.saturating_sub(1)` where the independent spec
+/// uses `count - 1`; under `count >= 1` the two agree.
 #[kani::proof]
 fn proof_segment_type_mapping() {
     let index: usize = kani::any();
     let count: usize = kani::any();
-    kani::assume((1..=8).contains(&count) && index < count);
+    kani::assume(count >= 1 && index < count);
     let expected = if count == 1 || index == 0 {
         SegmentType::Outbound
     } else if index == count - 1 {
@@ -417,6 +422,10 @@ fn proof_segment_type_mapping() {
         SegmentType::Stopover
     };
     assert_eq!(segment_type_for_core(index, count), expected);
+    kani::cover!(count == 1);
+    kani::cover!(count > 1 && index == 0);
+    kani::cover!(count > 1 && index == count - 1);
+    kani::cover!(count > 2 && index > 0 && index < count - 1);
 }
 
 /// Symbolically proves `validate_amplitude_floor` rejects non-finite inputs,
