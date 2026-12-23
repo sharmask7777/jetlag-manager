@@ -3,9 +3,9 @@
 //! # Unwinding bounds
 //!
 //! Every harness that reaches a loop carries an explicit `#[kani::unwind(N)]`.
-//! Harnesses calling loop-free shipped code (sleep budget, clinical gates,
-//! amplitude floor, melatonin gate, target-shift trajectory, the `ce-types`
-//! constructors, delta-phi wrap) need no bound.
+//! Harnesses calling loop-free shipped code (sleep budget, sleep-opportunity
+//! membership, clinical gates, amplitude floor, melatonin gate, target-shift
+//! trajectory, the `ce-types` constructors, delta-phi wrap) need no bound.
 //!
 //! | Harness | Bound | Loops covered |
 //! | --- | --- | --- |
@@ -23,14 +23,19 @@
 //! shifts, monotonicity against concrete later anchors, and documents the
 //! one-ulp `12/pi` round-trip defect at `0.1 rad` (pinned by a native test) -
 //! a property relating two symbolic instants is not tractable under Kani 0.68.
+//!
+//! `proof_sleep_opportunity_membership` also needs no bound; its rustdoc records
+//! the dimensional reduction (two window inputs pinned) that keeps it inside
+//! the proof budget, and the `ce-core` equivalence test covers what the
+//! reduction drops.
 
 use core::f64::consts::PI;
 
 use ce_core::clinical_gates::{ClinicalGateResult, evaluate_clinical_gates_core};
 use ce_core::context_mask::classify_flight_context;
 use ce_core::sleep_policy::{
-    SleepCapViolation, habitual_sleep_duration_min, is_sleeping_action, is_valid_sleep_window,
-    sleep_budget_for_window, sleep_cap_violation,
+    SleepCapViolation, habitual_sleep_duration_min, is_in_sleep_opportunity, is_sleeping_action,
+    is_valid_sleep_window, sleep_budget_for_window, sleep_cap_violation,
 };
 use ce_core::trip_segments::{
     SegmentType, segment_type_for_core, shortest_shift_delta_phi,
@@ -629,6 +634,101 @@ fn proof_sleep_cap_violation_matches_spec() {
         }
     }
     assert_eq!(rolling_only, expected_rolling);
+}
+
+/// Pins [`is_in_sleep_opportunity`] to an independent exact `i128` spec:
+/// membership is 24 h periodic, the shifted window is
+/// `[sleep_start, sleep_start + target_sleep)` mod 24 h, and its first instant
+/// outside is exactly `target_sleep` minutes after the shifted local window
+/// start.
+///
+/// `target_delta_h` is symbolic over the whole-hour grid in `[-12 h, 12 h]`:
+/// every f64 step is then an exact integer-millisecond computation (all
+/// magnitudes stay below `2^53`), so the `i128` spec is the real-arithmetic
+/// answer. A finer shift grid makes `target_delta_h * 3_600_000` inexact in
+/// f64 and the shipped rounding part of the semantics; Kani 0.68 also
+/// mis-models f64 `%`, which neither side uses here.
+///
+/// REDUCTION: `slot_mid_ms` (2 days), `target_delta_h` (whole hours) and
+/// `target_sleep_min` stay symbolic, but `sleep_start_min` and
+/// `home_offset_min` are pinned to one representative window (a window
+/// wrapping past midnight, a negative home offset). Every additional symbolic
+/// operand multiplied the proof cost by roughly an order of magnitude - all
+/// dimensions symbolic did not finish in 10+ min - so this shape trades those
+/// two dimensions for a proof inside the budget. The same wrap logic is
+/// exercised for them because the shifted instant is what enters the wrap.
+#[kani::proof]
+fn proof_sleep_opportunity_membership() {
+    let slot_mid_ms: i64 = kani::any();
+    kani::assume((0..=2 * DAY_MS).contains(&slot_mid_ms));
+    let home_offset_min = -480_i32;
+    let sleep_start_min = 1380_i32;
+    let target_sleep_min: i32 = kani::any();
+    kani::assume((240..=720).contains(&target_sleep_min));
+    let delta_h: i8 = kani::any();
+    kani::assume((-12..=12).contains(&delta_h));
+    let target_delta_h = f64::from(delta_h);
+
+    let member = is_in_sleep_opportunity(
+        slot_mid_ms,
+        home_offset_min,
+        sleep_start_min,
+        target_sleep_min,
+        target_delta_h,
+    );
+
+    // Independent spec in exact i128 integer milliseconds: the shifted local
+    // time relative to the window start.
+    let minute_ms = i128::from(60_000);
+    let day = i128::from(DAY_MS);
+    let start_ms = i128::from(sleep_start_min) * minute_ms;
+    let target_ms = i128::from(target_sleep_min) * minute_ms;
+    let shifted = i128::from(slot_mid_ms) + i128::from(home_offset_min) * minute_ms
+        - start_ms
+        - i128::from(delta_h) * i128::from(3_600_000);
+    let elapsed = shifted.rem_euclid(day);
+
+    // Membership is exactly `elapsed < target`.
+    assert_eq!(member, elapsed < target_ms);
+
+    // The same iff as the shifted window `[start, start + target)` mod 24 h:
+    // rebase `elapsed` at the absolute local midnight without another wrap.
+    let mut local_of_day = elapsed + start_ms;
+    if local_of_day >= day {
+        local_of_day -= day;
+    }
+    let window_end = start_ms + target_ms;
+    let in_window = if window_end <= day {
+        (start_ms..window_end).contains(&local_of_day)
+    } else {
+        local_of_day >= start_ms || local_of_day < window_end - day
+    };
+    assert_eq!(member, in_window);
+
+    // Exact boundary: the last instant inside and the first instant outside.
+    if elapsed == target_ms - 1 {
+        assert!(member);
+    }
+    if elapsed == target_ms {
+        assert!(!member);
+    }
+
+    // 24 h periodicity (`slot_mid_ms + DAY_MS` stays in i64: at most 3 days).
+    assert_eq!(
+        member,
+        is_in_sleep_opportunity(
+            slot_mid_ms + DAY_MS,
+            home_offset_min,
+            sleep_start_min,
+            target_sleep_min,
+            target_delta_h,
+        )
+    );
+
+    kani::cover!(member);
+    kani::cover!(!member);
+    kani::cover!(elapsed == 0);
+    kani::cover!(window_end > day);
 }
 
 /// Builds a checkpoint at `timestamp_utc_ms` with oscillator state `(x, xc)` and
