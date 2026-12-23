@@ -187,65 +187,106 @@ fn resolve_dual_results(
     override_opt: Option<QuickTurnaroundOverride>,
 ) -> Result<QuickTurnaroundEvaluation, EngineError> {
     match (shift_res, anchor_res) {
-        (Ok(shift_raw), Ok(anchor_raw)) => {
-            let shift_plan = relabel_recertified(
-                shift_raw,
-                shift_strategy,
-                input,
-                SolverTargetMode::ShiftExcursion,
-            )?;
-            let anchor_plan = relabel_recertified(
-                anchor_raw,
-                Strategy::QuickTurnaroundAnchor,
-                input,
-                SolverTargetMode::HomeAnchor,
-            )?;
-            let m_shift = integrated_misalignment_total(shift_plan.as_plan(), input);
-            let m_anchor = integrated_misalignment_total(anchor_plan.as_plan(), input);
-            let eff_override = override_opt.or(Some(input.quick_turnaround_override));
-            let anchor_wins = select_quick_turnaround_winner(m_shift, m_anchor, eff_override)?;
-            let (strategy, winner) = if anchor_wins {
-                (Strategy::QuickTurnaroundAnchor, anchor_plan.clone())
-            } else {
-                (shift_strategy, shift_plan.clone())
-            };
-            Ok(QuickTurnaroundEvaluation {
-                eligible: true,
-                strategy,
-                shape,
-                plan: Some(winner),
-                shift_plan: Some(shift_plan),
-                anchor_plan: Some(anchor_plan),
-                shift_misalignment_total: Some(m_shift),
-                anchor_misalignment_total: Some(m_anchor),
-            })
-        }
-        (Ok(shift_raw), Err(_)) => Ok(single_compatible_evaluation(
-            relabel_recertified(
-                shift_raw,
-                shift_strategy,
-                input,
-                SolverTargetMode::ShiftExcursion,
-            )?,
+        (Ok(shift_raw), Ok(anchor_raw)) => resolve_dual_plans(
+            input,
+            shift_raw,
+            anchor_raw,
             shift_strategy,
             shape,
-            input,
-            true,
-        )),
-        (Err(_), Ok(anchor_raw)) => Ok(single_compatible_evaluation(
-            relabel_recertified(
-                anchor_raw,
-                Strategy::QuickTurnaroundAnchor,
-                input,
-                SolverTargetMode::HomeAnchor,
-            )?,
-            Strategy::QuickTurnaroundAnchor,
-            shape,
-            input,
-            false,
-        )),
+            override_opt,
+        ),
+        (Ok(shift_raw), Err(_)) => resolve_shift_only(input, shift_raw, shift_strategy, shape),
+        (Err(_), Ok(anchor_raw)) => resolve_anchor_only(input, anchor_raw, shape),
         (Err(e), Err(_)) => Err(e),
     }
+}
+
+/// Resolves the case where both the Shift and Home-Anchor solves succeeded.
+///
+/// Re-certifies both plans, scores them, and keeps the winner selected by
+/// [`select_quick_turnaround_winner`] while exposing both candidates.
+fn resolve_dual_plans(
+    input: &SolverInput,
+    shift_raw: CertifiedPlan,
+    anchor_raw: CertifiedPlan,
+    shift_strategy: Strategy,
+    shape: Option<TurnaroundShape>,
+    override_opt: Option<QuickTurnaroundOverride>,
+) -> Result<QuickTurnaroundEvaluation, EngineError> {
+    let shift_plan = relabel_recertified(
+        shift_raw,
+        shift_strategy,
+        input,
+        SolverTargetMode::ShiftExcursion,
+    )?;
+    let anchor_plan = relabel_recertified(
+        anchor_raw,
+        Strategy::QuickTurnaroundAnchor,
+        input,
+        SolverTargetMode::HomeAnchor,
+    )?;
+    let m_shift = integrated_misalignment_total(shift_plan.as_plan(), input);
+    let m_anchor = integrated_misalignment_total(anchor_plan.as_plan(), input);
+    let eff_override = override_opt.or(Some(input.quick_turnaround_override));
+    let anchor_wins = select_quick_turnaround_winner(m_shift, m_anchor, eff_override)?;
+    let (strategy, winner) = if anchor_wins {
+        (Strategy::QuickTurnaroundAnchor, anchor_plan.clone())
+    } else {
+        (shift_strategy, shift_plan.clone())
+    };
+    Ok(QuickTurnaroundEvaluation {
+        eligible: true,
+        strategy,
+        shape,
+        plan: Some(winner),
+        shift_plan: Some(shift_plan),
+        anchor_plan: Some(anchor_plan),
+        shift_misalignment_total: Some(m_shift),
+        anchor_misalignment_total: Some(m_anchor),
+    })
+}
+
+/// Resolves the case where only the Shift solve succeeded.
+fn resolve_shift_only(
+    input: &SolverInput,
+    shift_raw: CertifiedPlan,
+    shift_strategy: Strategy,
+    shape: Option<TurnaroundShape>,
+) -> Result<QuickTurnaroundEvaluation, EngineError> {
+    let plan = relabel_recertified(
+        shift_raw,
+        shift_strategy,
+        input,
+        SolverTargetMode::ShiftExcursion,
+    )?;
+    Ok(single_compatible_evaluation(
+        plan,
+        shift_strategy,
+        shape,
+        input,
+        true,
+    ))
+}
+
+/// Resolves the case where only the Home-Anchor solve succeeded.
+fn resolve_anchor_only(
+    input: &SolverInput,
+    anchor_raw: CertifiedPlan,
+    shape: Option<TurnaroundShape>,
+) -> Result<QuickTurnaroundEvaluation, EngineError> {
+    let plan = relabel_recertified(
+        anchor_raw,
+        Strategy::QuickTurnaroundAnchor,
+        input,
+        SolverTargetMode::HomeAnchor,
+    )?;
+    Ok(single_compatible_evaluation(
+        plan,
+        Strategy::QuickTurnaroundAnchor,
+        shape,
+        input,
+        false,
+    ))
 }
 
 /// Relabels `plan`'s strategy and re-validates it under `mode`.

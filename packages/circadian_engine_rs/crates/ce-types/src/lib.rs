@@ -1199,29 +1199,63 @@ fn write_dart_float(value: f64, out: &mut String) -> fmt::Result {
         out.push('-');
     }
     let (digits, n) = shortest_decimal(value.abs())?;
+    write_dart_decimal(&digits, n, out)
+}
+
+/// Appends shortest decimal `digits` at decimal-point position `n`.
+///
+/// Picks the positional layout for `1e-6 <= |value| < 1e21` and exponential
+/// notation outside that range, matching Dart's `double.toString`.
+fn write_dart_decimal(digits: &str, n: i64, out: &mut String) -> fmt::Result {
     let k = i64::try_from(digits.len()).map_err(|_| fmt::Error)?;
 
     if k <= n && n <= 21 {
-        out.push_str(&digits);
-        for _ in k..n {
-            out.push('0');
-        }
-        out.push_str(".0");
+        write_dart_integral(digits, k, n, out)
     } else if 0 < n && n <= 21 {
-        let (head, tail) = digits.split_at(usize::try_from(n).map_err(|_| fmt::Error)?);
-        out.push_str(head);
-        out.push('.');
-        out.push_str(tail);
+        write_dart_fraction(digits, n, out)
     } else if -6 < n && n <= 0 {
-        out.push_str("0.");
-        for _ in n..0 {
-            out.push('0');
-        }
-        out.push_str(&digits);
+        write_dart_subunit(digits, n, out)
     } else {
-        write_exponential(&digits, n, out)?;
+        write_exponential(digits, n, out)
     }
-    Ok(())
+}
+
+/// Appends integral `digits` padded with zeros up to position `n`, then `.0`.
+///
+/// Requires `k <= n`, where `k` is `digits.len()`.
+fn write_dart_integral(digits: &str, k: i64, n: i64, out: &mut String) -> fmt::Result {
+    use fmt::Write as _;
+
+    out.write_str(digits)?;
+    for _ in k..n {
+        out.push('0');
+    }
+    out.write_str(".0")
+}
+
+/// Appends `digits` with the decimal point after its first `n` digits.
+///
+/// Requires `0 < n < digits.len()`.
+fn write_dart_fraction(digits: &str, n: i64, out: &mut String) -> fmt::Result {
+    use fmt::Write as _;
+
+    let (head, tail) = digits.split_at(usize::try_from(n).map_err(|_| fmt::Error)?);
+    out.write_str(head)?;
+    out.push('.');
+    out.write_str(tail)
+}
+
+/// Appends `0.`, the leading zeros for a negative position `n`, and `digits`.
+///
+/// Requires `n <= 0`.
+fn write_dart_subunit(digits: &str, n: i64, out: &mut String) -> fmt::Result {
+    use fmt::Write as _;
+
+    out.write_str("0.")?;
+    for _ in n..0 {
+        out.push('0');
+    }
+    out.write_str(digits)
 }
 
 /// Returns the shortest round-trip decimal digits of the positive finite

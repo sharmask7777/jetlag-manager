@@ -302,18 +302,12 @@ pub fn caffeine_dose_within_cap(
     dose_mg: f64,
     cap_mg: f64,
 ) -> bool {
-    if !at_h.is_finite()
-        || at_h < 0.0
-        || !dose_mg.is_finite()
-        || dose_mg < 0.0
-        || !cap_mg.is_finite()
-        || cap_mg < 0.0
-    {
+    if !caffeine_inputs_in_range(at_h, dose_mg, cap_mg) {
         return false;
     }
     let mut window_total_mg = dose_mg;
     for &(prior_h, prior_mg) in prior {
-        if !prior_h.is_finite() || prior_h < 0.0 || !prior_mg.is_finite() || prior_mg < 0.0 {
+        if !prior_dose_in_range(prior_h, prior_mg) {
             return false;
         }
         if at_h - prior_h >= DAY_H {
@@ -323,18 +317,45 @@ pub fn caffeine_dose_within_cap(
         // rule can compare the running total against it at one shared instant.
         // The cap carries the documented epsilon, so this early exit is never
         // stricter than the exact window-total check below.
-        if rolling_two_doses_exceed_cap_core(
-            0,
-            window_total_mg,
-            0,
-            prior_mg,
-            cap_mg + CAFFEINE_CAP_EPSILON_MG,
-        ) {
+        if prior_pairwise_cap_exceeded(window_total_mg, prior_mg, cap_mg) {
             return false;
         }
         window_total_mg += prior_mg;
     }
     window_total_mg.is_finite() && window_total_mg <= cap_mg + CAFFEINE_CAP_EPSILON_MG
+}
+
+/// Returns `true` when the time, dose and cap inputs are finite and non-negative.
+#[must_use]
+fn caffeine_inputs_in_range(at_h: f64, dose_mg: f64, cap_mg: f64) -> bool {
+    at_h.is_finite()
+        && at_h >= 0.0
+        && dose_mg.is_finite()
+        && dose_mg >= 0.0
+        && cap_mg.is_finite()
+        && cap_mg >= 0.0
+}
+
+/// Returns `true` when a prior `(at_h, mg)` dose is finite and non-negative.
+#[must_use]
+fn prior_dose_in_range(prior_h: f64, prior_mg: f64) -> bool {
+    prior_h.is_finite() && prior_h >= 0.0 && prior_mg.is_finite() && prior_mg >= 0.0
+}
+
+/// Returns `true` if adding `prior_mg` to the running window total breaches `cap_mg`.
+///
+/// Applies the proven pairwise rule at one shared instant, with the cap carrying
+/// the documented epsilon so the early exit is never stricter than the exact
+/// window-total check.
+#[must_use]
+fn prior_pairwise_cap_exceeded(window_total_mg: f64, prior_mg: f64, cap_mg: f64) -> bool {
+    rolling_two_doses_exceed_cap_core(
+        0,
+        window_total_mg,
+        0,
+        prior_mg,
+        cap_mg + CAFFEINE_CAP_EPSILON_MG,
+    )
 }
 
 /// boundary expiration. Fails closed returning `true` on any non-finite or negative
