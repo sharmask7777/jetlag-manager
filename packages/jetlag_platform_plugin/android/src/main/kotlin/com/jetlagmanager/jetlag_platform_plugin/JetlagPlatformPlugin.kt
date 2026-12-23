@@ -6,9 +6,15 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.pdf.PdfRenderer
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.provider.Settings
@@ -31,11 +37,14 @@ import io.flutter.plugin.common.PluginRegistry
 import java.io.File
 import java.security.KeyStore
 import java.security.SecureRandom
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import kotlin.math.ceil
 
 /**
  * Registers the jetlag_manager channels on EVERY Flutter engine this
@@ -277,10 +286,12 @@ private class NotificationSettingsHandler(context: Context, binaryMessenger: Bin
 }
 
 /**
- * `jetlag_manager/ticket_ocr`: `captureAndScanText` → launches the system
+ * `jetlag_manager/ticket_ocr`: `captureAndScanText` launches the system
  * camera into a single temp JPEG under `cacheDir/ocr_tmp/` exposed only via
- * this app's FileProvider, runs on-device ML Kit text recognition, deletes
- * the temp file unconditionally, and returns
+ * this app's FileProvider; `pickAndScanFile` opens the system document
+ * picker for PDFs/images and `recognizeFile` OCRs a local path without UI.
+ * Picked files are read in place (never copied or persisted). All paths run
+ * on-device ML Kit text recognition and return
  * `{status: ok, text, lines}` / `{status: cancelled}` / `{status: denied}` /
  * `{status: unavailable, reason}`. Photos are never added to the gallery or
  * persisted beyond the temp cache file.
@@ -295,6 +306,9 @@ private class TicketOcrHandler(
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
     private val channel = MethodChannel(binaryMessenger, CHANNEL_NAME)
+    private val pdfExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "jetlag-ticket-pdf").apply { isDaemon = true }
+    }
     private var activity: Activity? = null
     private var pendingResult: MethodChannel.Result? = null
     private var pendingCaptureFile: File? = null
@@ -318,6 +332,7 @@ private class TicketOcrHandler(
 
     fun dispose() {
         channel.setMethodCallHandler(null)
+        pdfExecutor.shutdownNow()
         pendingCaptureFile?.delete()
         pendingCaptureFile = null
         deleteStaleTempFiles()
@@ -339,6 +354,15 @@ private class TicketOcrHandler(
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             METHOD_CAPTURE -> captureAndScanText(result)
+            METHOD_PICK_FILE -> pickAndScanFile(result)
+            METHOD_RECOGNIZE_FILE -> {
+                val path = call.argument<String>("path")
+                if (path.isNullOrBlank()) {
+                    result.error("BAD_ARGS", "recognizeFile needs a path", null)
+                } else {
+                    recognizeFile(File(path), result)
+                }
+            }
             else -> result.notImplemented()
         }
     }
@@ -367,6 +391,41 @@ private class TicketOcrHandler(
             return
         }
         launchCameraCapture()
+    }
+
+    private fun pickAndScanFile(result: MethodChannel.Result) {
+        if (active) {
+            result.error("OCR_BUSY", "A ticket scan is already in progress", null)
+            return
+        }
+        active = true
+        pendingResult = result
+        val currentActivity = activity
+        if (currentActivity == null) {
+            finishUnavailable("No activity available to open the file picker")
+            return
+        }
+        try {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+                putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/pdf", "image/*"))
+            }
+            currentActivity.startActivityForResult(intent, REQUEST_PICK_FILE)
+        } catch (e: Exception) {
+            finishUnavailable(
+                "Could not open the document picker: ${e.message ?: "unknown error"}")
+        }
+    }
+
+    private fun recognizeFile(file: File, result: MethodChannel.Result) {
+        if (active) {
+            result.error("OCR_BUSY", "A ticket scan is already in progress", null)
+            return
+        }
+        active = true
+        pendingResult = result
+        recognizeUri(Uri.fromFile(file))
     }
 
     private fun launchCameraCapture() {
@@ -407,6 +466,18 @@ private class TicketOcrHandler(
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
+        if (requestCode == REQUEST_PICK_FILE) {
+            if (pendingResult == null) {
+                return true
+            }
+            val uri = if (resultCode == Activity.RESULT_OK) data?.data else null
+            if (uri == null) {
+                finish(mapOf("status" to "cancelled"))
+            } else {
+                recognizeUri(uri)
+            }
+            return true
+        }
         if (requestCode != REQUEST_CAPTURE_IMAGE) {
             return false
         }
@@ -505,6 +576,313 @@ private class TicketOcrHandler(
         }
     }
 
+    private fun recognizeUri(uri: Uri) {
+        val mimeType = try {
+            appContext.contentResolver.getType(uri)
+        } catch (_: Exception) {
+            null
+        }
+        when {
+            mimeType == MIME_PDF -> PdfRecognition(uri).start()
+            mimeType != null && mimeType.startsWith("image/") ->
+                runImageFileRecognition(uri)
+            // Downloaded tickets may have no or a misleading extension (or a
+            // generic MIME type), so sniff the PDF signature before trusting it.
+            looksLikePdf(uri) || hasPdfExtension(uri) -> PdfRecognition(uri).start()
+            mimeType == null -> runImageFileRecognition(uri)
+            else -> finishUnavailable("Unsupported file type")
+        }
+    }
+
+    private fun runImageFileRecognition(uri: Uri) {
+        var recognizer: TextRecognizer? = null
+        val cleanedUp = AtomicBoolean(false)
+        fun cleanup() {
+            if (cleanedUp.compareAndSet(false, true)) {
+                runCatching { recognizer?.close() }
+            }
+        }
+
+        try {
+            val createdRecognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+            recognizer = createdRecognizer
+            val inputImage = InputImage.fromFilePath(appContext, uri)
+            createdRecognizer.process(inputImage)
+                .addOnCompleteListener { task ->
+                    var payload: Map<String, Any?> = unavailablePayload("Text recognition failed")
+                    try {
+                        if (task.isSuccessful) {
+                            val visionText = task.result
+                            val allLines = mutableListOf<String>()
+                            visionText.textBlocks.forEach { block ->
+                                block.lines.forEach { line -> allLines.add(line.text) }
+                            }
+                            val lines = cappedLines(allLines)
+                            payload = mapOf(
+                                "status" to "ok",
+                                "text" to lines.joinToString("\n"),
+                                "lines" to lines,
+                            )
+                        } else {
+                            val message = task.exception?.message ?: "unknown error"
+                            payload = unavailablePayload("Text recognition failed: $message")
+                        }
+                    } catch (e: Exception) {
+                        payload = unavailablePayload(
+                            "Text recognition failed: ${e.message ?: "unknown error"}")
+                    } finally {
+                        cleanup()
+                        finishOnMain(payload)
+                    }
+                }
+        } catch (e: Exception) {
+            cleanup()
+            finishOnMain(
+                unavailablePayload("Could not read the image file: ${e.message ?: "unknown error"}"))
+        }
+    }
+
+    private fun looksLikePdf(uri: Uri): Boolean {
+        return try {
+            appContext.contentResolver.openInputStream(uri)?.use { stream ->
+                val header = ByteArray(PDF_MAGIC.size)
+                var read = 0
+                while (read < header.size) {
+                    val count = stream.read(header, read, header.size - read)
+                    if (count < 0) break
+                    read += count
+                }
+                read == PDF_MAGIC.size && header.contentEquals(PDF_MAGIC)
+            } ?: false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun hasPdfExtension(uri: Uri): Boolean {
+        val segment = uri.lastPathSegment ?: uri.path ?: return false
+        return segment.endsWith(".pdf", ignoreCase = true)
+    }
+
+    private fun cappedLines(allLines: List<String>): List<String> {
+        val capped = mutableListOf<String>()
+        appendCappedLines(allLines, capped, 0)
+        return capped
+    }
+
+    /** Appends lines until the combined (joined-by-newline) text hits the cap. */
+    private fun appendCappedLines(
+        newLines: List<String>,
+        destination: MutableList<String>,
+        startingChars: Int,
+    ): Int {
+        var total = startingChars
+        for (line in newLines) {
+            if (total >= MAX_COMBINED_TEXT_CHARS) break
+            val separator = if (destination.isEmpty()) 0 else 1
+            val remaining = MAX_COMBINED_TEXT_CHARS - total - separator
+            if (remaining <= 0) break
+            if (line.length <= remaining) {
+                destination.add(line)
+                total += separator + line.length
+            } else {
+                val truncated = line.substring(0, remaining)
+                if (truncated.isNotEmpty()) {
+                    destination.add(truncated)
+                    total += separator + truncated.length
+                }
+                break
+            }
+        }
+        return total
+    }
+
+    /**
+     * Renders a PDF page by page (capped at [MAX_PDF_PAGES], each page rasterized
+     * at <= [MAX_PDF_PIXEL_SIDE] on its longest side) and runs ML Kit OCR
+     * sequentially in page order. The descriptor, renderer, recognizer and page
+     * bitmaps are released through an idempotent cleanup on every outcome.
+     */
+    private inner class PdfRecognition(private val uri: Uri) {
+        private val cleanedUp = AtomicBoolean(false)
+        private val bitmapRef = AtomicReference<Bitmap?>(null)
+        private val lines = mutableListOf<String>()
+        private var totalChars = 0
+        private var descriptor: ParcelFileDescriptor? = null
+        private var renderer: PdfRenderer? = null
+        private var recognizer: TextRecognizer? = null
+        private var pagesToScan = 0
+
+        fun start() {
+            val pageCount: Int
+            try {
+                val opened = appContext.contentResolver.openFileDescriptor(uri, "r")
+                if (opened == null) {
+                    fail("Could not open the PDF file")
+                    return
+                }
+                descriptor = opened
+                val createdRenderer = PdfRenderer(opened)
+                renderer = createdRenderer
+                pageCount = createdRenderer.pageCount
+            } catch (e: Exception) {
+                // Corrupt, unreadable or password-protected PDFs fail here.
+                fail("Could not open the PDF file: ${e.message ?: "unknown error"}")
+                return
+            }
+            if (pageCount <= 0) {
+                fail("PDF has no pages")
+                return
+            }
+            pagesToScan = minOf(pageCount, MAX_PDF_PAGES)
+            try {
+                recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+            } catch (e: Exception) {
+                fail("Text recognition failed: ${e.message ?: "unknown error"}")
+                return
+            }
+            schedulePage(0)
+        }
+
+        private fun cleanup() {
+            if (cleanedUp.compareAndSet(false, true)) {
+                recycleBitmap()
+                runCatching { recognizer?.close() }
+                runCatching { renderer?.close() }
+                runCatching { descriptor?.close() }
+            }
+        }
+
+        private fun recycleBitmap() {
+            runCatching { bitmapRef.getAndSet(null)?.recycle() }
+        }
+
+        private fun fail(reason: String) {
+            cleanup()
+            finishOnMain(unavailablePayload(reason))
+        }
+
+        private fun finishOk() {
+            cleanup()
+            val resultLines = lines.toList()
+            finishOnMain(
+                mapOf(
+                    "status" to "ok",
+                    "text" to resultLines.joinToString("\n"),
+                    "lines" to resultLines,
+                ))
+        }
+
+        private fun schedulePage(index: Int) {
+            if (cleanedUp.get()) {
+                return
+            }
+            // A scan aborted by plugin disposal has no pending result: stop
+            // rendering further pages and release the native resources.
+            if (pendingResult == null) {
+                cleanup()
+                return
+            }
+            if (index >= pagesToScan || totalChars >= MAX_COMBINED_TEXT_CHARS) {
+                finishOk()
+                return
+            }
+            try {
+                pdfExecutor.execute { renderAndRecognize(index) }
+            } catch (e: Exception) {
+                fail(
+                    "Could not read page ${index + 1} of the PDF: " +
+                        (e.message ?: "unknown error"))
+            }
+        }
+
+        private fun renderAndRecognize(index: Int) {
+            if (cleanedUp.get()) {
+                return
+            }
+            val createdRenderer = renderer
+            val createdRecognizer = recognizer
+            if (createdRenderer == null || createdRecognizer == null) {
+                fail("Could not read page ${index + 1} of the PDF")
+                return
+            }
+            val bitmap: Bitmap
+            try {
+                val page = createdRenderer.openPage(index)
+                try {
+                    val pageWidth = page.width
+                    val pageHeight = page.height
+                    val maxSide = maxOf(pageWidth, pageHeight)
+                    if (pageWidth <= 0 || pageHeight <= 0 || maxSide <= 0) {
+                        throw IllegalStateException("page has no dimensions")
+                    }
+                    val scale = minOf(MAX_PDF_SCALE, MAX_PDF_PIXEL_SIDE / maxSide.toFloat())
+                    val pixelWidth = minOf(
+                        MAX_PDF_PIXEL_SIDE, maxOf(1, ceil(pageWidth * scale).toInt()))
+                    val pixelHeight = minOf(
+                        MAX_PDF_PIXEL_SIDE, maxOf(1, ceil(pageHeight * scale).toInt()))
+                    bitmap = Bitmap.createBitmap(pixelWidth, pixelHeight, Bitmap.Config.ARGB_8888)
+                    bitmapRef.set(bitmap)
+                    // PDF pages are transparent; paint white so OCR sees dark text
+                    // on a light background like the iOS renderer.
+                    bitmap.eraseColor(Color.WHITE)
+                    val matrix = Matrix().apply {
+                        setScale(
+                            pixelWidth.toFloat() / pageWidth,
+                            pixelHeight.toFloat() / pageHeight)
+                    }
+                    page.render(bitmap, null, matrix, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                } finally {
+                    runCatching { page.close() }
+                }
+            } catch (e: Exception) {
+                fail(
+                    "Could not read page ${index + 1} of the PDF: " +
+                        (e.message ?: "unknown error"))
+                return
+            }
+            val inputImage = try {
+                InputImage.fromBitmap(bitmap, 0)
+            } catch (e: Exception) {
+                fail(
+                    "Text recognition failed on page ${index + 1}: " +
+                        (e.message ?: "unknown error"))
+                return
+            }
+            try {
+                createdRecognizer.process(inputImage)
+                    .addOnCompleteListener { task ->
+                        if (cleanedUp.get()) {
+                            return@addOnCompleteListener
+                        }
+                        if (!task.isSuccessful) {
+                            val message = task.exception?.message ?: "unknown error"
+                            fail("Text recognition failed on page ${index + 1}: $message")
+                            return@addOnCompleteListener
+                        }
+                        val pageLines = mutableListOf<String>()
+                        try {
+                            task.result.textBlocks.forEach { block ->
+                                block.lines.forEach { line -> pageLines.add(line.text) }
+                            }
+                        } catch (e: Exception) {
+                            fail(
+                                "Text recognition failed on page ${index + 1}: " +
+                                    (e.message ?: "unknown error"))
+                            return@addOnCompleteListener
+                        }
+                        recycleBitmap()
+                        totalChars = appendCappedLines(pageLines, lines, totalChars)
+                        schedulePage(index + 1)
+                    }
+            } catch (e: Exception) {
+                fail(
+                    "Text recognition failed on page ${index + 1}: " +
+                        (e.message ?: "unknown error"))
+            }
+        }
+    }
+
     private fun finishOnMain(payload: Map<String, Any?>) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             finish(payload)
@@ -532,7 +910,16 @@ private class TicketOcrHandler(
     companion object {
         const val CHANNEL_NAME = "jetlag_manager/ticket_ocr"
         private const val METHOD_CAPTURE = "captureAndScanText"
+        private const val METHOD_PICK_FILE = "pickAndScanFile"
+        private const val METHOD_RECOGNIZE_FILE = "recognizeFile"
         private const val REQUEST_CAPTURE_IMAGE = 7301
         private const val REQUEST_CAMERA_PERMISSION = 7302
+        private const val REQUEST_PICK_FILE = 7303
+        private const val MIME_PDF = "application/pdf"
+        private const val MAX_PDF_PAGES = 10
+        private const val MAX_PDF_PIXEL_SIDE = 2000
+        private const val MAX_PDF_SCALE = 3f
+        private const val MAX_COMBINED_TEXT_CHARS = 200_000
+        private val PDF_MAGIC = "%PDF-".toByteArray(Charsets.US_ASCII)
     }
 }
