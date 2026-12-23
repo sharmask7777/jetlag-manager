@@ -7,8 +7,8 @@
 # Paths are relative to the lusca/ repo root; scripts/kani_mutants.py runs
 # `cargo kani` with cwd packages/circadian_engine_rs.
 #
-# Coverage: 28 mutants over 14 of the 25 Kani harnesses; every seeded harness
-# kills at least 2 mutants. Validate offline with:
+# Coverage: 52 mutants over all 25 Kani harnesses; every harness kills at least
+# 2 mutants. Validate offline with:
 # python3 scripts/kani_mutants.py --dry-run
 
 [[mutant]]
@@ -220,3 +220,197 @@ file = "packages/circadian_engine_rs/crates/ce-core/src/trip_segments.rs"
 find = "} else if index == count.saturating_sub(1) {"
 replace = "} else if index == count {"
 harness = "proof_segment_type_mapping"
+
+# --- proof_validator_rejects_amplitude_below_floor_and_nan ---
+
+[[mutant]]
+name = "amplitude-floor-too-strict"
+file = "packages/circadian_engine_rs/crates/ce-verify/src/lib.rs"
+find = "sq < AMPLITUDE_FLOOR_SQ"
+replace = "sq < AMPLITUDE_FLOOR_SQ + 1.0"
+harness = "proof_validator_rejects_amplitude_below_floor_and_nan"
+
+# --- proof_validator_rejects_contraindicated_melatonin ---
+
+[[mutant]]
+name = "mel-gate-action-invert"
+file = "packages/circadian_engine_rs/crates/ce-verify/src/lib.rs"
+find = "if !gates.effective_use_melatonin && block.action_type == ActionType::Melatonin {"
+replace = "if !gates.effective_use_melatonin && block.action_type != ActionType::Melatonin {"
+harness = "proof_validator_rejects_contraindicated_melatonin"
+
+# --- proof_caffeine_dose_within_cap ---
+
+[[mutant]]
+name = "dose-window-boundary-inclusive"
+file = "packages/circadian_engine_rs/crates/ce-verify/src/lib.rs"
+find = "if at_h - prior_h >= DAY_H {"
+replace = "if at_h - prior_h > DAY_H {"
+harness = "proof_caffeine_dose_within_cap"
+
+[[mutant]]
+name = "dose-window-epsilon-dropped"
+file = "packages/circadian_engine_rs/crates/ce-verify/src/lib.rs"
+find = "window_total_mg <= cap_mg + CAFFEINE_CAP_EPSILON_MG"
+replace = "window_total_mg <= cap_mg"
+harness = "proof_caffeine_dose_within_cap"
+
+# --- proof_sleep_cap_violation_matches_spec ---
+
+[[mutant]]
+name = "sleep-run-counts-nap"
+file = "packages/circadian_engine_rs/crates/ce-core/src/sleep_policy.rs"
+find = "if action == ActionType::Sleep {"
+replace = "if is_sleeping_action(action) {"
+harness = "proof_sleep_cap_violation_matches_spec"
+
+[[mutant]]
+name = "sleep-window-skips-nap"
+file = "packages/circadian_engine_rs/crates/ce-core/src/sleep_policy.rs"
+find = "if is_sleeping_action(action) {"
+replace = "if action == ActionType::Sleep {"
+harness = "proof_sleep_cap_violation_matches_spec"
+
+# --- proof_sleep_opportunity_membership ---
+
+[[mutant]]
+name = "sleep-opportunity-boundary-inclusive"
+file = "packages/circadian_engine_rs/crates/ce-core/src/sleep_policy.rs"
+find = "wrapped_ms < target_ms || (wrapped_ms == target_ms && frac_ms < 0.0)"
+replace = "wrapped_ms <= target_ms || (wrapped_ms == target_ms && frac_ms < 0.0)"
+harness = "proof_sleep_opportunity_membership"
+
+[[mutant]]
+name = "sleep-opportunity-home-offset-sign"
+file = "packages/circadian_engine_rs/crates/ce-core/src/sleep_policy.rs"
+find = "    let local_ms = (slot_mid_ms as f64) + f64::from(home_offset_min) * (MINUTE_MS as f64)\n        - target_delta_h * (HOUR_MS as f64);"
+replace = "    let local_ms = (slot_mid_ms as f64) - f64::from(home_offset_min) * (MINUTE_MS as f64)\n        - target_delta_h * (HOUR_MS as f64);"
+harness = "proof_sleep_opportunity_membership"
+
+# --- proof_sleep_opportunity_target_window ---
+
+[[mutant]]
+name = "sleep-opportunity-target-off-by-one"
+file = "packages/circadian_engine_rs/crates/ce-core/src/sleep_policy.rs"
+find = "saturating_mul(i128::from(MINUTE_MS))"
+replace = "saturating_mul(i128::from(MINUTE_MS + 1))"
+harness = "proof_sleep_opportunity_target_window"
+
+[[mutant]]
+name = "sleep-opportunity-shift-sign"
+file = "packages/circadian_engine_rs/crates/ce-core/src/sleep_policy.rs"
+find = "    let local_ms = (slot_mid_ms as f64) + f64::from(home_offset_min) * (MINUTE_MS as f64)\n        - target_delta_h * (HOUR_MS as f64);"
+replace = "    let local_ms = (slot_mid_ms as f64) + f64::from(home_offset_min) * (MINUTE_MS as f64)\n        + target_delta_h * (HOUR_MS as f64);"
+harness = "proof_sleep_opportunity_target_window"
+
+# --- proof_nap_tiers ---
+
+[[mutant]]
+name = "nap-adjacency-never-flagged"
+file = "packages/circadian_engine_rs/crates/ce-verify/src/lib.rs"
+find = "        prev_was_nap = true;"
+replace = "        prev_was_nap = false;"
+harness = "proof_nap_tiers"
+
+[[mutant]]
+name = "nap-power-duration"
+file = "packages/circadian_engine_rs/crates/ce-types/src/lib.rs"
+find = "Self::Power15Min => 2,"
+replace = "Self::Power15Min => 3,"
+harness = "proof_nap_tiers"
+
+# --- proof_checkpoint_amplitude ---
+
+[[mutant]]
+name = "checkpoint-empty-accepted"
+file = "packages/circadian_engine_rs/crates/ce-verify/src/lib.rs"
+find = "    if checkpoints.is_empty() {\n        return Err(EngineError::InvalidArgument);\n    }"
+replace = "    if checkpoints.is_empty() {\n        return Ok(());\n    }"
+harness = "proof_checkpoint_amplitude"
+
+[[mutant]]
+name = "checkpoint-amplitude-ignores-xc"
+file = "packages/circadian_engine_rs/crates/ce-verify/src/lib.rs"
+find = "validate_amplitude_floor(cp.state.x, cp.state.xc)?"
+replace = "validate_amplitude_floor(cp.state.x, 0.0)?"
+harness = "proof_checkpoint_amplitude"
+
+# --- proof_advance_zone_boundary ---
+
+[[mutant]]
+name = "advance-zone-inclusive-17h"
+file = "packages/circadian_engine_rs/crates/ce-verify/src/lib.rs"
+find = "if h_until_cbt >= 18.0 {"
+replace = "if h_until_cbt >= 17.0 {"
+harness = "proof_advance_zone_boundary"
+
+[[mutant]]
+name = "advance-zone-exclusive-18h"
+file = "packages/circadian_engine_rs/crates/ce-verify/src/lib.rs"
+find = "if h_until_cbt >= 18.0 {"
+replace = "if h_until_cbt > 18.0 {"
+harness = "proof_advance_zone_boundary"
+
+# --- proof_target_delta_bounded ---
+
+[[mutant]]
+name = "target-delta-mode-inverted"
+file = "packages/circadian_engine_rs/crates/ce-verify/src/lib.rs"
+find = "if target.mode == SolverTargetMode::HomeAnchor {"
+replace = "if target.mode != SolverTargetMode::HomeAnchor {"
+harness = "proof_target_delta_bounded"
+
+[[mutant]]
+name = "target-delta-clamp-swapped"
+file = "packages/circadian_engine_rs/crates/ce-verify/src/lib.rs"
+find = "delta_h.min(total_allowed)"
+replace = "delta_h.max(total_allowed)"
+harness = "proof_target_delta_bounded"
+
+# --- proof_action_block_new ---
+
+[[mutant]]
+name = "action-block-end-equals-start"
+file = "packages/circadian_engine_rs/crates/ce-types/src/lib.rs"
+find = "if end_utc_ms < start_utc_ms {"
+replace = "if end_utc_ms <= start_utc_ms {"
+harness = "proof_action_block_new"
+
+[[mutant]]
+name = "action-block-priority"
+file = "packages/circadian_engine_rs/crates/ce-types/src/lib.rs"
+find = "priority: 1,"
+replace = "priority: 2,"
+harness = "proof_action_block_new"
+
+# --- proof_flight_leg_new ---
+
+[[mutant]]
+name = "flight-leg-arrival-equals-departure"
+file = "packages/circadian_engine_rs/crates/ce-types/src/lib.rs"
+find = "if arr_utc_ms <= dep_utc_ms {"
+replace = "if arr_utc_ms < dep_utc_ms {"
+harness = "proof_flight_leg_new"
+
+[[mutant]]
+name = "flight-leg-offset-lower-bound"
+file = "packages/circadian_engine_rs/crates/ce-types/src/lib.rs"
+find = "!(MIN_TZ_OFFSET_MIN..=MAX_TZ_OFFSET_MIN).contains(&dep_tz_offset_min)"
+replace = "!((MIN_TZ_OFFSET_MIN + 1)..=MAX_TZ_OFFSET_MIN).contains(&dep_tz_offset_min)"
+harness = "proof_flight_leg_new"
+
+# --- proof_shortest_shift_delta_phi_wrap ---
+
+[[mutant]]
+name = "delta-phi-sign-flipped"
+file = "packages/circadian_engine_rs/crates/ce-core/src/trip_segments.rs"
+find = "home_offset_min.saturating_sub(dest_offset_min)"
+replace = "dest_offset_min.saturating_sub(home_offset_min)"
+harness = "proof_shortest_shift_delta_phi_wrap"
+
+[[mutant]]
+name = "delta-phi-wrap-off-by-one"
+file = "packages/circadian_engine_rs/crates/ce-core/src/trip_segments.rs"
+find = "let shift_min = raw_shift_min\n        .saturating_add(720)\n        .rem_euclid(1440)\n        .saturating_sub(720);"
+replace = "let shift_min = raw_shift_min\n        .saturating_add(719)\n        .rem_euclid(1440)\n        .saturating_sub(720);"
+harness = "proof_shortest_shift_delta_phi_wrap"

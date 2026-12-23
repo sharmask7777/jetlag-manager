@@ -34,9 +34,9 @@ Boundary notes:
   models. The mirror and the exec model are hand-synced; the vectors do not
   mechanically link the proven model.
 - **Kani:** each harness proves the property its name states; the nightly
-  mutation matrix (`formal/mutants.toml`, 28 mutants) checks that the harness
-  fails when its target property is broken. Every seeded harness kills at least
-  two mutants; the recorded run killed all 28.
+  mutation matrix (`formal/mutants.toml`, 52 mutants) checks that the harness
+  fails when its target property is broken. Every harness kills at least two
+  mutants; the recorded run killed all 52.
 - **Lean:** `Constants.lean` is generated from the shipped Rust by
   `scripts/gen_lean_constants.py`; `NonVacuity.lean` instantiates every
   theorem's hypotheses; `Axioms.lean` prints every theorem's axioms, and the
@@ -111,8 +111,8 @@ python3 scripts/kani_mutants.py --dry-run   # validate the manifest offline
 python3 scripts/kani_mutants.py             # requires cargo-kani; exit 1 on a survivor
 ```
 
-The manifest seeds 28 mutants across 14 of the 25 harnesses; every seeded
-harness kills at least 2 mutants.
+The manifest seeds 52 mutants across all 25 harnesses; every harness kills at
+least 2 mutants.
 
 **Differential fuzzing**:
 
