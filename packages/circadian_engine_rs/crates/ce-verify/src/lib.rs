@@ -20,7 +20,7 @@ use ce_core::trip_segments::{
     is_quick_turnaround_candidate, shortest_shift_delta_phi,
 };
 use ce_types::{
-    ActionBlock, ActionType, CaffeineMetabolism, ContextEnv, EngineError, PlanResult,
+    ActionBlock, ActionType, CaffeineMetabolism, ContextEnv, EngineError, NapTier, PlanResult,
     ProfileSnapshot, SolverInput, SolverTargetMode, StateCheckpoint, Strategy,
 };
 
@@ -727,7 +727,19 @@ fn validate_sleep_caps(
     Ok(())
 }
 
-/// Validates nap block durations (0, 20-30 min, or 90 min) and absence of adjacent naps.
+/// Returns whether `dur_ms` is a nap duration defined by [`NapTier::duration_slots`].
+fn is_nap_duration(dur_ms: i64) -> bool {
+    [NapTier::Power15Min, NapTier::Recovery75Min]
+        .into_iter()
+        .any(|tier| {
+            i64::try_from(tier.duration_slots())
+                .ok()
+                .and_then(|slots| slots.checked_mul(SLOT_MS))
+                == Some(dur_ms)
+        })
+}
+
+/// Validates nap block durations (from [`NapTier::duration_slots`]) and absence of adjacent naps.
 fn validate_nap_tiers(primaries: &[&ActionBlock]) -> Result<(), EngineError> {
     let mut prev_was_nap = false;
     for block in primaries {
@@ -738,12 +750,11 @@ fn validate_nap_tiers(primaries: &[&ActionBlock]) -> Result<(), EngineError> {
         if prev_was_nap {
             return Err(EngineError::InvalidArgument);
         }
-        let dur_min = block
+        let dur_ms = block
             .end_utc_ms
             .checked_sub(block.start_utc_ms)
-            .ok_or(EngineError::InvalidArgument)?
-            / (60 * 1000);
-        if dur_min != 30 && dur_min != 90 {
+            .ok_or(EngineError::InvalidArgument)?;
+        if !is_nap_duration(dur_ms) {
             return Err(EngineError::InvalidArgument);
         }
         prev_was_nap = true;
@@ -816,12 +827,11 @@ fn validate_overlay_context(
         return Err(EngineError::InvalidArgument);
     }
     if block.action_type == ActionType::Nap {
-        let dur_min = block
+        let dur_ms = block
             .end_utc_ms
             .checked_sub(block.start_utc_ms)
-            .ok_or(EngineError::InvalidArgument)?
-            / (60 * 1000);
-        if (dur_min != 30 && dur_min != 90) || ContextMask::sleep_forbidden(expected_env) {
+            .ok_or(EngineError::InvalidArgument)?;
+        if !is_nap_duration(dur_ms) || ContextMask::sleep_forbidden(expected_env) {
             return Err(EngineError::InvalidArgument);
         }
     }

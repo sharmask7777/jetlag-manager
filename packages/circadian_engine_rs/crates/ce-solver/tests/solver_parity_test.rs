@@ -1,6 +1,10 @@
 //! Parity and behavioral tests for `ce-solver`.
 
-#![allow(clippy::expect_used, clippy::assert_is_empty)]
+#![allow(
+    clippy::expect_used,
+    clippy::assert_is_empty,
+    clippy::arithmetic_side_effects
+)]
 
 use std::collections::BTreeMap;
 
@@ -12,7 +16,7 @@ use ce_solver::{
     solve_trip, solve_trip_with_trace,
 };
 use ce_types::{
-    ActionType, AirportLocation, CaffeineMetabolism, FlightLegUtc, ProfileSnapshot,
+    ActionType, AirportLocation, CaffeineMetabolism, FlightLegUtc, NapTier, ProfileSnapshot,
     ProfileSnapshotInput, QuickTurnaroundOverride, SolverInput, SolverTargetMode, SolverWeights,
     Strategy,
 };
@@ -507,7 +511,11 @@ fn scenario_22_melatonin_suppressed_when_disabled_or_contraindicated() {
     );
 }
 
-fn run_nap_fixture(use_naps: bool, biz_excluded: bool) -> Vec<ce_types::ActionBlock> {
+fn run_nap_fixture_with_pressure(
+    use_naps: bool,
+    biz_excluded: bool,
+    sleep_pressure: f64,
+) -> Vec<ce_types::ActionBlock> {
     use ce_core::clinical_gates::evaluate_clinical_gates;
     use ce_solver::post_pass::{PostPassInput, build_post_pass_blocks};
     use ce_types::ContextEnv;
@@ -520,7 +528,7 @@ fn run_nap_fixture(use_naps: bool, biz_excluded: bool) -> Vec<ce_types::ActionBl
             BASE_MS.saturating_add(i64::try_from(i).expect("fits i64").saturating_mul(slot_ms))
         })
         .collect();
-    let sleep_pressures = vec![0.9; n];
+    let sleep_pressures = vec![sleep_pressure; n];
     let context_envs = vec![ContextEnv::GroundDay; n];
     let solar_elevations = vec![20.0; n];
     let biz = vec![biz_excluded; n];
@@ -541,25 +549,35 @@ fn run_nap_fixture(use_naps: bool, biz_excluded: bool) -> Vec<ce_types::ActionBl
     })
 }
 
+fn run_nap_fixture(use_naps: bool, biz_excluded: bool) -> Vec<ce_types::ActionBlock> {
+    run_nap_fixture_with_pressure(use_naps, biz_excluded, 0.9)
+}
+
+/// Asserts every nap in `blocks` carries `tier` and spans its `duration_slots`.
+fn assert_nap_spans(blocks: &[ce_types::ActionBlock], tier: NapTier) {
+    let slot_ms = HOUR_MS / 4;
+    let naps: Vec<_> = blocks
+        .iter()
+        .filter(|b| b.action_type == ActionType::Nap)
+        .collect();
+    assert!(!naps.is_empty(), "expected NAP overlays for {tier:?}");
+    for nap in naps {
+        assert_eq!(nap.nap_tier, Some(tier));
+        assert_eq!(
+            nap.end_utc_ms - nap.start_utc_ms,
+            i64::try_from(tier.duration_slots()).expect("fits i64") * slot_ms,
+            "nap overlay span must equal the tier's duration_slots"
+        );
+    }
+}
+
 #[test]
 fn scenario_23_nap_overlays_respect_use_naps_and_business_hours() {
-    let blocks_on = run_nap_fixture(true, false);
-    let naps_on: Vec<_> = blocks_on
-        .iter()
-        .filter(|b| b.action_type == ActionType::Nap && b.priority == 2)
-        .collect();
-    assert!(
-        !naps_on.is_empty(),
-        "expected NAP overlay when use_naps=true and S > 0.65"
+    assert_nap_spans(&run_nap_fixture(true, false), NapTier::Recovery75Min);
+    assert_nap_spans(
+        &run_nap_fixture_with_pressure(true, false, 0.7),
+        NapTier::Power15Min,
     );
-    for nap in &naps_on {
-        let dur_min = (nap.end_utc_ms - nap.start_utc_ms) / 60_000;
-        assert!(
-            dur_min == 30 || dur_min == 90,
-            "nap overlay duration must be 30 or 90 min, got {dur_min}"
-        );
-        assert!(nap.nap_tier.is_some());
-    }
     assert!(
         !run_nap_fixture(false, false)
             .iter()

@@ -499,6 +499,10 @@ path = "ce-types::NapTier::db_value"
 status = "uncovered"
 
 [[function]]
+path = "ce-types::NapTier::duration_slots"
+status = "uncovered"
+
+[[function]]
 path = "ce-types::PlanResult::new"
 status = "uncovered"
 

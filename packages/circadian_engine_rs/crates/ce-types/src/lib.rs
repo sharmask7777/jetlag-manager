@@ -288,13 +288,16 @@ impl MelatoninMode {
 }
 
 /// Nap tier (Module 4).
+///
+/// The variant names are legacy: the durations are authoritative via
+/// [`NapTier::duration_slots`] (30 and 90 minutes).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum NapTier {
-    /// 15-20 minute power nap.
+    /// Legacy 15-minute power-nap name; the duration is 30 minutes.
     #[serde(rename = "POWER_15_MIN")]
     Power15Min,
-    /// 60-90 minute recovery nap.
+    /// Legacy 75-minute recovery-nap name; the duration is 90 minutes.
     #[serde(rename = "RECOVERY_75_MIN")]
     Recovery75Min,
 }
@@ -306,6 +309,24 @@ impl NapTier {
         match self {
             Self::Power15Min => "POWER_15_MIN",
             Self::Recovery75Min => "RECOVERY_75_MIN",
+        }
+    }
+
+    /// Returns the nap duration in 15-minute solver slots.
+    ///
+    /// This is the single source of truth for nap durations: [`Self::Power15Min`]
+    /// is 30 minutes (2 slots) and [`Self::Recovery75Min`] is 90 minutes (6
+    /// slots). Both are accepted by the plan validator.
+    ///
+    /// The variant names are legacy: they date from the original 15-minute
+    /// power and 75-minute recovery designs. They are kept, together with their
+    /// [`Self::db_value`] strings, because `nap_tier` is persisted in the app
+    /// database; the durations returned here are authoritative.
+    #[must_use]
+    pub const fn duration_slots(self) -> usize {
+        match self {
+            Self::Power15Min => 2,
+            Self::Recovery75Min => 6,
         }
     }
 }

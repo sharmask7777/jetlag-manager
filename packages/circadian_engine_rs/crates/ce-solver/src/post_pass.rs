@@ -32,14 +32,14 @@ pub const CORE_SLEEP_MIN_MS: i64 = 3 * HOUR_MS;
 /// Sleep pressure threshold above which a nap is considered.
 pub const HIGH_SLEEP_PRESSURE_THRESHOLD: f64 = 0.65;
 
-/// Sleep pressure threshold above which a 75-minute recovery nap is preferred.
+/// Sleep pressure threshold above which a recovery nap is preferred.
 pub const RECOVERY_NAP_PRESSURE_THRESHOLD: f64 = 0.85;
 
-/// Tactical power-nap duration in slots (15 min).
-pub const POWER_NAP_SLOTS: usize = 1;
+/// Tactical power-nap duration in slots (30 min).
+pub const POWER_NAP_SLOTS: usize = NapTier::Power15Min.duration_slots();
 
-/// Recovery-nap duration in slots (75 min).
-pub const RECOVERY_NAP_SLOTS: usize = 5;
+/// Recovery-nap duration in slots (90 min).
+pub const RECOVERY_NAP_SLOTS: usize = NapTier::Recovery75Min.duration_slots();
 
 /// Minimum pre-sleep caffeine cutoff floor in hours.
 pub const CAFFEINE_CUTOFF_FLOOR_H: f64 = 12.0;
@@ -431,14 +431,16 @@ fn try_build_nap_overlay(
     if s_val <= HIGH_SLEEP_PRESSURE_THRESHOLD {
         return None;
     }
-    let (span_slots, nap_tier) =
-        if s_val > RECOVERY_NAP_PRESSURE_THRESHOLD && nap_span_allowed(input, idx, 6, n) {
-            (6_usize, NapTier::Recovery75Min)
-        } else if nap_span_allowed(input, idx, 2, n) {
-            (2_usize, NapTier::Power15Min)
-        } else {
-            return None;
-        };
+    let nap_tier = if s_val > RECOVERY_NAP_PRESSURE_THRESHOLD
+        && nap_span_allowed(input, idx, NapTier::Recovery75Min.duration_slots(), n)
+    {
+        NapTier::Recovery75Min
+    } else if nap_span_allowed(input, idx, NapTier::Power15Min.duration_slots(), n) {
+        NapTier::Power15Min
+    } else {
+        return None;
+    };
+    let span_slots = nap_tier.duration_slots();
     let start_ms = input.slot_starts_ms.get(idx).copied()?;
     let end_ms = start_ms.saturating_add(i64::try_from(span_slots).ok()?.saturating_mul(SLOT_MS));
     let context_env = input
