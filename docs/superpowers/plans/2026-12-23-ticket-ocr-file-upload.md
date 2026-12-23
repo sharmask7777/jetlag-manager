@@ -393,7 +393,7 @@ testWidgets('upload busy error re-enables the button', (tester) async {
 });
 ```
 
-(`PlatformException` is already imported in that test file via `flutter/services.dart` - add the import if the analyzer says it is missing.)
+(Add `import 'package:flutter/services.dart';` next to the other imports in `test/trip_builder_test.dart` - it is not imported yet and `PlatformException` comes from there.)
 
 - [ ] **Step 2: Run tests to verify they fail**
 
