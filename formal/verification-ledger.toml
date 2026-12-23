@@ -255,7 +255,9 @@ status = "uncovered"
 
 [[function]]
 path = "ce-core::trip_segments::shortest_shift_delta_phi"
-status = "uncovered"
+status = "partial"
+artifacts = ["kani:proof_shortest_shift_delta_phi_wrap"]
+notes = "Valid timezone offset range [-720, 840] only: Kani proves the exact i64 shortest-shift wrap, the shipped [-pi, pi) range (the (-pi, pi] convention is the same angle set; -720 min maps to -pi exactly), zero iff zero shift, sign, and antisymmetry modulo 2*pi (both directions return -pi at the boundary). The f64 rational map is shared with the spec, so the wrap is the property under test; the saturating i32 extremes are outside the timezone domain and not covered (antisymmetry genuinely fails there)"
 
 [[function]]
 path = "ce-core::trip_segments::should_split_segment_at_layover_core"
@@ -454,7 +456,9 @@ status = "uncovered"
 
 [[function]]
 path = "ce-types::ActionBlock::new"
-status = "uncovered"
+status = "proven_shipped"
+artifacts = ["kani:proof_action_block_new"]
+notes = "Ok/Err condition and every numeric/default field proven exactly; the guidance string is exercised empty only (String equality pulls an unbounded memcmp into Kani)"
 
 [[function]]
 path = "ce-types::ActionType::db_value"
@@ -510,7 +514,9 @@ status = "uncovered"
 
 [[function]]
 path = "ce-types::FlightLegUtc::new"
-status = "uncovered"
+status = "proven_shipped"
+artifacts = ["kani:proof_flight_leg_new"]
+notes = "Ok/Err condition and every numeric field proven exactly; string fields are exercised empty only (String equality pulls an unbounded memcmp into Kani)"
 
 [[function]]
 path = "ce-types::MelatoninMode::db_value"

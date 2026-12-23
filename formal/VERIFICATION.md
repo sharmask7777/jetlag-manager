@@ -6,10 +6,10 @@
 
 | Status | Count |
 | --- | ---: |
-| proven_shipped | 8 |
+| proven_shipped | 10 |
 | proven_model | 2 |
-| partial | 18 |
-| uncovered | 113 |
+| partial | 19 |
+| uncovered | 110 |
 | not_applicable | 2 |
 | **total** | **143** |
 
@@ -73,7 +73,7 @@
 | `ce-core::trip_segments::is_quick_turnaround_candidate` | uncovered |  |  |  |
 | `ce-core::trip_segments::segment_type_for_core` | proven_shipped | `kani:proof_segment_type_mapping` |  |  |
 | `ce-core::trip_segments::shift_strategy_for_delta_phi` | uncovered |  |  |  |
-| `ce-core::trip_segments::shortest_shift_delta_phi` | uncovered |  |  |  |
+| `ce-core::trip_segments::shortest_shift_delta_phi` | partial | `kani:proof_shortest_shift_delta_phi_wrap` |  | Valid timezone offset range [-720, 840] only: Kani proves the exact i64 shortest-shift wrap, the shipped [-pi, pi) range (the (-pi, pi] convention is the same angle set; -720 min maps to -pi exactly), zero iff zero shift, sign, and antisymmetry modulo 2*pi (both directions return -pi at the boundary). The f64 rational map is shared with the spec, so the wrap is the property under test; the saturating i32 extremes are outside the timezone domain and not covered (antisymmetry genuinely fails there) |
 | `ce-core::trip_segments::should_split_segment_at_layover_core` | proven_shipped | `kani:proof_should_split_segment_boundary` |  |  |
 | `ce-core::trip_segments::split_trip_segments` | partial |  |  | Covered by concrete integration test ce-core/tests/trip_segments_boundary_test.rs (exactly 36 h does not split, 36 h + 1 ms does) |
 | `ce-ffi::ce_caffeine_rolling_cap_exceeded_json` | uncovered |  |  | Miri checks UB, not functional correctness |
@@ -120,7 +120,7 @@
 | `ce-solver::stage0::floor_to_slot` | uncovered |  |  |  |
 | `ce-types::ActionBlock::duration_h` | uncovered |  |  |  |
 | `ce-types::ActionBlock::is_point_in_time` | uncovered |  |  |  |
-| `ce-types::ActionBlock::new` | uncovered |  |  |  |
+| `ce-types::ActionBlock::new` | proven_shipped | `kani:proof_action_block_new` |  | Ok/Err condition and every numeric/default field proven exactly; the guidance string is exercised empty only (String equality pulls an unbounded memcmp into Kani) |
 | `ce-types::ActionType::db_value` | uncovered |  |  |  |
 | `ce-types::ActionType::is_point_in_time` | uncovered |  |  |  |
 | `ce-types::AirportLocation::new` | uncovered |  |  |  |
@@ -134,7 +134,7 @@
 | `ce-types::EngineState::r` | uncovered |  |  |  |
 | `ce-types::EyewearMode::db_value` | uncovered |  |  |  |
 | `ce-types::FlightLegUtc::duration_h` | uncovered |  |  |  |
-| `ce-types::FlightLegUtc::new` | uncovered |  |  |  |
+| `ce-types::FlightLegUtc::new` | proven_shipped | `kani:proof_flight_leg_new` |  | Ok/Err condition and every numeric field proven exactly; string fields are exercised empty only (String equality pulls an unbounded memcmp into Kani) |
 | `ce-types::MelatoninMode::db_value` | uncovered |  |  |  |
 | `ce-types::NapTier::db_value` | uncovered |  |  |  |
 | `ce-types::NapTier::duration_slots` | proven_shipped | `kani:proof_nap_tiers` |  |  |

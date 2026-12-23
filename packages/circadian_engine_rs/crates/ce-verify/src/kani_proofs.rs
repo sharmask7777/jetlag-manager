@@ -4,7 +4,8 @@
 //!
 //! Every harness that reaches a loop carries an explicit `#[kani::unwind(N)]`.
 //! Harnesses calling loop-free shipped code (sleep budget, clinical gates,
-//! amplitude floor, melatonin gate, target-shift trajectory) need no bound.
+//! amplitude floor, melatonin gate, target-shift trajectory, the `ce-types`
+//! constructors, delta-phi wrap) need no bound.
 //!
 //! | Harness | Bound | Loops covered |
 //! | --- | --- | --- |
@@ -23,6 +24,8 @@
 //! one-ulp `12/pi` round-trip defect at `0.1 rad` (pinned by a native test) -
 //! a property relating two symbolic instants is not tractable under Kani 0.68.
 
+use core::f64::consts::PI;
+
 use ce_core::clinical_gates::{ClinicalGateResult, evaluate_clinical_gates_core};
 use ce_core::context_mask::classify_flight_context;
 use ce_core::sleep_policy::{
@@ -30,7 +33,8 @@ use ce_core::sleep_policy::{
     sleep_budget_for_window, sleep_cap_violation,
 };
 use ce_core::trip_segments::{
-    SegmentType, segment_type_for_core, should_split_segment_at_layover_core,
+    SegmentType, segment_type_for_core, shortest_shift_delta_phi,
+    should_split_segment_at_layover_core,
 };
 use ce_types::{
     ActionBlock, ActionType, CaffeineMetabolism, ClinicalScreen, ContextEnv, EngineState,
@@ -824,4 +828,127 @@ fn check_anchor(target: &TargetSpec, t: i64, at: f64, anchor: i64, tolerance: f6
             assert!(at >= at_anchor - tolerance);
         }
     }
+}
+
+/// Pins `ActionBlock::new` to its documented contract: `Ok` iff
+/// `end_utc_ms >= start_utc_ms`, and on success the block preserves both
+/// instants and fills the default overlay fields (`priority == 1`, all optional
+/// overlays `None`).
+///
+/// The guidance string is passed empty and checked with `is_empty`: comparing
+/// `String` contents pulls an unbounded `memcmp` into the harness.
+#[kani::proof]
+fn proof_action_block_new() {
+    let start: i64 = kani::any();
+    let end: i64 = kani::any();
+    let valid = end >= start;
+    let block = ActionBlock::new(
+        start,
+        end,
+        ActionType::Sleep,
+        ContextEnv::GroundNight,
+        String::new(),
+    );
+    assert_eq!(block.is_ok(), valid);
+    if valid {
+        let block = block.expect("end >= start is valid");
+        assert_eq!(block.start_utc_ms, start);
+        assert_eq!(block.end_utc_ms, end);
+        assert_eq!(block.action_type, ActionType::Sleep);
+        assert_eq!(block.context_env, ContextEnv::GroundNight);
+        assert!(block.guidance_code.is_empty());
+        assert_eq!(block.priority, 1);
+        assert!(block.target_lux_min.is_none());
+        assert!(block.target_lux_max.is_none());
+        assert!(block.dose_mg_min.is_none());
+        assert!(block.dose_mg_max.is_none());
+        assert!(block.eyewear_mode.is_none());
+        assert!(block.melatonin_mode.is_none());
+        assert!(block.nap_tier.is_none());
+    }
+    kani::cover!(valid);
+    kani::cover!(!valid);
+}
+
+/// Pins `FlightLegUtc::new` to its documented contract: `Ok` iff the arrival is
+/// strictly after the departure and both timezone offsets are in the valid
+/// `[-720, 840]` minute range, and on success the numeric fields are preserved.
+///
+/// The string fields are passed empty and checked with `is_empty`: comparing
+/// `String` contents pulls an unbounded `memcmp` into the harness.
+#[kani::proof]
+fn proof_flight_leg_new() {
+    let dep: i64 = kani::any();
+    let arr: i64 = kani::any();
+    let dep_offset: i32 = kani::any();
+    let arr_offset: i32 = kani::any();
+    let valid =
+        arr > dep && (-720..=840).contains(&dep_offset) && (-720..=840).contains(&arr_offset);
+    let leg = FlightLegUtc::new(
+        String::new(),
+        String::new(),
+        dep,
+        arr,
+        dep_offset,
+        arr_offset,
+        String::new(),
+    );
+    assert_eq!(leg.is_ok(), valid);
+    if valid {
+        let leg = leg.expect("valid leg");
+        assert_eq!(leg.dep_utc_ms, dep);
+        assert_eq!(leg.arr_utc_ms, arr);
+        assert_eq!(leg.dep_tz_offset_min, dep_offset);
+        assert_eq!(leg.arr_tz_offset_min, arr_offset);
+        assert!(leg.origin_iata.is_empty());
+        assert!(leg.dest_iata.is_empty());
+        assert!(leg.tzdata_version.is_empty());
+    }
+    kani::cover!(valid);
+    kani::cover!(!valid);
+}
+
+/// Pins the `shortest_shift_delta_phi` wrap for offsets in the valid
+/// `[-720, 840]` minute range.
+///
+/// The exact independent spec is the mathematical shortest signed shift in
+/// `i64` (no saturation is reachable in the valid range, so the `i32`
+/// saturating arithmetic of the implementation cannot differ): the
+/// representative lies in `[-720, 719]` and the angle is its exact rational
+/// image `2*pi*s/1440` (the `f64` map itself is shared with the implementation;
+/// the wrap is the property under test). Independently of that formula:
+/// - the angle lies in the shipped half-open range `[-pi, pi)` (the `(-pi, pi]`
+///   convention is the same angle set, but `-pi` is what `-720` maps to, exactly);
+/// - it is zero exactly at a zero shift, and keeps the representative's sign;
+/// - swapping the offsets negates it modulo `2*pi`: the swapped angle is the
+///   exact negation, except at the `-pi` boundary where both directions return
+///   `-pi` (the two then differ by exactly `2*pi`).
+#[kani::proof]
+fn proof_shortest_shift_delta_phi_wrap() {
+    let home: i32 = kani::any();
+    let dest: i32 = kani::any();
+    kani::assume((-720..=840).contains(&home) && (-720..=840).contains(&dest));
+
+    let raw = i64::from(home) - i64::from(dest);
+    let shift64 = (raw + 720).rem_euclid(1440) - 720;
+    assert!((-720..=719).contains(&shift64));
+    let shift: i32 = i32::try_from(shift64).expect("shortest shift fits i32");
+
+    let delta = shortest_shift_delta_phi(home, dest);
+    assert_eq!(delta, 2.0 * PI * f64::from(shift) / 1440.0);
+    assert!(delta >= -PI && delta < PI);
+    assert_eq!(delta == 0.0, shift == 0);
+    assert_eq!(delta > 0.0, shift > 0);
+    assert_eq!(delta < 0.0, shift < 0);
+
+    let swapped = shortest_shift_delta_phi(dest, home);
+    assert!(delta == -swapped || (delta == -PI && swapped == -PI));
+    assert_eq!(shortest_shift_delta_phi(home, home), 0.0);
+
+    kani::cover!(delta > 0.0);
+    kani::cover!(delta < 0.0);
+    kani::cover!(delta == 0.0);
+    kani::cover!(delta == -PI);
+    kani::cover!(delta == -swapped);
+    kani::cover!(delta == -PI && swapped == -PI);
 }
