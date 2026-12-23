@@ -40,13 +40,13 @@ artifacts = ["kani:proof_context_mask_precedence_order_independent"]
 [[function]]
 path = "ce-core::jfk_oscillator::CircadianOscillator::activation_rate"
 status = "partial"
-artifacts = ["lean:Photoreceptor.activationRate_nonneg"]
+artifacts = ["lean:CircadianProofs.Photoreceptor.activationRate_nonneg"]
 notes = "Lean model proves non-negativity only"
 
 [[function]]
 path = "ce-core::jfk_oscillator::CircadianOscillator::advance_photoreceptor_exact"
 status = "partial"
-artifacts = ["lean:Photoreceptor.n_mem_Icc"]
+artifacts = ["lean:CircadianProofs.Photoreceptor.n_mem_Icc"]
 notes = "Lean model proves n in [0, 1] invariance only"
 
 [[function]]
@@ -76,7 +76,7 @@ status = "uncovered"
 [[function]]
 path = "ce-core::melatonin_pk::MelatoninPk::effect"
 status = "partial"
-artifacts = ["lean:MelatoninPk.effect_mem_Icc"]
+artifacts = ["lean:CircadianProofs.MelatoninPk.effect_mem_Icc"]
 notes = "Lean model proves the sigmoid range only"
 
 [[function]]
@@ -98,19 +98,19 @@ status = "uncovered"
 [[function]]
 path = "ce-core::phase_estimator::estimate_eta_age"
 status = "partial"
-artifacts = ["lean:PhaseEstimator.etaAge_mem_Icc"]
+artifacts = ["lean:CircadianProofs.PhaseEstimator.etaAge_mem_Icc"]
 notes = "Lean model proves the final clamp only"
 
 [[function]]
 path = "ce-core::phase_estimator::estimate_tau_c"
 status = "partial"
-artifacts = ["lean:PhaseEstimator.tauC_mem_Icc"]
+artifacts = ["lean:CircadianProofs.PhaseEstimator.tauC_mem_Icc"]
 notes = "Lean model proves the final clamp only"
 
 [[function]]
 path = "ce-core::sleep_caffeine::SleepCaffeine::advance_s"
 status = "partial"
-artifacts = ["lean:SleepCaffeine.advanceS_mem_Icc"]
+artifacts = ["lean:CircadianProofs.SleepCaffeine.advanceS_mem_Icc"]
 notes = "Lean model proves the range bound only"
 
 [[function]]
@@ -124,7 +124,7 @@ status = "uncovered"
 [[function]]
 path = "ce-core::sleep_caffeine::SleepCaffeine::base_alertness"
 status = "partial"
-artifacts = ["lean:SleepCaffeine.baseAlertness_mem_Icc"]
+artifacts = ["lean:CircadianProofs.SleepCaffeine.baseAlertness_mem_Icc"]
 notes = "Lean model proves the [0, 1] clamp only"
 
 [[function]]
@@ -150,7 +150,7 @@ status = "uncovered"
 [[function]]
 path = "ce-core::sleep_caffeine::SleepCaffeine::fr13_cutoff_h"
 status = "partial"
-artifacts = ["lean:SleepCaffeine.fr13_cutoff_ge_six"]
+artifacts = ["lean:CircadianProofs.SleepCaffeine.fr13_cutoff_ge_six"]
 notes = "Lean model proves the 6 h floor only"
 
 [[function]]
@@ -217,7 +217,7 @@ notes = "3-slot symbolic trajectories with caps 1..=3 match an independent run/p
 [[function]]
 path = "ce-core::solar_ephemeris::solar_elevation_deg"
 status = "partial"
-artifacts = ["lean:SolarEphemeris.sin_elevation_mem_Icc"]
+artifacts = ["lean:CircadianProofs.SolarEphemeris.sin_elevation_mem_Icc"]
 notes = "Lean model proves the arcsin-domain clamp only"
 
 [[function]]
@@ -640,3 +640,6 @@ artifacts = ["kani:proof_validator_rejects_contraindicated_melatonin"]
 [[function]]
 path = "ce-verify::validate_plan_result"
 status = "uncovered"
+
+[links]
+vector_sync = "packages/circadian_engine_rs/crates/ce-verify-verus/tests/vector_sync_test.rs"

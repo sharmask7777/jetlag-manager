@@ -55,11 +55,19 @@ def enumerate_functions(crate_root: Path) -> list[str]:
         parts = [] if rel.name == "lib" else list(rel.parts)
         module = "::".join([crate, *parts])
         impls: list[tuple[str, int]] = []
+        pending_impls: list[str] = []
         depth = 0
         for raw in path.read_text().splitlines():
             line = raw.split("//", 1)[0]
             if (m := IMPL_RE.match(line)):
-                impls.append((m.group(1), depth + line.count("{")))
+                pending_impls.append(m.group(1))
+            if pending_impls and "{" in line:
+                # A header may wrap (`impl S` then `{`): open it only once the
+                # brace that starts its body arrives, so it cannot leak onto
+                # functions after the block.
+                opens = line.count("{")
+                impls.extend((name, depth + opens) for name in pending_impls)
+                pending_impls.clear()
             if (m := FN_RE.match(line)):
                 owner = "::".join(name for name, _ in impls)
                 found.append(f"{module}::{owner}::{m.group(1)}" if owner else f"{module}::{m.group(1)}")
@@ -98,15 +106,16 @@ def _kani_artifacts(source: Path) -> set[str]:
 
 
 def _lean_artifacts(lean_root: Path) -> set[str]:
-    # The module is the file stem, matching the ledger examples in the plan
-    # (e.g. `lean:SleepCaffeine.advanceS_mem_Icc` for SleepCaffeine.lean).
+    # The module is the path below the Lean root (`CircadianProofs/Foo.lean`
+    # is `CircadianProofs.Foo`), as Lean resolves it - not the bare file stem,
+    # which would collide across directories.
     found: set[str] = set()
     for path in sorted(lean_root.rglob("*.lean")):
         if ".lake" in path.parts:
             # Lake's build dir vendors all of Mathlib on a built machine; its
             # theorem names must not count as known artifacts.
             continue
-        module = path.stem
+        module = ".".join(path.relative_to(lean_root).with_suffix("").parts)
         for raw in path.read_text(encoding="utf-8").splitlines():
             line = raw.split("--", 1)[0]
             if (m := LEAN_THEOREM_RE.match(line)):
@@ -156,6 +165,13 @@ def validate(root: Path, ledger: dict) -> list[str]:
     if not isinstance(entries, list):
         return ["ledger: 'function' must be an array of tables"]
 
+    links = ledger.get("links", {})
+    if not isinstance(links, dict):
+        errors.append("ledger: 'links' must be a table of link name -> path")
+        links = {}
+
+    functions = list(dict.fromkeys(_enumerated_functions(root)))
+    known_functions = set(functions)
     known_artifacts = enumerate_artifacts(root)
     seen: set[str] = set()
     for entry in entries:
@@ -167,6 +183,9 @@ def validate(root: Path, ledger: dict) -> list[str]:
             errors.append(f"duplicate ledger entry: {path}")
             continue
         seen.add(path)
+        if path not in known_functions:
+            errors.append(f"unknown function: {path}")
+            continue
 
         status = entry.get("status")
         artifacts = entry.get("artifacts", [])
@@ -190,7 +209,11 @@ def validate(root: Path, ledger: dict) -> list[str]:
             if artifact not in known_artifacts:
                 errors.append(f"unknown artifact: {artifact}")
 
-    for function in dict.fromkeys(_enumerated_functions(root)):
+        for link in linked_by:
+            if link not in links:
+                errors.append(f"unknown link: {link}")
+
+    for function in functions:
         if function not in seen:
             errors.append(f"missing ledger entry: {function}")
     return errors

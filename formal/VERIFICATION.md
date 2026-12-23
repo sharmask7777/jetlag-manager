@@ -25,31 +25,31 @@
 | `ce-core::context_mask::ContextMask::melatonin_forbidden` | uncovered |  |  |  |
 | `ce-core::context_mask::ContextMask::sleep_forbidden` | uncovered |  |  |  |
 | `ce-core::context_mask::classify_flight_context` | partial | `kani:proof_context_mask_precedence_order_independent` |  |  |
-| `ce-core::jfk_oscillator::CircadianOscillator::activation_rate` | partial | `lean:Photoreceptor.activationRate_nonneg` |  | Lean model proves non-negativity only |
-| `ce-core::jfk_oscillator::CircadianOscillator::advance_photoreceptor_exact` | partial | `lean:Photoreceptor.n_mem_Icc` |  | Lean model proves n in [0, 1] invariance only |
+| `ce-core::jfk_oscillator::CircadianOscillator::activation_rate` | partial | `lean:CircadianProofs.Photoreceptor.activationRate_nonneg` |  | Lean model proves non-negativity only |
+| `ce-core::jfk_oscillator::CircadianOscillator::advance_photoreceptor_exact` | partial | `lean:CircadianProofs.Photoreceptor.n_mem_Icc` |  | Lean model proves n in [0, 1] invariance only |
 | `ce-core::jfk_oscillator::CircadianOscillator::effective_melanopic_lux` | uncovered |  |  |  |
 | `ce-core::jfk_oscillator::CircadianOscillator::light_drive` | uncovered |  |  |  |
 | `ce-core::jfk_oscillator::CircadianOscillator::new` | uncovered |  |  |  |
 | `ce-core::jfk_oscillator::CircadianOscillator::non_photic_drive` | uncovered |  |  |  |
 | `ce-core::jfk_oscillator::CircadianOscillator::step` | uncovered |  |  |  |
 | `ce-core::melatonin_pk::MelatoninPk::bolus_h3_pmol_per_l` | uncovered |  |  |  |
-| `ce-core::melatonin_pk::MelatoninPk::effect` | partial | `lean:MelatoninPk.effect_mem_Icc` |  | Lean model proves the sigmoid range only |
+| `ce-core::melatonin_pk::MelatoninPk::effect` | partial | `lean:CircadianProofs.MelatoninPk.effect_mem_Icc` |  | Lean model proves the sigmoid range only |
 | `ce-core::melatonin_pk::MelatoninPk::endogenous_synthesis_pmol_per_l_per_h` | uncovered |  |  |  |
 | `ce-core::melatonin_pk::MelatoninPk::step` | uncovered |  |  |  |
 | `ce-core::phase_estimator::compute_mctq` | uncovered |  |  |  |
 | `ce-core::phase_estimator::estimate_baseline_phase` | uncovered |  |  |  |
-| `ce-core::phase_estimator::estimate_eta_age` | partial | `lean:PhaseEstimator.etaAge_mem_Icc` |  | Lean model proves the final clamp only |
-| `ce-core::phase_estimator::estimate_tau_c` | partial | `lean:PhaseEstimator.tauC_mem_Icc` |  | Lean model proves the final clamp only |
-| `ce-core::sleep_caffeine::SleepCaffeine::advance_s` | partial | `lean:SleepCaffeine.advanceS_mem_Icc` |  | Lean model proves the range bound only |
+| `ce-core::phase_estimator::estimate_eta_age` | partial | `lean:CircadianProofs.PhaseEstimator.etaAge_mem_Icc` |  | Lean model proves the final clamp only |
+| `ce-core::phase_estimator::estimate_tau_c` | partial | `lean:CircadianProofs.PhaseEstimator.tauC_mem_Icc` |  | Lean model proves the final clamp only |
+| `ce-core::sleep_caffeine::SleepCaffeine::advance_s` | partial | `lean:CircadianProofs.SleepCaffeine.advanceS_mem_Icc` |  | Lean model proves the range bound only |
 | `ce-core::sleep_caffeine::SleepCaffeine::advance_s_modulated` | uncovered |  |  |  |
 | `ce-core::sleep_caffeine::SleepCaffeine::advance_sleep_inertia` | uncovered |  |  |  |
-| `ce-core::sleep_caffeine::SleepCaffeine::base_alertness` | partial | `lean:SleepCaffeine.baseAlertness_mem_Icc` |  | Lean model proves the [0, 1] clamp only |
+| `ce-core::sleep_caffeine::SleepCaffeine::base_alertness` | partial | `lean:CircadianProofs.SleepCaffeine.baseAlertness_mem_Icc` |  | Lean model proves the [0, 1] clamp only |
 | `ce-core::sleep_caffeine::SleepCaffeine::circadian_alertness` | uncovered |  |  |  |
 | `ce-core::sleep_caffeine::SleepCaffeine::concentration_at` | uncovered |  |  |  |
 | `ce-core::sleep_caffeine::SleepCaffeine::effective_alertness` | uncovered |  |  |  |
 | `ce-core::sleep_caffeine::SleepCaffeine::effective_sleep_pressure` | uncovered |  |  |  |
 | `ce-core::sleep_caffeine::SleepCaffeine::elimination_rate_per_h` | uncovered |  |  |  |
-| `ce-core::sleep_caffeine::SleepCaffeine::fr13_cutoff_h` | partial | `lean:SleepCaffeine.fr13_cutoff_ge_six` |  | Lean model proves the 6 h floor only |
+| `ce-core::sleep_caffeine::SleepCaffeine::fr13_cutoff_h` | partial | `lean:CircadianProofs.SleepCaffeine.fr13_cutoff_ge_six` |  | Lean model proves the 6 h floor only |
 | `ce-core::sleep_caffeine::SleepCaffeine::hours_to_residual_fraction` | uncovered |  |  |  |
 | `ce-core::sleep_caffeine::SleepCaffeine::recommended_dose_mg` | uncovered |  |  |  |
 | `ce-core::sleep_caffeine::SleepCaffeine::recommended_min_dose_mg` | uncovered |  |  |  |
@@ -64,7 +64,7 @@
 | `ce-core::sleep_policy::is_valid_sleep_window` | uncovered |  |  |  |
 | `ce-core::sleep_policy::sleep_budget_for_window` | partial | `kani:proof_sleep_budget_exact` |  |  |
 | `ce-core::sleep_policy::sleep_cap_violation` | partial | `kani:proof_sleep_cap_violation_matches_spec` |  | 3-slot symbolic trajectories with caps 1..=3 match an independent run/prefix spec, and each cap dimension is isolated against a generous opposite cap; the 96-slot window is not symbolically reachable at that size, so trailing-window expiration is covered by ce-core/tests/sleep_caps_test.rs only |
-| `ce-core::solar_ephemeris::solar_elevation_deg` | partial | `lean:SolarEphemeris.sin_elevation_mem_Icc` |  | Lean model proves the arcsin-domain clamp only |
+| `ce-core::solar_ephemeris::solar_elevation_deg` | partial | `lean:CircadianProofs.SolarEphemeris.sin_elevation_mem_Icc` |  | Lean model proves the arcsin-domain clamp only |
 | `ce-core::trip_segments::SegmentType::db_value` | uncovered |  |  |  |
 | `ce-core::trip_segments::TripSegment::first_departure_ms` | uncovered |  |  |  |
 | `ce-core::trip_segments::TripSegment::last_arrival_ms` | uncovered |  |  |  |
