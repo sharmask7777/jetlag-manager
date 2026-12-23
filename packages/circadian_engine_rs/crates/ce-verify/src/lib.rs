@@ -1155,3 +1155,35 @@ const fn cmp_i64(a: i64, b: i64) -> Ordering {
         Ordering::Equal
     }
 }
+
+#[cfg(test)]
+mod tests {
+    //! Unit tests for private helpers the integration tests cannot reach.
+
+    use ce_types::SolverTargetMode;
+
+    use super::{DAY_MS, TargetSpec, target_delta_at};
+
+    /// Pins the one-ulp `12/pi` round-trip overshoot at `delta_phi = 0.1`:
+    /// just before ramp completion the allowed shift exceeds the solved shift
+    /// by one ulp, so `|target_delta_at(t)| <= |delta_phi|` is not exact there.
+    /// The Kani harness documents this as a known defect and keeps the exact
+    /// bound for the shifts where it holds.
+    #[test]
+    fn target_delta_overshoots_by_one_ulp_at_tenth_radian() {
+        let target = TargetSpec {
+            shift_start_ms: 0,
+            departure_ms: DAY_MS,
+            ramp_end_ms: 6 * DAY_MS,
+            delta_phi: 0.1,
+            mode: SolverTargetMode::FinalDestination,
+            turnaround: None,
+        };
+        let at = target_delta_at(&target, 6 * DAY_MS - 1);
+        assert!(
+            at > target.delta_phi,
+            "expected the round-trip overshoot, got {at}"
+        );
+        assert_eq!(at, target.delta_phi.next_up());
+    }
+}

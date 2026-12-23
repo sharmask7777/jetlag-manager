@@ -343,6 +343,16 @@ path = "ce-math::tan"
 status = "uncovered"
 
 [[function]]
+path = "ce-solver::beam::beam_search_call_count"
+status = "not_applicable"
+notes = "Test instrumentation behind cfg(any(test, feature = \"test-instrumentation\")); not part of the shipped API surface"
+
+[[function]]
+path = "ce-solver::beam::reset_beam_search_call_count"
+status = "not_applicable"
+notes = "Test instrumentation behind cfg(any(test, feature = \"test-instrumentation\")); not part of the shipped API surface"
+
+[[function]]
 path = "ce-solver::beam::run_beam_search"
 status = "uncovered"
 

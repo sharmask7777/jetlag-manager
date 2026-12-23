@@ -17,10 +17,11 @@
 //! | `proof_checkpoint_amplitude` | 2 | `validate_checkpoints`: one-checkpoint scan |
 //! | `proof_advance_zone_boundary` | 2 | `has_checkpoint_in_advance_zone`: one-checkpoint scan |
 //!
-//! `proof_target_delta_bounded` needs no bound. It proves the trajectory bound,
-//! the flat pre-shift start and the exact post-ramp value for one representative
-//! shift per sign, and monotonicity against concrete later anchors - a property
-//! relating two symbolic instants is not tractable under Kani 0.68.
+//! `proof_target_delta_bounded` needs no bound. It proves the exact trajectory
+//! bound, the flat pre-shift start and the exact post-ramp value for `+/-3 h`
+//! shifts, monotonicity against concrete later anchors, and documents the
+//! one-ulp `12/pi` round-trip defect at `0.1 rad` (pinned by a native test) -
+//! a property relating two symbolic instants is not tractable under Kani 0.68.
 
 use ce_core::clinical_gates::{ClinicalGateResult, evaluate_clinical_gates_core};
 use ce_core::context_mask::classify_flight_context;
@@ -755,19 +756,29 @@ fn proof_advance_zone_boundary() {
 /// so monotonicity is checked against concrete later anchors instead. The
 /// timeline is concrete (two pre-travel days, one travel day, then the
 /// five-day ramp), the instant spans a window around it, and the solved shift
-/// takes one representative value per sign; the rate arithmetic is piecewise
-/// in `t - start` and `t - departure`, so the window still exercises every
-/// regime.
+/// takes one representative value per sign plus the `0.1` rad case where the
+/// `12/pi` round trip is documented to overshoot by one ulp; the rate
+/// arithmetic is piecewise in `t - start` and `t - departure`, so the window
+/// still exercises every regime.
 #[kani::proof]
 fn proof_target_delta_bounded() {
-    check_target_trajectory(3.0);
-    check_target_trajectory(-3.0);
+    // The exact bound holds at both of these shifts.
+    check_target_trajectory(3.0, 0.0);
+    check_target_trajectory(-3.0, 0.0);
+    // KNOWN DEFECT: at `delta_phi = 0.1` the `12/pi` round trip returns one ulp
+    // above the shift just before ramp completion (`0.10000000000000002`), so
+    // the exact bound is false there. The documented tolerance keeps this case
+    // covered, and the native
+    // `target_delta_overshoots_by_one_ulp_at_tenth_radian` test pins the
+    // concrete violation (see task-7 report, Concern 2).
+    check_target_trajectory(0.1, 1e-12);
 }
 
 /// Asserts the target trajectory contracts for one solved shift `delta_phi`
 /// at a symbolic instant over the concrete timeline used by
-/// [`proof_target_delta_bounded`].
-fn check_target_trajectory(delta_phi: f64) {
+/// [`proof_target_delta_bounded`]; `tolerance` is zero except for the
+/// documented one-ulp defect at `delta_phi = 0.1`.
+fn check_target_trajectory(delta_phi: f64, tolerance: f64) {
     let t: i64 = kani::any();
     kani::assume((-DAY_MS..=7 * DAY_MS).contains(&t));
     let target = TargetSpec {
@@ -779,36 +790,38 @@ fn check_target_trajectory(delta_phi: f64) {
         turnaround: None,
     };
     let at = target_delta_at(&target, t);
-    // Bound: the trajectory never overshoots the solved shift beyond the
-    // `12/pi` round trip. The tolerance is ~2000 ulps at pi (1e-12 rad is
-    // ~1e-11 h), far below any meaningful shift.
-    assert!(at.abs() <= delta_phi.abs() + 1e-12);
+    // Bound: the trajectory never overshoots the solved shift (exactly, for a
+    // zero tolerance).
+    assert!(at.abs() <= delta_phi.abs() + tolerance);
     // Exact at and after ramp completion.
     assert!(t < target.ramp_end_ms || at == delta_phi);
     // Flat before the ramp starts.
     assert!(t > target.shift_start_ms || at == 0.0);
     // Monotone: every instant before an anchor is ordered against the
-    // anchor's value (all anchors are below ramp completion, where the
-    // trajectory is exactly monotone).
-    check_anchor(&target, t, at, 0);
-    check_anchor(&target, t, at, DAY_MS / 2);
-    check_anchor(&target, t, at, DAY_MS);
-    check_anchor(&target, t, at, 2 * DAY_MS);
-    check_anchor(&target, t, at, 4 * DAY_MS);
+    // anchor's value, including anchors at and past ramp completion.
+    check_anchor(&target, t, at, 0, tolerance);
+    check_anchor(&target, t, at, DAY_MS / 2, tolerance);
+    check_anchor(&target, t, at, DAY_MS, tolerance);
+    check_anchor(&target, t, at, 2 * DAY_MS, tolerance);
+    check_anchor(&target, t, at, 4 * DAY_MS, tolerance);
+    check_anchor(&target, t, at, 5 * DAY_MS, tolerance);
+    check_anchor(&target, t, at, 6 * DAY_MS, tolerance);
+    check_anchor(&target, t, at, 7 * DAY_MS, tolerance);
     kani::cover!(at == delta_phi);
+    kani::cover!(at == 0.0);
     kani::cover!(at != 0.0 && at.abs() < delta_phi.abs());
 }
 
 /// Asserts the monotone contract at one concrete `anchor`: when `t <= anchor`,
 /// the trajectory at `t` is at most (for a positive shift) or at least (for a
-/// negative shift) the trajectory at the anchor.
-fn check_anchor(target: &TargetSpec, t: i64, at: f64, anchor: i64) {
+/// negative shift) the trajectory at the anchor, within `tolerance`.
+fn check_anchor(target: &TargetSpec, t: i64, at: f64, anchor: i64, tolerance: f64) {
     if t <= anchor {
         let at_anchor = target_delta_at(target, anchor);
         if target.delta_phi > 0.0 {
-            assert!(at <= at_anchor);
+            assert!(at <= at_anchor + tolerance);
         } else {
-            assert!(at >= at_anchor);
+            assert!(at >= at_anchor - tolerance);
         }
     }
 }

@@ -6,12 +6,12 @@
 
 | Status | Count |
 | --- | ---: |
-| proven_shipped | 6 |
+| proven_shipped | 8 |
 | proven_model | 2 |
-| partial | 16 |
+| partial | 18 |
 | uncovered | 113 |
-| not_applicable | 0 |
-| **total** | **137** |
+| not_applicable | 2 |
+| **total** | **143** |
 
 ## Functions
 
@@ -60,8 +60,10 @@
 | `ce-core::sleep_policy::SleepBudget::max_rolling_24h_sleep_ms` | uncovered |  |  |  |
 | `ce-core::sleep_policy::habitual_sleep_duration_min` | uncovered |  |  |  |
 | `ce-core::sleep_policy::is_in_sleep_opportunity` | uncovered |  |  |  |
+| `ce-core::sleep_policy::is_sleeping_action` | proven_shipped | `kani:proof_sleep_cap_violation_matches_spec` |  | Three symbolic ActionType indices span all nine variants; the harness asserts the predicate equals SLEEP\|NAP independently for each |
 | `ce-core::sleep_policy::is_valid_sleep_window` | uncovered |  |  |  |
 | `ce-core::sleep_policy::sleep_budget_for_window` | partial | `kani:proof_sleep_budget_exact` |  |  |
+| `ce-core::sleep_policy::sleep_cap_violation` | partial | `kani:proof_sleep_cap_violation_matches_spec` |  | 3-slot symbolic trajectories with caps 1..=3 match an independent run/prefix spec, and each cap dimension is isolated against a generous opposite cap; the 96-slot window is not symbolically reachable at that size, so trailing-window expiration is covered by ce-core/tests/sleep_caps_test.rs only |
 | `ce-core::solar_ephemeris::solar_elevation_deg` | partial | `lean:SolarEphemeris.sin_elevation_mem_Icc` |  | Lean model proves the arcsin-domain clamp only |
 | `ce-core::trip_segments::SegmentType::db_value` | uncovered |  |  |  |
 | `ce-core::trip_segments::TripSegment::first_departure_ms` | uncovered |  |  |  |
@@ -91,6 +93,8 @@
 | `ce-math::sin` | uncovered |  |  |  |
 | `ce-math::sqrt` | uncovered |  |  |  |
 | `ce-math::tan` | uncovered |  |  |  |
+| `ce-solver::beam::beam_search_call_count` | not_applicable |  |  | Test instrumentation behind cfg(any(test, feature = "test-instrumentation")); not part of the shipped API surface |
+| `ce-solver::beam::reset_beam_search_call_count` | not_applicable |  |  | Test instrumentation behind cfg(any(test, feature = "test-instrumentation")); not part of the shipped API surface |
 | `ce-solver::beam::run_beam_search` | uncovered |  |  |  |
 | `ce-solver::beam::wrapped_diff_rad` | uncovered |  |  |  |
 | `ce-solver::facade::solve_trip` | uncovered |  |  |  |
@@ -133,6 +137,7 @@
 | `ce-types::FlightLegUtc::new` | uncovered |  |  |  |
 | `ce-types::MelatoninMode::db_value` | uncovered |  |  |  |
 | `ce-types::NapTier::db_value` | uncovered |  |  |  |
+| `ce-types::NapTier::duration_slots` | proven_shipped | `kani:proof_nap_tiers` |  |  |
 | `ce-types::PlanResult::new` | uncovered |  |  |  |
 | `ce-types::ProfileSnapshot::new` | uncovered |  |  |  |
 | `ce-types::QuickTurnaroundOverride::db_value` | uncovered |  |  |  |
@@ -148,6 +153,7 @@
 | `ce-verify-verus::sleep_budget_ok` | partial |  |  | model only; no production counterpart with the same contract |
 | `ce-verify::CertifiedPlan::as_plan` | uncovered |  |  |  |
 | `ce-verify::CertifiedPlan::relabel_strategy` | uncovered |  |  |  |
+| `ce-verify::caffeine_dose_within_cap` | partial | `kani:proof_caffeine_dose_within_cap` |  | Kani proves the one-prior 24 h window spec and monotonicity in the cap; multi-dose accumulation and the fail-closed inputs are covered by unit tests in crates/ce-verify/tests/validator_test.rs |
 | `ce-verify::caffeine_rolling_cap_exceeded` | partial | `kani:proof_caffeine_rolling_cap_exact_24h_boundary_and_nan` |  | Kani covers only the empty-input fail-closed path; the shipped 2-marker 24 h validator path is covered by unit tests in crates/ce-verify/tests/validator_test.rs, not Kani (CBMC OOM even with concrete inputs) |
 | `ce-verify::current_profile_clinical_warning_codes` | uncovered |  |  |  |
 | `ce-verify::rolling_two_doses_exceed_cap_core` | proven_shipped | `kani:proof_caffeine_rolling_cap_exact_24h_boundary_and_nan` |  |  |
