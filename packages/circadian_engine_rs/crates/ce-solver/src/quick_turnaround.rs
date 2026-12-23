@@ -9,7 +9,7 @@ use ce_core::trip_segments::{
 use ce_types::{
     EngineError, PlanResult, QuickTurnaroundOverride, SolverInput, SolverTargetMode, Strategy,
 };
-use ce_verify::CertifiedPlan;
+use ce_verify::{CertifiedPlan, validate_plan_result};
 
 /// Weight of the daytime-sleepiness term in integrated misalignment (`pi / 6`).
 pub const QUICK_TURNAROUND_LAMBDA: f64 = core::f64::consts::PI / 6.0;
@@ -188,8 +188,18 @@ fn resolve_dual_results(
 ) -> Result<QuickTurnaroundEvaluation, EngineError> {
     match (shift_res, anchor_res) {
         (Ok(shift_raw), Ok(anchor_raw)) => {
-            let shift_plan = shift_raw.relabel_strategy(shift_strategy);
-            let anchor_plan = anchor_raw.relabel_strategy(Strategy::QuickTurnaroundAnchor);
+            let shift_plan = relabel_recertified(
+                shift_raw,
+                shift_strategy,
+                input,
+                SolverTargetMode::ShiftExcursion,
+            )?;
+            let anchor_plan = relabel_recertified(
+                anchor_raw,
+                Strategy::QuickTurnaroundAnchor,
+                input,
+                SolverTargetMode::HomeAnchor,
+            )?;
             let m_shift = integrated_misalignment_total(shift_plan.as_plan(), input);
             let m_anchor = integrated_misalignment_total(anchor_plan.as_plan(), input);
             let eff_override = override_opt.or(Some(input.quick_turnaround_override));
@@ -211,14 +221,24 @@ fn resolve_dual_results(
             })
         }
         (Ok(shift_raw), Err(_)) => Ok(single_compatible_evaluation(
-            shift_raw.relabel_strategy(shift_strategy),
+            relabel_recertified(
+                shift_raw,
+                shift_strategy,
+                input,
+                SolverTargetMode::ShiftExcursion,
+            )?,
             shift_strategy,
             shape,
             input,
             true,
         )),
         (Err(_), Ok(anchor_raw)) => Ok(single_compatible_evaluation(
-            anchor_raw.relabel_strategy(Strategy::QuickTurnaroundAnchor),
+            relabel_recertified(
+                anchor_raw,
+                Strategy::QuickTurnaroundAnchor,
+                input,
+                SolverTargetMode::HomeAnchor,
+            )?,
             Strategy::QuickTurnaroundAnchor,
             shape,
             input,
@@ -226,6 +246,22 @@ fn resolve_dual_results(
         )),
         (Err(e), Err(_)) => Err(e),
     }
+}
+
+/// Relabels `plan`'s strategy and re-validates it under `mode`.
+///
+/// Relabelling changes the plan's strategy without touching its blocks or
+/// checkpoints, so the plan is run through [`validate_plan_result`] again before
+/// it is exposed as a [`CertifiedPlan`]. A validation failure is returned as an
+/// [`EngineError`] rather than shipping an uncertified plan.
+fn relabel_recertified(
+    plan: CertifiedPlan,
+    strategy: Strategy,
+    input: &SolverInput,
+    mode: SolverTargetMode,
+) -> Result<CertifiedPlan, EngineError> {
+    let relabelled = plan.relabel_strategy(strategy);
+    validate_plan_result(relabelled.as_plan().clone(), input, Some(mode))
 }
 
 /// Fallback evaluation when only one of the two branches succeeded.

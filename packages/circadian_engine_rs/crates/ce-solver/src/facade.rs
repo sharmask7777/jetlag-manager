@@ -7,7 +7,7 @@ use ce_types::{
     ActionBlock, ActionType, EngineError, EngineState, PlanResult, SolverInput, SolverTargetMode,
     StateCheckpoint,
 };
-use ce_verify::CertifiedPlan;
+use ce_verify::{CertifiedPlan, validate_plan_result};
 
 use crate::hierarchical::{HierarchicalCircadianSolver, HierarchicalTraceData};
 use crate::quick_turnaround::{QuickTurnaroundEvaluation, compare_quick_turnaround};
@@ -18,8 +18,16 @@ use crate::stage0::floor_to_slot;
 pub struct SegmentPlan {
     /// Trip segment metadata.
     pub segment: TripSegment,
-    /// Sliced plan for this segment, constructed strictly from `&CertifiedPlan`.
-    pub plan: PlanResult,
+    /// Re-validated slice for this segment, or `None` when the slice cannot be
+    /// certified as a standalone plan.
+    ///
+    /// A slice is a filtered subset of the whole-trip plan, so it only covers
+    /// part of the trip. [`validate_plan_result`] requires the primary blocks to
+    /// tile the input's full horizon, so a mid-trip slice can never validate
+    /// (horizon mismatch); such slices are filtered out here rather than
+    /// exposed as shippable plans. Only a slice covering the whole horizon (a
+    /// single-segment trip) is certified.
+    pub plan: Option<CertifiedPlan>,
 }
 
 /// Whole-trip result: per-segment slices plus the stitched [`CertifiedPlan`].
@@ -146,6 +154,12 @@ fn compute_segment_boundaries(
 }
 
 /// Slices `whole` (`&CertifiedPlan`) into per-segment [`SegmentPlan`]s.
+///
+/// Each derived slice is re-validated with [`validate_plan_result`]. Because the
+/// validator's horizon is the whole trip, a mid-trip slice fails the primary
+/// tiling horizon check by construction; those slices are filtered out
+/// (`SegmentPlan::plan` is `None`) instead of being shipped uncertified. The
+/// segment metadata is kept so callers still see every segment.
 fn slice_segments(
     input: &SolverInput,
     whole: CertifiedPlan,
@@ -195,17 +209,19 @@ fn slice_segments(
             .cloned()
             .collect();
 
-        segments.push(SegmentPlan {
-            segment: seg,
-            plan: PlanResult {
-                strategy: plan_ref.strategy,
-                blocks,
-                checkpoints,
-                clinical_warnings: plan_ref.clinical_warnings.clone(),
-                requested_horizon_start_utc_ms: plan_ref.requested_horizon_start_utc_ms,
-                solved_delta_phi_rad: plan_ref.solved_delta_phi_rad,
-            },
-        });
+        let slice = PlanResult {
+            strategy: plan_ref.strategy,
+            blocks,
+            checkpoints,
+            clinical_warnings: plan_ref.clinical_warnings.clone(),
+            requested_horizon_start_utc_ms: plan_ref.requested_horizon_start_utc_ms,
+            solved_delta_phi_rad: plan_ref.solved_delta_phi_rad,
+        };
+
+        // Re-validate the slice; `None` lets the validator infer the mode from the
+        // input and the slice's strategy. Only certified slices are shipped.
+        let plan = validate_plan_result(slice, input, None).ok();
+        segments.push(SegmentPlan { segment: seg, plan });
     }
 
     Ok(SegmentedPlanResult {
