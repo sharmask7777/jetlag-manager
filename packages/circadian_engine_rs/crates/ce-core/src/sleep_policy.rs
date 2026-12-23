@@ -194,9 +194,17 @@ pub fn sleep_cap_violation(
 /// Whether `slot_mid_ms` lies inside the shifted sleep opportunity.
 ///
 /// The target local clock at the slot midpoint is
-/// `home_local(slot_mid_ms) - target_delta_h * 60 min` (design §5.2). Exact for
-/// every finite shift: the Euclidean wrap is computed from an integer
-/// decomposition, never from a floating-point remainder.
+/// `home_local(slot_mid_ms) - target_delta_h * 60 min` (design §5.2). The
+/// Euclidean wrap is computed from an exact integer decomposition; only an
+/// astronomically large shift falls back to a floating-point remainder
+/// (`f64::rem_euclid`), and a non-finite shift is outside the window.
+///
+/// The wrap keeps an elapsed time that rounds to a full day at the end of the
+/// day instead of clamping it to zero: an instant a hair below midnight is
+/// outside the window, not inside it. That is an intentional correctness fix -
+/// the removed `elapsed == day` clamp fired on the rounding artifact of
+/// `f64::rem_euclid` and reported such instants as inside every window (pinned
+/// by `tests::hair_below_midnight_is_outside_the_window`).
 #[must_use]
 #[allow(
     clippy::cast_precision_loss,
@@ -247,7 +255,7 @@ pub fn is_in_sleep_opportunity(
 mod tests {
     //! Equivalence tests for the `%`-free Euclidean wrap.
 
-    #![allow(clippy::arithmetic_side_effects)]
+    #![allow(clippy::arithmetic_side_effects, clippy::float_cmp)]
 
     use super::*;
 
@@ -364,5 +372,36 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The exact wrap pins both fractional branches.
+    ///
+    /// `1/256 h` is `14_062.5 ms`, so these slots put the shifted instant half
+    /// a millisecond below an integer boundary - the only way a negative
+    /// fraction reaches the special cases.
+    #[test]
+    fn wrap_decides_fractional_branches() {
+        // shifted = -0.5 ms: `wrapped == 0` and the fraction is below it, so
+        // the instant is at the end of the day, outside the window.
+        assert_same(14_062, 0, 0, 480, 1.0 / 256.0);
+        // shifted = 480 min - 0.5 ms (mod 24 h): `wrapped == target` and only
+        // the negative fraction keeps it inside the window.
+        assert_same(-57_585_938, 0, 0, 480, 1.0 / 256.0);
+    }
+
+    /// An instant a hair below a day multiple is outside the window.
+    ///
+    /// The removed `elapsed == day` clamp fired here: `f64::rem_euclid` of a
+    /// tiny negative shift returns `day - tiny`, which rounds up to exactly
+    /// `day`, and the clamp mapped that to zero - inside every window. The
+    /// exact wrap keeps it at the end of the day. This is the fixed behavior.
+    #[test]
+    #[allow(clippy::cast_precision_loss, clippy::as_conversions)]
+    fn hair_below_midnight_is_outside_the_window() {
+        let delta_h = 1e-16_f64; // about 0.4 ns of shift
+        let day = DAY_MS as f64;
+        let old_elapsed = (-(delta_h * 3_600_000.0)).rem_euclid(day);
+        assert_eq!(old_elapsed, day, "rem_euclid rounds up to a full day here");
+        assert!(!is_in_sleep_opportunity(0, 0, 0, 480, delta_h));
     }
 }
