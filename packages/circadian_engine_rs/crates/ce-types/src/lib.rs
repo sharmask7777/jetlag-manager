@@ -1148,7 +1148,7 @@ impl CanonicalValue {
             }
             Self::Int(n) => write!(out, "{n}"),
             Self::Uint(n) => write!(out, "{n}"),
-            Self::Float(f) => write!(out, "{f:?}"),
+            Self::Float(f) => write_dart_float(*f, out),
             Self::Str(_) | Self::Array(_) | Self::Object(_) => Ok(()),
         }
     }
@@ -1182,6 +1182,102 @@ fn write_json_object(map: &BTreeMap<String, CanonicalValue>, out: &mut String) -
     Ok(())
 }
 
+/// Appends `value` formatted like Dart's `double.toString`.
+///
+/// Dart implements the ECMAScript `Number::toString` algorithm: positional
+/// notation for `1e-6 <= |value| < 1e21`, exponential notation outside that
+/// range (with an explicit `+` for positive exponents), and a trailing `.0`
+/// for integral values. This is the number format of the shipped app's
+/// `jsonEncode`, so canonical JSON matches the app byte for byte.
+fn write_dart_float(value: f64, out: &mut String) -> fmt::Result {
+    use fmt::Write as _;
+
+    if value == 0.0 {
+        return out.write_str("0.0");
+    }
+    if value.is_sign_negative() {
+        out.push('-');
+    }
+    let (digits, n) = shortest_decimal(value.abs())?;
+    let k = i64::try_from(digits.len()).map_err(|_| fmt::Error)?;
+
+    if k <= n && n <= 21 {
+        out.push_str(&digits);
+        for _ in k..n {
+            out.push('0');
+        }
+        out.push_str(".0");
+    } else if 0 < n && n <= 21 {
+        let (head, tail) = digits.split_at(usize::try_from(n).map_err(|_| fmt::Error)?);
+        out.push_str(head);
+        out.push('.');
+        out.push_str(tail);
+    } else if -6 < n && n <= 0 {
+        out.push_str("0.");
+        for _ in n..0 {
+            out.push('0');
+        }
+        out.push_str(&digits);
+    } else {
+        write_exponential(&digits, n, out)?;
+    }
+    Ok(())
+}
+
+/// Returns the shortest round-trip decimal digits of the positive finite
+/// `value` together with the decimal-point position `n`, so that
+/// `value = 0.<digits> * 10^n`.
+///
+/// [`ryu`] supplies the digits - the same shortest-and-closest choice Dart
+/// makes - and only their layout is normalized here. Returns [`fmt::Error`]
+/// if the representation cannot be laid out, which cannot happen in practice.
+fn shortest_decimal(value: f64) -> Result<(String, i64), fmt::Error> {
+    let mut buffer = ryu::Buffer::new();
+    let shortest = buffer.format_finite(value);
+    let (mantissa, exponent) = match shortest.split_once('e') {
+        Some((mantissa, exponent)) => (mantissa, exponent.parse::<i64>().map_err(|_| fmt::Error)?),
+        None => (shortest, 0_i64),
+    };
+    let (int_part, frac_part) = match mantissa.split_once('.') {
+        Some((int_part, frac_part)) => (int_part, frac_part),
+        None => (mantissa, ""),
+    };
+
+    let mut digits = String::with_capacity(int_part.len().saturating_add(frac_part.len()));
+    digits.push_str(int_part);
+    digits.push_str(frac_part);
+    let int_len = i64::try_from(int_part.len()).map_err(|_| fmt::Error)?;
+    let mut n = int_len.checked_add(exponent).ok_or(fmt::Error)?;
+    let leading = digits.bytes().take_while(|byte| *byte == b'0').count();
+    digits.drain(..leading);
+    let leading = i64::try_from(leading).map_err(|_| fmt::Error)?;
+    n = n.checked_sub(leading).ok_or(fmt::Error)?;
+    digits.truncate(digits.trim_end_matches('0').len());
+    Ok((digits, n))
+}
+
+/// Appends `digits` in ECMAScript exponential notation for decimal-point
+/// position `n`; `digits` must be non-empty.
+fn write_exponential(digits: &str, n: i64, out: &mut String) -> fmt::Result {
+    use fmt::Write as _;
+
+    let mut chars = digits.chars();
+    if let Some(first) = chars.next() {
+        out.push(first);
+    }
+    let rest = chars.as_str();
+    if !rest.is_empty() {
+        out.push('.');
+        out.push_str(rest);
+    }
+    out.push('e');
+    let exponent = n.checked_sub(1).ok_or(fmt::Error)?;
+    if exponent >= 0 {
+        out.push('+');
+    }
+    write!(out, "{exponent}")
+}
+
 /// Writes a JSON-escaped string to `out`.
 fn write_escaped_str(s: &str, out: &mut String) -> fmt::Result {
     out.push('"');
@@ -1207,13 +1303,17 @@ const fn simple_json_escape(ch: char) -> Option<&'static str> {
 }
 
 /// Appends a single JSON-escaped character to `out`.
+///
+/// Only the characters JSON requires are escaped - quote, backslash, and
+/// everything below `U+0020` - matching Dart's `jsonEncode`. DEL and the C1
+/// controls are emitted verbatim.
 fn write_escaped_char(ch: char, out: &mut String) -> fmt::Result {
     use fmt::Write as _;
     if let Some(escaped) = simple_json_escape(ch) {
         out.push_str(escaped);
         return Ok(());
     }
-    if ch.is_control() {
+    if u32::from(ch) < 0x20 {
         return write!(out, "\\u{:04x}", u32::from(ch));
     }
     out.push(ch);
@@ -1588,6 +1688,27 @@ impl SerializeStructVariant for VariantStructCollector {
     }
 }
 
+/// Serializes `value` as compact canonical JSON with lexicographically sorted
+/// object keys.
+///
+/// Canonical JSON is the deterministic encoding used for hashing: object keys
+/// are sorted, floats use the shipped app's (Dart's) number format, `-0.0` is
+/// normalized to `0.0`, and no insignificant whitespace is emitted.
+///
+/// # Errors
+///
+/// Returns [`EngineError::InvalidArgument`] if `value` contains `NaN` or
+/// `±Infinity` (in `f32` or `f64`), or [`EngineError::SerializationFailed`] if
+/// `Serialize` fails.
+pub fn canonical_json<T: Serialize>(value: &T) -> Result<String, EngineError> {
+    let canonical = value.serialize(CanonicalSerializer).map_err(|e| e.0)?;
+    let mut json = String::new();
+    canonical
+        .write_json(&mut json)
+        .map_err(|e| EngineError::SerializationFailed(e.to_string()))?;
+    Ok(json)
+}
+
 /// Serializes `value` as canonical key-sorted compact JSON and returns its
 /// lowercase hex SHA-256 digest.
 ///
@@ -1597,11 +1718,7 @@ impl SerializeStructVariant for VariantStructCollector {
 /// `±Infinity` (in `f32` or `f64`), or [`EngineError::SerializationFailed`] if
 /// `Serialize` fails.
 pub fn canonical_json_sha256<T: Serialize>(value: &T) -> Result<String, EngineError> {
-    let canonical = value.serialize(CanonicalSerializer).map_err(|e| e.0)?;
-    let mut json = String::new();
-    canonical
-        .write_json(&mut json)
-        .map_err(|e| EngineError::SerializationFailed(e.to_string()))?;
+    let json = canonical_json(value)?;
     let digest = Sha256::digest(json.as_bytes());
     let mut hex = String::with_capacity(64);
     for byte in digest {

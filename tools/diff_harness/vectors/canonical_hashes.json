@@ -1,0 +1,56 @@
+{
+  "generator": "tools/diff_harness/canonical_hashes.dart",
+  "note": "Dart-reference canonical JSON SHA-256 hashes (code-point-sorted keys, compact separators, -0.0 normalized to 0.0). Regenerate with: dart run tools/diff_harness/canonical_hashes.dart --write",
+  "fixtures": [
+    {
+      "name": "negative_zero",
+      "input": "{\"value\":-0.0,\"list\":[-0.0,0.0],\"nested\":{\"z\":-0.0}}",
+      "sha256": "eabc4bf62552ec7b47bb54fa7ff3eee944833a87533a234607e5e062d73a58a4"
+    },
+    {
+      "name": "integer_valued_floats",
+      "input": "{\"one\":1.0,\"minusOne\":-1.0,\"hundred\":100.0,\"intFive\":5,\"floatFive\":5.0}",
+      "sha256": "3e5bb74df7d493fd6a5ddfd99d89420ed8dab8df15e3549b488183e3ee76314c"
+    },
+    {
+      "name": "large_exponents",
+      "input": "{\"e16\":1e16,\"e20\":1e20,\"e21\":1e21,\"e22\":1e22,\"e300\":1e300,\"max\":1.7976931348623157e308}",
+      "sha256": "e08dbb57e3c68173f61b374204c921ed0384eb5f2566ce3d80e70f15733513f2"
+    },
+    {
+      "name": "small_exponents",
+      "input": "{\"eMinus4\":1e-4,\"eMinus5\":1e-5,\"eMinus6\":1e-6,\"eMinus7\":1e-7,\"eMinus300\":1e-300,\"subnormal\":5e-324,\"normalMin\":2.2250738585072014e-308}",
+      "sha256": "fa3f802b79f2f7b08f379c029fab038b0cdc3a7db223513ae0172ee90457c4df"
+    },
+    {
+      "name": "shortest_digits",
+      "input": "{\"ties\":[1675862819481060.3,1188437963384567.3,177621045765461.63]}",
+      "sha256": "5b67bf850050bc007e322e416a80fbe9a2a9021a067fc12f40e146845d12ddfd"
+    },
+    {
+      "name": "unicode_escapes",
+      "input": "{\"text\":\"quote \\\" backslash \\\\ newline \\n tab \\t nul \\u0000 unit \\u0001 del \\u007f nel \\u0085 c1 \\u009f nbsp \\u00a0 accent é cjk 日本語 emoji 😀 separator \\u2028\"}",
+      "sha256": "575e9f1694da545d61b80c8c36b766589f8a2559e9cde675177ca9a8a365a40c"
+    },
+    {
+      "name": "sorted_keys",
+      "input": "{\"b\":1,\"a\":{\"d\":4,\"c\":3},\"C\":2,\"aa\":[{\"z\":0,\"y\":1}]}",
+      "sha256": "4fa39dcd4c071eef9fb258e667633dc2cc6a1eb69bdef739d415397d33700032"
+    },
+    {
+      "name": "mixed_nested",
+      "input": "[null,true,false,0,-1,1.5,\"s\",[],[1,[2,[3.0]]],{\"k\":{\"j\":[]}}]",
+      "sha256": "737baececad54137d4cd9d3dc1fd938e1c85c71fd318d2132ad4c0b6239348c5"
+    },
+    {
+      "name": "integer_bounds",
+      "input": "{\"min\":-9223372036854775808,\"max\":9223372036854775807}",
+      "sha256": "161a1dcda7bae00f28f0ba32675f218fd4977065d2aa0439cf451c6d066dbbfb"
+    },
+    {
+      "name": "plan_like",
+      "input": "{\"blocks\":[{\"type\":\"SEEK_LIGHT\",\"startUtcMs\":1797499800000,\"endUtcMs\":1797510600000,\"priority\":1,\"targetLuxMin\":5,\"targetLuxMax\":250,\"doseMgMin\":null,\"doseMgMax\":null}],\"checkpoints\":[{\"timestampUtcMs\":1797499800000,\"state\":{\"x\":1.035551020776484,\"xc\":-0.070050837370304,\"n\":0.653647893618379,\"s\":0.446720395615286,\"caffeineMgL\":0.0,\"melatoninH1\":0.0,\"melatoninH2\":0.0,\"melatoninH3\":0.0,\"sleepInertiaW\":0.0,\"phaseSigmaH\":1.5},\"predictedCbtminMs\":1797520000000}],\"strategy\":\"SHIFT_ADVANCE\",\"solvedDeltaPhiRad\":0.5,\"clinicalWarnings\":[\"eastward guard\"],\"requestedHorizonStartUtcMs\":null}",
+      "sha256": "775ed8eeaec4b79da38262ac44562d2b2534ed8002f5bd2b613583fdc77e1976"
+    }
+  ]
+}
