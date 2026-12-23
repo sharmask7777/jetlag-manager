@@ -12,16 +12,16 @@ path.
 
 **Authoritative status:** [`VERIFICATION.md`](VERIFICATION.md), generated from
 [`verification-ledger.toml`](verification-ledger.toml) by
-`scripts/check_verification_ledger.py`. Of the 137 shipped functions it
-classifies, 113 are `uncovered`, 16 `partial`, 6 `proven_shipped`, 2
-`proven_model` (0 `not_applicable`). An `uncovered` function has no formal
-artifact; do not read this directory as a proof of the engine.
+`scripts/check_verification_ledger.py`. Of the 144 functions it classifies, 111
+are `uncovered`, 19 `partial`, 10 `proven_shipped`, 2 `proven_model` (2
+`not_applicable`). An `uncovered` function has no formal artifact; do not read
+this directory as a proof of the engine.
 
 ## Tool boundaries
 
 | Tool | Boundary | What it checks | Artifacts |
 |---|---|---|---|
-| **Kani** (pinned 0.68.0) | Shipped discrete Rust code plus its `f64` guards (`ce-verify`, and the `ce-core` kernels it calls) | Bounded model checking of the real code: exact clamps and boundary instants, NaN/±Inf fail-closed behavior, precedence, segment split/type mapping, amplitude floor, melatonin gate | `packages/circadian_engine_rs/crates/ce-verify/src/kani_proofs.rs` (14 harnesses); mutation manifest `formal/mutants.toml` |
+| **Kani** (pinned 0.68.0) | Shipped discrete Rust code plus its `f64` guards (`ce-verify`, and the `ce-core` kernels it calls) | Bounded model checking of the real code: exact clamps and boundary instants, NaN/±Inf fail-closed behavior, precedence, segment split/type mapping, amplitude floor, melatonin gate | `packages/circadian_engine_rs/crates/ce-verify/src/kani_proofs.rs` (25 harnesses); mutation manifest `formal/mutants.toml` |
 | **Verus** (pinned in `formal/toolchain-versions.env`) | Unbounded discrete models in `ce-verify-verus`, linked to production output by generated vectors where the ledger says `vector_sync` | SMT deductive proofs over pure integer/bool models (caffeine caps in scaled nanograms). 2 of the 5 models are vector-linked, 3 are unlinked models | `packages/circadian_engine_rs/crates/ce-verify-verus/src/lib.rs`, `tests/vector_sync_test.rs` |
 | **Lean 4** (v4.14.0, Mathlib v4.14.0) | Exact-`ℝ` analytic properties of formulas transcribed from `ce-core` | Clamps/range bounds, post-peak decay bounds, RK4 stage positivity, the FR-13 6 h floor (18 theorems) - not `f64` equivalence | `formal/lean/CircadianProofs/` |
 | **dReal** (pinned Docker image) | Two nonlinear-real-arithmetic checks | The RK4 algebraic Lipschitz envelope (`L_bound <= 4.0`), and the amplitude-floor soft-barrier dominance (`1000·(0.6-r)² > π²` for `r ∈ [0, 0.45]`) | `formal/dreal/*.smt2`, `formal/dreal/run_dreal.sh` |
@@ -54,7 +54,7 @@ Boundary notes:
 | `formal/toolchain-versions.env` | Pinned Kani/Verus/dReal/Lean versions shared by scripts and CI |
 | `formal/lean/` | Lean 4 project: `lean-toolchain`, `lakefile.lean`, root `CircadianProofs.lean`, and `CircadianProofs/{Photoreceptor,MelatoninPk,SleepCaffeine,PhaseEstimator,SolarEphemeris,Constants,NonVacuity,Axioms}.lean` |
 | `formal/dreal/` | Two `.smt2` checks and the `run_dreal.sh` runner |
-| `packages/circadian_engine_rs/crates/ce-verify/src/kani_proofs.rs` | The 14 Kani harnesses |
+| `packages/circadian_engine_rs/crates/ce-verify/src/kani_proofs.rs` | The 25 Kani harnesses |
 | `packages/circadian_engine_rs/crates/ce-verify-verus/` | Standalone Verus crate: `src/lib.rs` (5 models), `tests/vector_sync_test.rs`, its own `rust-toolchain.toml` and `Cargo.lock` |
 | `tools/diff_harness/vectors/` | Generated model-sync vectors (`discrete.json`, `continuous.json`, `verus_model_sync.tsv`) |
 | `scripts/` | `check_verification_ledger.py`, `kani_mutants.py`, `gen_lean_constants.py`, `install_verus.sh` |
@@ -68,7 +68,7 @@ Run from the `lusca/` repository root unless noted.
 ```sh
 cargo install --locked kani-verifier --version 0.68.0 && cargo kani setup
 cd packages/circadian_engine_rs
-cargo kani -p ce-verify                                    # all 14 harnesses
+cargo kani -p ce-verify                                    # all 25 harnesses
 cargo kani -p ce-verify --harness proof_sleep_budget_exact # one harness
 ```
 
