@@ -117,11 +117,11 @@ pub fn sleep_budget_for_window(
 /// A sleep-cap breach found by [`sleep_cap_violation`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SleepCapViolation {
-    /// A contiguous run of sleeping slots exceeded the continuous cap.
+    /// A contiguous run of core `SLEEP` slots exceeded the continuous cap.
     Continuous {
         /// Slot index of the slot that pushed the run over the cap.
         at_index: usize,
-        /// Length of the sleeping run ending at `at_index`, in 15-minute slots.
+        /// Length of the `SLEEP` run ending at `at_index`, in 15-minute slots.
         run_slots: i32,
     },
     /// A trailing 24 h window exceeded the rolling sleep cap.
@@ -133,10 +133,10 @@ pub enum SleepCapViolation {
     },
 }
 
-/// Whether `action` counts as sleep for the continuous and rolling caps.
+/// Whether `action` is a sleeping slot (`SLEEP` or `NAP`).
 ///
-/// Both `SLEEP` and `NAP` count, so a nap adjacent to core sleep extends the
-/// same sleeping run and consumes the same rolling 24 h budget.
+/// Both count toward the rolling 24 h sleep window; only `SLEEP` extends a
+/// continuous core-sleep run (a `NAP` resets it).
 #[must_use]
 pub const fn is_sleeping_action(action: ActionType) -> bool {
     matches!(action, ActionType::Sleep | ActionType::Nap)
@@ -144,9 +144,11 @@ pub const fn is_sleeping_action(action: ActionType) -> bool {
 
 /// Returns the first sleep-cap violation in `slot_actions`, if any.
 ///
-/// Sleeping slots ([`is_sleeping_action`]) are counted in a single pass: the
-/// current contiguous run is checked against `max_continuous_slots` and the
-/// trailing [`ROLLING_SLEEP_WINDOW_SLOTS`]-slot window against
+/// In a single pass, consecutive [`ActionType::Sleep`] slots are counted as
+/// the current continuous core-sleep run and checked against
+/// `max_continuous_slots`; any other action, `NAP` included, resets that run.
+/// Sleeping slots ([`is_sleeping_action`], `SLEEP` or `NAP`) are counted in
+/// the trailing [`ROLLING_SLEEP_WINDOW_SLOTS`]-slot window and checked against
 /// `max_rolling_24h_slots`. At each slot the continuous cap is checked first.
 /// Counts saturate, so extreme inputs never overflow.
 #[must_use]
@@ -159,11 +161,13 @@ pub fn sleep_cap_violation(
     let mut run_slots: i32 = 0;
     let mut window_slots: i32 = 0;
     for (at_index, &action) in slot_actions.iter().enumerate() {
-        if is_sleeping_action(action) {
+        if action == ActionType::Sleep {
             run_slots = run_slots.saturating_add(1);
-            window_slots = window_slots.saturating_add(1);
         } else {
             run_slots = 0;
+        }
+        if is_sleeping_action(action) {
+            window_slots = window_slots.saturating_add(1);
         }
         if run_slots > max_continuous_slots {
             return Some(SleepCapViolation::Continuous {

@@ -63,7 +63,8 @@ struct SmoothCtx<'a> {
 
 /// Checks whether `actions` satisfies continuous and rolling 24h sleep caps.
 ///
-/// Sleeping slots are `SLEEP` or `NAP`, matching the validator's shared cap policy.
+/// The continuous cap counts core `SLEEP` runs; the rolling cap counts `SLEEP`
+/// or `NAP`, matching the validator's shared cap policy.
 fn sleep_caps_satisfied(actions: &[ActionType], max_cont: usize, max_roll: usize) -> bool {
     let max_continuous = i32::try_from(max_cont).unwrap_or(i32::MAX);
     let max_rolling = i32::try_from(max_roll).unwrap_or(i32::MAX);

@@ -471,8 +471,9 @@ fn any_action(index: u8) -> ActionType {
 ///
 /// Three slots never fill the 96-slot rolling window, so the trailing window at
 /// each index is trivially the prefix ending there; the independent spec sums
-/// that prefix and the current contiguous sleeping run, reporting the first
-/// breach in slot order (continuous cap first, matching the implementation).
+/// that prefix of `SLEEP|NAP` slots and the current contiguous `SLEEP` run,
+/// reporting the first breach in slot order (continuous cap first, matching the
+/// implementation).
 #[kani::proof]
 #[kani::unwind(4)]
 fn proof_sleep_cap_violation_matches_spec() {
@@ -487,17 +488,19 @@ fn proof_sleep_cap_violation_matches_spec() {
     kani::assume(i0 < 9 && i1 < 9 && i2 < 9);
     let actions = [any_action(i0), any_action(i1), any_action(i2)];
 
-    // Independent spec: prefix sum for the rolling cap, current run for the
-    // continuous cap, first breach wins.
+    // Independent spec: prefix sum of SLEEP|NAP for the rolling cap, current
+    // core SLEEP run for the continuous cap, first breach wins.
     let mut expected: Option<SleepCapViolation> = None;
     let mut run = 0_i32;
     let mut prefix = 0_i32;
     for (at_index, action) in actions.iter().enumerate() {
-        if matches!(action, ActionType::Sleep | ActionType::Nap) {
+        if matches!(action, ActionType::Sleep) {
             run = run.saturating_add(1);
-            prefix = prefix.saturating_add(1);
         } else {
             run = 0;
+        }
+        if matches!(action, ActionType::Sleep | ActionType::Nap) {
+            prefix = prefix.saturating_add(1);
         }
         if expected.is_none() {
             if run > max_continuous {

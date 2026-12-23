@@ -3,24 +3,24 @@
 use ce_core::sleep_policy::{SleepCapViolation, sleep_cap_violation};
 use ce_types::ActionType;
 
-/// Mixed trajectory used across the cap tests: `SLEEP, NAP, SLEEP, NEUTRAL` then
-/// a long `SLEEP` tail.
-fn mixed_actions() -> Vec<ActionType> {
-    let mut actions = vec![
+#[test]
+fn continuous_cap_counts_only_core_sleep() {
+    // `NAP` is not a core SLEEP run: it resets the continuous run, so
+    // SLEEP+SLEEP+NAP+SLEEP never exceeds a continuous cap of 2.
+    let actions = [
+        ActionType::Sleep,
         ActionType::Sleep,
         ActionType::Nap,
         ActionType::Sleep,
-        ActionType::Neutral,
     ];
-    actions.extend(std::iter::repeat_n(ActionType::Sleep, 100));
-    actions
+    assert_eq!(sleep_cap_violation(&actions, 2, i32::MAX), None);
 }
 
 #[test]
-fn continuous_cap_counts_sleep_and_nap_as_one_run() {
-    // `SLEEP + NAP + SLEEP` is a single run because both actions are sleeping.
+fn continuous_cap_rejects_three_core_sleep_slots() {
+    let actions = [ActionType::Sleep; 3];
     assert_eq!(
-        sleep_cap_violation(&mixed_actions(), 2, i32::MAX),
+        sleep_cap_violation(&actions, 2, i32::MAX),
         Some(SleepCapViolation::Continuous {
             at_index: 2,
             run_slots: 3,
@@ -30,23 +30,30 @@ fn continuous_cap_counts_sleep_and_nap_as_one_run() {
 
 #[test]
 fn rolling_cap_counts_sleep_and_nap_in_the_trailing_window() {
-    // The three sleeping slots before the neutral slot plus the three after it
-    // exceed a rolling cap of 6 at index 7.
+    // Seven sleeping slots (SLEEP and NAP mixed) exceed a rolling cap of 6
+    // even though no core SLEEP run is longer than one slot.
+    let actions = [
+        ActionType::Sleep,
+        ActionType::Nap,
+        ActionType::Sleep,
+        ActionType::Nap,
+        ActionType::Sleep,
+        ActionType::Nap,
+        ActionType::Sleep,
+    ];
     assert_eq!(
-        sleep_cap_violation(&mixed_actions(), i32::MAX, 6),
+        sleep_cap_violation(&actions, i32::MAX, 6),
         Some(SleepCapViolation::Rolling24h {
-            at_index: 7,
+            at_index: 6,
             window_slots: 7,
         })
     );
 }
 
 #[test]
-fn generous_caps_accept_the_trajectory() {
-    assert_eq!(
-        sleep_cap_violation(&mixed_actions(), i32::MAX, i32::MAX),
-        None
-    );
+fn generous_caps_accept_sleeping_slots() {
+    let actions = [ActionType::Sleep, ActionType::Nap, ActionType::Sleep];
+    assert_eq!(sleep_cap_violation(&actions, i32::MAX, i32::MAX), None);
 }
 
 #[test]
