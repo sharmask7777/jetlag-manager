@@ -1,6 +1,6 @@
 # Opt-in OCR sample pool (E2E_SUITE=ocr): the bundled samples run through the
 # real on-device OCR (Vision / ML Kit) and the review sheet asserts the parsed
-# route. One raster sample is iOS-only on Android - see its note below. Not
+# route. One raster sample is skipped on Android - see its note below. Not
 # tagged smoke; not part of E2E_SUITE=all.
 appId: com.jetlagmanager.jetlag_manager
 name: Ticket OCR sample pool
