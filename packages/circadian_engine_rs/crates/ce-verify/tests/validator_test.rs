@@ -16,8 +16,8 @@ use ce_types::{
     SolverInput, SolverWeights, StateCheckpoint, Strategy,
 };
 use ce_verify::{
-    CaffeineCapPolicy, caffeine_rolling_cap_exceeded, current_profile_clinical_warning_codes,
-    validate_amplitude_floor, validate_plan_result,
+    CaffeineCapPolicy, caffeine_dose_within_cap, caffeine_rolling_cap_exceeded,
+    current_profile_clinical_warning_codes, validate_amplitude_floor, validate_plan_result,
 };
 
 const SLOT_MS: i64 = 15 * 60 * 1000;
@@ -240,6 +240,77 @@ fn fail_closed_nan_inf_and_overflow_guards() {
         i64::MAX,
         400.0,
         bad_policy
+    ));
+}
+
+#[test]
+fn caffeine_dose_within_cap_matches_window() {
+    // 100 mg nine hours before a 100 mg dose is 200 mg in the 24 h window.
+    assert!(caffeine_dose_within_cap(
+        10.0,
+        &[(1.0, 100.0)],
+        100.0,
+        200.0
+    ));
+    // One milligram under the window total is a cap breach.
+    assert!(!caffeine_dose_within_cap(
+        10.0,
+        &[(1.0, 100.0)],
+        100.0,
+        199.0
+    ));
+    // The cap tolerance is `CAFFEINE_CAP_EPSILON_MG` (1e-6).
+    assert!(caffeine_dose_within_cap(10.0, &[], 200.0 + 1e-7, 200.0));
+    assert!(!caffeine_dose_within_cap(10.0, &[], 200.0 + 1e-5, 200.0));
+}
+
+#[test]
+fn caffeine_dose_within_cap_accumulates_in_window_priors() {
+    // Multiple in-window doses accumulate (pairwise checks alone would pass).
+    assert!(!caffeine_dose_within_cap(
+        10.0,
+        &[(1.0, 100.0), (5.0, 100.0)],
+        100.0,
+        200.0
+    ));
+    // A prior dose 25 h older is excluded from the window...
+    assert!(caffeine_dose_within_cap(
+        30.0,
+        &[(5.0, 150.0)],
+        100.0,
+        200.0
+    ));
+    // ...and so is one exactly 24 h older (the window is strictly under 24 h).
+    assert!(caffeine_dose_within_cap(
+        30.0,
+        &[(6.0, 150.0)],
+        100.0,
+        200.0
+    ));
+}
+
+#[test]
+fn caffeine_dose_within_cap_fails_closed() {
+    assert!(!caffeine_dose_within_cap(f64::NAN, &[], 100.0, 200.0));
+    assert!(!caffeine_dose_within_cap(10.0, &[], -1.0, 200.0));
+    assert!(!caffeine_dose_within_cap(10.0, &[], 100.0, f64::INFINITY));
+    assert!(!caffeine_dose_within_cap(
+        10.0,
+        &[(-1.0, 100.0)],
+        100.0,
+        200.0
+    ));
+    assert!(!caffeine_dose_within_cap(
+        10.0,
+        &[(1.0, f64::NAN)],
+        100.0,
+        200.0
+    ));
+    assert!(!caffeine_dose_within_cap(
+        10.0,
+        &[(1.0, 100.0)],
+        100.0,
+        f64::NAN
     ));
 }
 

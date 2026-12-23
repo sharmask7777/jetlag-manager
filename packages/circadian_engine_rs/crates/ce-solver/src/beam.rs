@@ -10,6 +10,7 @@ use ce_core::phase_estimator::estimate_tau_c;
 use ce_core::sleep_caffeine::{CaffeineDose, SleepCaffeine};
 use ce_core::sleep_policy::{ROLLING_SLEEP_WINDOW_SLOTS, sleep_cap_violation};
 use ce_types::{ActionType, ContextEnv, EngineError, EngineState, SolverInput, StateCheckpoint};
+use ce_verify::caffeine_dose_within_cap;
 
 use crate::post_pass::MelatoninDosePlacement;
 use crate::stage0::{SLOT_MS, Stage0Context};
@@ -458,12 +459,13 @@ fn update_caffeine_state(
             .is_none_or(|d| at_h - d.at_h >= CAFFEINE_MIN_SPACING_H);
     if can_dose {
         let dose_mg = (0.6 * benv.input.profile.body_weight_kg).clamp(40.0, 200.0);
-        let rolling = doses
-            .iter()
-            .filter(|d| at_h - d.at_h < DAY_H)
-            .map(|d| d.mg)
-            .sum::<f64>();
-        if rolling + dose_mg <= benv.clinical_gates.daily_caffeine_cap_mg {
+        let prior: Vec<(f64, f64)> = doses.iter().map(|d| (d.at_h, d.mg)).collect();
+        if caffeine_dose_within_cap(
+            at_h,
+            &prior,
+            dose_mg,
+            benv.clinical_gates.daily_caffeine_cap_mg,
+        ) {
             doses.push(CaffeineDose { at_h, mg: dose_mg });
         }
     }

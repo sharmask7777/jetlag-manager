@@ -40,6 +40,8 @@ const AMPLITUDE_FLOOR: f64 = 0.45;
 const AMPLITUDE_FLOOR_SQ: f64 = AMPLITUDE_FLOOR * AMPLITUDE_FLOOR;
 /// Tolerance for floating-point caffeine cap comparisons (mg).
 const CAFFEINE_CAP_EPSILON_MG: f64 = 1e-6;
+/// Hours in one rolling caffeine cap window.
+const DAY_H: f64 = 24.0;
 /// Maximum permitted shift rate in hours per day.
 const MAX_SHIFT_RATE_H_PER_DAY: f64 = 1.5;
 
@@ -280,6 +282,59 @@ pub fn rolling_two_doses_exceed_cap_core(
         later_dose
     };
     !total.is_finite() || total > cap_mg + 1e-9
+}
+
+/// Returns `true` iff a `dose_mg` dose taken at `at_h` keeps the rolling
+/// 24-hour caffeine total within `cap_mg`.
+///
+/// `prior` holds `(at_h, mg)` pairs of earlier doses; only those strictly less
+/// than 24 h before `at_h` count toward the window, and the window total
+/// including `dose_mg` must be `<= cap_mg + CAFFEINE_CAP_EPSILON_MG`.
+///
+/// Fails closed returning `false` on any non-finite or negative time, dose, or
+/// cap. Each in-window prior dose is checked with
+/// [`rolling_two_doses_exceed_cap_core`] against the running window total, so
+/// the solver shares the validator's proven pairwise rule.
+#[must_use]
+pub fn caffeine_dose_within_cap(
+    at_h: f64,
+    prior: &[(f64, f64)],
+    dose_mg: f64,
+    cap_mg: f64,
+) -> bool {
+    if !at_h.is_finite()
+        || at_h < 0.0
+        || !dose_mg.is_finite()
+        || dose_mg < 0.0
+        || !cap_mg.is_finite()
+        || cap_mg < 0.0
+    {
+        return false;
+    }
+    let mut window_total_mg = dose_mg;
+    for &(prior_h, prior_mg) in prior {
+        if !prior_h.is_finite() || prior_h < 0.0 || !prior_mg.is_finite() || prior_mg < 0.0 {
+            return false;
+        }
+        if at_h - prior_h >= DAY_H {
+            continue;
+        }
+        // The prior is in the window by the check above, so the proven pairwise
+        // rule can compare the running total against it at one shared instant.
+        // The cap carries the documented epsilon, so this early exit is never
+        // stricter than the exact window-total check below.
+        if rolling_two_doses_exceed_cap_core(
+            0,
+            window_total_mg,
+            0,
+            prior_mg,
+            cap_mg + CAFFEINE_CAP_EPSILON_MG,
+        ) {
+            return false;
+        }
+        window_total_mg += prior_mg;
+    }
+    window_total_mg.is_finite() && window_total_mg <= cap_mg + CAFFEINE_CAP_EPSILON_MG
 }
 
 /// boundary expiration. Fails closed returning `true` on any non-finite or negative

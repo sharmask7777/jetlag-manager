@@ -12,6 +12,7 @@
 //! | `proof_context_mask_precedence_order_independent` | 4 | `classify_flight_context`: three `legs.iter().any(..)` scans over 2 legs |
 //! | `proof_context_mask_precedence_overlapping` | 4 | `classify_flight_context`: three `legs.iter().any(..)` scans over 2 legs |
 //! | `proof_sleep_cap_violation_matches_spec` | 4 | independent spec over 3 symbolic actions |
+//! | `proof_caffeine_dose_within_cap` | 2 | `caffeine_dose_within_cap`: one-prior scan |
 
 use ce_core::clinical_gates::{ClinicalGateResult, evaluate_clinical_gates_core};
 use ce_core::context_mask::classify_flight_context;
@@ -27,8 +28,8 @@ use ce_types::{
 };
 
 use crate::{
-    CaffeineCapPolicy, DAY_MS, caffeine_rolling_cap_exceeded, rolling_two_doses_exceed_cap_core,
-    validate_amplitude_floor, validate_melatonin_gate,
+    CaffeineCapPolicy, DAY_MS, caffeine_dose_within_cap, caffeine_rolling_cap_exceeded,
+    rolling_two_doses_exceed_cap_core, validate_amplitude_floor, validate_melatonin_gate,
 };
 
 /// Pins the exact sleep-budget derivation and validity contract:
@@ -464,6 +465,43 @@ fn any_action(index: u8) -> ActionType {
         7 => ActionType::PeakFatigue,
         _ => ActionType::Neutral,
     }
+}
+
+/// Pins [`caffeine_dose_within_cap`] to an independent two-element window spec
+/// and proves it is monotone in `cap_mg`.
+///
+/// The spec counts the prior dose iff it is strictly under 24 h old, and allows
+/// the window total up to `cap + 1e-6` (the documented epsilon).
+#[kani::proof]
+#[kani::unwind(2)]
+fn proof_caffeine_dose_within_cap() {
+    let at_h: f64 = kani::any();
+    let prior_h: f64 = kani::any();
+    let dose_mg: f64 = kani::any();
+    let prior_mg: f64 = kani::any();
+    let cap_mg: f64 = kani::any();
+    let cap_hi_mg: f64 = kani::any();
+    kani::assume(at_h.is_finite() && at_h >= 0.0 && at_h <= 48.0);
+    kani::assume(prior_h.is_finite() && prior_h >= 0.0 && prior_h <= 48.0);
+    kani::assume(dose_mg.is_finite() && dose_mg >= 0.0 && dose_mg <= 400.0);
+    kani::assume(prior_mg.is_finite() && prior_mg >= 0.0 && prior_mg <= 400.0);
+    kani::assume(cap_mg.is_finite() && cap_mg >= 0.0 && cap_mg <= 600.0);
+    kani::assume(cap_hi_mg.is_finite() && cap_hi_mg >= 0.0 && cap_hi_mg <= 600.0);
+
+    let prior = [(prior_h, prior_mg)];
+    let within = caffeine_dose_within_cap(at_h, &prior, dose_mg, cap_mg);
+    let window_total = if at_h - prior_h < 24.0 {
+        dose_mg + prior_mg
+    } else {
+        dose_mg
+    };
+    assert_eq!(within, window_total <= cap_mg + 1e-6);
+
+    if cap_mg <= cap_hi_mg {
+        assert!(!within || caffeine_dose_within_cap(at_h, &prior, dose_mg, cap_hi_mg));
+    }
+    kani::cover!(within);
+    kani::cover!(!within);
 }
 
 /// Pins [`sleep_cap_violation`] to an independent window-sum spec over three
