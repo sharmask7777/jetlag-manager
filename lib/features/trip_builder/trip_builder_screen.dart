@@ -420,8 +420,9 @@ class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
       try {
         return await ref.read(ticketOcrServiceProvider).recognizeFile(file.path);
       } finally {
-        if (file.existsSync()) {
-          file.deleteSync();
+        final dir = file.parent;
+        if (dir.existsSync()) {
+          dir.deleteSync(recursive: true);
         }
       }
     });
@@ -745,7 +746,7 @@ class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
                 key: const ValueKey('ocr_samples_menu'),
                 tooltip: 'OCR samples',
                 icon: const Icon(Icons.science_outlined),
-                onPressed: () => unawaited(_openOcrSamples()),
+                onPressed: _scanning ? null : () => unawaited(_openOcrSamples()),
               ),
             ),
         ],

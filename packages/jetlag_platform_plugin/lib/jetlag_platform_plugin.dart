@@ -28,6 +28,8 @@ const String jetlagNotificationSettingsChannel = 'jetlag_manager/notification_se
 /// `{status: ok, text: String, lines: List<String>}` | `{status: cancelled}`
 /// | `{status: denied}` | `{status: unavailable, reason: String}`;
 /// `recognizeFile` with `{path: String}` → the same payload.
+/// `denied` is camera-only: `captureAndScanText` can return it when camera
+/// permission is refused; `pickAndScanFile` and `recognizeFile` cannot.
 const String jetlagTicketOcrChannel = 'jetlag_manager/ticket_ocr';
 
 /// Method name of the monotonic-clock read.

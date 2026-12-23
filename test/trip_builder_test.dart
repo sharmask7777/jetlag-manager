@@ -758,12 +758,34 @@ void main() {
       await pumpApp(tester, extraOverrides: scanOverrides(ocr));
 
       await tapId(tester, 'trip_upload_ticket');
+      expect(ocr.uploadCallCount, 1);
 
       final button = tester.widget<FilledButton>(
         find.descendant(of: byId('trip_upload_ticket'), matching: find.byType(FilledButton)),
       );
       expect(button.onPressed, isNotNull);
       expect(byId('trip_save_error'), findsOneWidget);
+      expect(
+        saveErrorText(tester),
+        'Ticket scanning failed. Please try again or add the leg manually.',
+      );
+    });
+
+    testWidgets('upload button is disabled while the leg form is open', (tester) async {
+      final ocr = FakeTicketOcrService();
+      await pumpApp(tester, extraOverrides: scanOverrides(ocr));
+      await tapId(tester, 'trip_add_leg');
+
+      final disabled = tester.widget<FilledButton>(
+        find.descendant(of: byId('trip_upload_ticket'), matching: find.byType(FilledButton)),
+      );
+      expect(disabled.onPressed, isNull);
+
+      await tapId(tester, 'leg_cancel');
+      final enabled = tester.widget<FilledButton>(
+        find.descendant(of: byId('trip_upload_ticket'), matching: find.byType(FilledButton)),
+      );
+      expect(enabled.onPressed, isNotNull);
     });
 
     testWidgets('debug sample menu runs a bundled sample through recognizeFile', (tester) async {
@@ -776,9 +798,39 @@ void main() {
       await tapId(tester, 'ocr_sample_multi_leg_pdf');
 
       expect(ocr.fileCallCount, 1);
-      expect(ocr.lastFilePath, endsWith('.pdf'));
+      expect(ocr.lastFilePath, endsWith('/multi_leg.pdf'));
       expect(byId('scan_review_leg_0'), findsOneWidget);
       expect(File(ocr.lastFilePath!).existsSync(), isFalse);
+      expect(Directory(File(ocr.lastFilePath!).parent.path).existsSync(), isFalse);
+    });
+
+    testWidgets('debug sample menu error clears scanning and deletes the temp file', (
+      tester,
+    ) async {
+      final ocr = FakeTicketOcrService(error: StateError('ocr boom'));
+      await pumpApp(tester, extraOverrides: scanOverrides(ocr));
+
+      await tapId(tester, 'ocr_samples_menu');
+      await tapId(tester, 'ocr_sample_multi_leg_pdf');
+
+      expect(ocr.fileCallCount, 1);
+      final path = ocr.lastFilePath!;
+      expect(path, endsWith('/multi_leg.pdf'));
+      expect(File(path).existsSync(), isFalse);
+      expect(Directory(File(path).parent.path).existsSync(), isFalse);
+      expect(byId('trip_save_error'), findsOneWidget);
+      expect(
+        saveErrorText(tester),
+        'Ticket scanning failed. Please try again or add the leg manually.',
+      );
+      final scanButton = tester.widget<FilledButton>(
+        find.descendant(of: byId('trip_scan_ticket'), matching: find.byType(FilledButton)),
+      );
+      expect(scanButton.onPressed, isNotNull);
+      final menuButton = tester.widget<IconButton>(
+        find.descendant(of: byId('ocr_samples_menu'), matching: find.byType(IconButton)),
+      );
+      expect(menuButton.onPressed, isNotNull);
     });
   });
 

@@ -35,15 +35,26 @@ Future<List<OcrSample>> loadOcrSamples({AssetBundle? bundle}) async {
     throw const FormatException('OCR sample manifest is missing its samples list');
   }
   return [
-    for (final entry in entries)
-      if (entry is Map<Object?, Object?>)
-        OcrSample(file: entry['file']! as String, mime: entry['mime']! as String),
+    for (var index = 0; index < entries.length; index++) _parseOcrSample(entries[index], index),
   ];
+}
+
+OcrSample _parseOcrSample(Object? entry, int index) {
+  if (entry is! Map<Object?, Object?>) {
+    throw FormatException('OCR sample manifest entry $index is not a JSON object');
+  }
+  final file = entry['file'];
+  final mime = entry['mime'];
+  if (file is! String || file.isEmpty || mime is! String || mime.isEmpty) {
+    throw FormatException('OCR sample manifest entry $index needs non-empty string file and mime');
+  }
+  return OcrSample(file: file, mime: mime);
 }
 
 /// Writes the bundled bytes for [sample] to a real temp file (inside a fresh
 /// directory under [Directory.systemTemp], or [directory] when given) so
-/// native OCR can read it as a file path. The caller owns deleting the file.
+/// native OCR can read it as a file path. The caller owns deleting the file
+/// (and the fresh directory when [directory] is omitted).
 Future<File> materializeOcrSample(
   OcrSample sample, {
   AssetBundle? bundle,

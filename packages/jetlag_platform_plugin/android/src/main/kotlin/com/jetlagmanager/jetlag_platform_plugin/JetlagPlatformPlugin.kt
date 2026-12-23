@@ -293,8 +293,10 @@ private class NotificationSettingsHandler(context: Context, binaryMessenger: Bin
  * Picked files are read in place (never copied or persisted). All paths run
  * on-device ML Kit text recognition and return
  * `{status: ok, text, lines}` / `{status: cancelled}` / `{status: denied}` /
- * `{status: unavailable, reason}`. Photos are never added to the gallery or
- * persisted beyond the temp cache file.
+ * `{status: unavailable, reason}`. `denied` is camera-only:
+ * `captureAndScanText` can return it when camera permission is refused;
+ * `pickAndScanFile` and `recognizeFile` cannot. Photos are never added to the
+ * gallery or persisted beyond the temp cache file.
  */
 private class TicketOcrHandler(
     context: Context,

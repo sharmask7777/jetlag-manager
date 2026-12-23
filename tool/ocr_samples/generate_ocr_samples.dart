@@ -1,6 +1,12 @@
 // Generates the PDF samples declared in assets/ocr_samples/manifest.json with a
-// tiny pure-Dart PDF writer. Image samples are rasterized from their PDF source
-// with macOS `sips` and committed, so this CLI skips them.
+// tiny pure-Dart PDF writer. Image samples are committed and skipped here:
+// single_leg.png was rasterized from single_leg.pdf with macOS `qlmanage`
+// (`qlmanage -t -s 2000`; `sips` produced a transparent/black PNG), and
+// multi_leg.jpg was rasterized from multi_leg.pdf with
+// `sips -s format jpeg -Z 2000` (JPEG has no alpha, so sips renders it opaque).
+// Manifest `pages` hold the ideal OCR text with `→`, while the generated PDFs
+// contain `->` because Helvetica/WinAnsi has no arrow glyph (the parser accepts
+// both, and the review sheet displays `→` from the parsed IATA codes).
 //
 // Usage: dart run tool/ocr_samples/generate_ocr_samples.dart
 import 'dart:convert';

@@ -377,6 +377,7 @@ private final class TicketOcrCoordinator: NSObject, UIImagePickerControllerDeleg
   var documentPicker: UIDocumentPickerViewController?
   private var pickedURL: URL?
   private var pickedScopedAccess = false
+  private var documentPickerDismissed = false
 
   /// Accessed on the main thread only.
   var isFinished: Bool { _finished }
@@ -405,12 +406,7 @@ private final class TicketOcrCoordinator: NSObject, UIImagePickerControllerDeleg
       picker.dismiss(animated: true)
     }
     picker = nil
-    if let documentPicker = documentPicker,
-      documentPicker.presentingViewController != nil,
-      !documentPicker.isBeingDismissed
-    {
-      documentPicker.dismiss(animated: true)
-    }
+    dismissDocumentPicker()
     documentPicker = nil
     JetlagPlatformPlugin.releaseTicketOcr(self)
     result(value)
@@ -456,7 +452,7 @@ private final class TicketOcrCoordinator: NSObject, UIImagePickerControllerDeleg
     _ controller: UIDocumentPickerViewController,
     didPickDocumentsAt urls: [URL]
   ) {
-    controller.dismiss(animated: true)
+    dismissDocumentPicker()
     guard let url = urls.first else {
       finish(["status": "unavailable", "reason": "No file was selected"])
       return
@@ -464,6 +460,20 @@ private final class TicketOcrCoordinator: NSObject, UIImagePickerControllerDeleg
     pickedURL = url
     pickedScopedAccess = url.startAccessingSecurityScopedResource()
     recognizeFile(at: url)
+  }
+
+  /// Dismisses the document picker at most once. `didPickDocumentsAt` closes it
+  /// before OCR starts, so `complete()` must not dismiss it again when a fast
+  /// failure lands while the first dismissal is still in flight.
+  private func dismissDocumentPicker() {
+    guard !documentPickerDismissed else { return }
+    documentPickerDismissed = true
+    if let documentPicker = documentPicker,
+      documentPicker.presentingViewController != nil,
+      !documentPicker.isBeingDismissed
+    {
+      documentPicker.dismiss(animated: true)
+    }
   }
 
   private func recognizeText(cgImage: CGImage, orientation: UIImage.Orientation) {
@@ -547,32 +557,47 @@ private final class TicketOcrCoordinator: NSObject, UIImagePickerControllerDeleg
     var lines: [String] = []
     var totalChars = 0
     for index in 0..<pagesToScan {
-      guard let page = document.page(at: index) else {
+      let outcome = autoreleasepool { () -> PageOutcome in
+        guard let page = document.page(at: index) else {
+          finish([
+            "status": "unavailable",
+            "reason": "Could not read page \(index + 1) of the PDF",
+          ])
+          return .failed
+        }
+        guard let cgImage = Self.renderPDFPage(page) else {
+          finish([
+            "status": "unavailable",
+            "reason": "Could not render page \(index + 1) of the PDF",
+          ])
+          return .failed
+        }
+        let pageLines: [String]
+        do {
+          // Rendered pages are upright, so no orientation correction is needed.
+          pageLines = try Self.recognizeLines(cgImage: cgImage, orientation: .up)
+        } catch {
+          let reason =
+            "Text recognition failed on page \(index + 1): \(error.localizedDescription)"
+          finish(["status": "unavailable", "reason": reason])
+          return .failed
+        }
+        Self.appendCappedLines(pageLines, to: &lines, totalChars: &totalChars)
+        return totalChars >= Self.maxCombinedTextLength ? .stop : .next
+      }
+      switch outcome {
+      case .next:
+        continue
+      case .stop:
         finish([
-          "status": "unavailable",
-          "reason": "Could not read page \(index + 1) of the PDF",
+          "status": "ok",
+          "text": lines.joined(separator: "\n"),
+          "lines": lines,
         ])
         return
-      }
-      guard let cgImage = Self.renderPDFPage(page) else {
-        finish([
-          "status": "unavailable",
-          "reason": "Could not render page \(index + 1) of the PDF",
-        ])
+      case .failed:
         return
       }
-      let pageLines: [String]
-      do {
-        // Rendered pages are upright, so no orientation correction is needed.
-        pageLines = try Self.recognizeLines(cgImage: cgImage, orientation: .up)
-      } catch {
-        let reason =
-          "Text recognition failed on page \(index + 1): \(error.localizedDescription)"
-        finish(["status": "unavailable", "reason": reason])
-        return
-      }
-      Self.appendCappedLines(pageLines, to: &lines, totalChars: &totalChars)
-      if totalChars >= Self.maxCombinedTextLength { break }
     }
     finish([
       "status": "ok",
@@ -620,17 +645,29 @@ private final class TicketOcrCoordinator: NSObject, UIImagePickerControllerDeleg
     return sorted.compactMap { $0.topCandidates(1).first?.string }
   }
 
+  private enum PageOutcome {
+    case next
+    case stop
+    case failed
+  }
+
   /// Renders one PDF page on white at <= maxPDFPixelSide on its longest side,
-  /// never scaling up by more than maxPDFScale.
+  /// never scaling up by more than maxPDFScale, honoring `/Rotate` pages.
   private static func renderPDFPage(_ page: PDFPage) -> CGImage? {
     let bounds = page.bounds(for: .mediaBox)
-    let maxSide = max(bounds.width, bounds.height)
-    guard bounds.width > 0, bounds.height > 0, maxSide > 0 else { return nil }
+    // /Rotate 90 and 270 swap the displayed width and height. PDFPage.draw
+    // already applies the rotation itself, so only the target size changes.
+    let rotation = ((page.rotation % 360) + 360) % 360
+    let swapsAxes = rotation == 90 || rotation == 270
+    let width = swapsAxes ? bounds.height : bounds.width
+    let height = swapsAxes ? bounds.width : bounds.height
+    let maxSide = max(width, height)
+    guard width > 0, height > 0, maxSide > 0 else { return nil }
     let scale = min(maxPDFScale, maxPDFPixelSide / maxSide)
     let pixelWidth = min(
-      Int(maxPDFPixelSide), max(1, Int((bounds.width * scale).rounded(.up))))
+      Int(maxPDFPixelSide), max(1, Int((width * scale).rounded(.up))))
     let pixelHeight = min(
-      Int(maxPDFPixelSide), max(1, Int((bounds.height * scale).rounded(.up))))
+      Int(maxPDFPixelSide), max(1, Int((height * scale).rounded(.up))))
     let format = UIGraphicsImageRendererFormat()
     format.scale = 1
     format.opaque = true

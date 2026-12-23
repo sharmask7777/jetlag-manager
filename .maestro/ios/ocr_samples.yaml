@@ -26,6 +26,12 @@ name: Ticket OCR sample pool (iOS)
       SAMPLE: single_leg_pdf
       ROUTE: "DEL → SFO"
 - runFlow:
+    file: ../subflows/ocr_sample_two_legs.yaml
+    env:
+      SAMPLE: multi_leg_pdf
+      ROUTE_1: "BLR → LHR"
+      ROUTE_2: "LHR → JFK"
+- runFlow:
     file: ../subflows/ocr_sample_legs.yaml
     env:
       SAMPLE: multi_page_pdf
@@ -35,6 +41,12 @@ name: Ticket OCR sample pool (iOS)
     env:
       SAMPLE: single_leg_png
       ROUTE: "DEL → SFO"
+- runFlow:
+    file: ../subflows/ocr_sample_two_legs.yaml
+    env:
+      SAMPLE: multi_leg_jpg
+      ROUTE_1: "BLR → LHR"
+      ROUTE_2: "LHR → JFK"
 # Noise-only sample: OCR succeeds but no leg parses -> empty state.
 - tapOn:
     id: "ocr_samples_menu"

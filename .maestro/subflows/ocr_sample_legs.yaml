@@ -1,5 +1,6 @@
 # Drives one bundled OCR sample through the real native OCR path and checks the
 # review sheet. Params: SAMPLE (id suffix), ROUTE (expected route text).
+# appId is ignored under runFlow: the parent flow's appId applies.
 appId: com.jetlagmanager.jetlag_manager
 ---
 - tapOn:
