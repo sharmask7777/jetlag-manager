@@ -284,3 +284,117 @@ fn single_compatible_evaluation(
         anchor_misalignment_total: if is_shift { None } else { Some(cost) },
     }
 }
+
+#[cfg(test)]
+mod tests {
+    //! Unit tests for re-certification after relabelling.
+
+    #![allow(clippy::expect_used)]
+
+    use std::collections::BTreeMap;
+
+    use ce_types::{
+        AirportLocation, FlightLegUtc, ProfileSnapshot, ProfileSnapshotInput, SolverWeights,
+    };
+
+    use super::*;
+
+    /// Base timestamp: 2026-06-01T00:00:00Z in epoch ms.
+    const BASE_MS: i64 = 1_780_272_000_000;
+    /// One hour in ms.
+    const HOUR_MS: i64 = 3_600_000;
+    /// One day in ms.
+    const DAY_MS: i64 = 24 * HOUR_MS;
+
+    /// Round trip LHR -> JFK -> LHR with a non-zero destination delta.
+    fn round_trip_input() -> SolverInput {
+        let mut airports = BTreeMap::new();
+        airports.insert(
+            "LHR".to_owned(),
+            AirportLocation {
+                lat: 51.47,
+                lon: -0.4543,
+                elevation_m: Some(25.0),
+            },
+        );
+        airports.insert(
+            "JFK".to_owned(),
+            AirportLocation {
+                lat: 40.6413,
+                lon: -73.7781,
+                elevation_m: Some(4.0),
+            },
+        );
+        SolverInput {
+            profile: ProfileSnapshot::new(ProfileSnapshotInput::default()).expect("valid profile"),
+            legs: vec![
+                FlightLegUtc {
+                    origin_iata: "LHR".to_owned(),
+                    dest_iata: "JFK".to_owned(),
+                    dep_utc_ms: BASE_MS + 3 * DAY_MS + 10 * HOUR_MS,
+                    arr_utc_ms: BASE_MS + 3 * DAY_MS + 18 * HOUR_MS,
+                    dep_tz_offset_min: 60,
+                    arr_tz_offset_min: -240,
+                    tzdata_version: "2026a".to_owned(),
+                },
+                FlightLegUtc {
+                    origin_iata: "JFK".to_owned(),
+                    dest_iata: "LHR".to_owned(),
+                    dep_utc_ms: BASE_MS + 5 * DAY_MS + 10 * HOUR_MS,
+                    arr_utc_ms: BASE_MS + 5 * DAY_MS + 17 * HOUR_MS,
+                    dep_tz_offset_min: -240,
+                    arr_tz_offset_min: 60,
+                    tzdata_version: "2026a".to_owned(),
+                },
+            ],
+            now_utc_ms: BASE_MS,
+            replan_from_now: false,
+            airport_locations: airports,
+            weights: SolverWeights::default(),
+            pre_travel_days: 1,
+            prior_plan: None,
+            target_mode: SolverTargetMode::FinalDestination,
+            quick_turnaround_override: QuickTurnaroundOverride::Auto,
+            compliance_confirmed: false,
+        }
+    }
+
+    /// A plan relabelled for a different mode than the one it was solved under
+    /// must be rejected, not silently shipped.
+    #[test]
+    fn relabel_recertified_rejects_a_mode_mismatch() {
+        let input = round_trip_input();
+        let anchor = HierarchicalCircadianSolver
+            .solve(&input, Some(SolverTargetMode::HomeAnchor), false)
+            .expect("anchor solve succeeds");
+        assert!(
+            relabel_recertified(
+                anchor,
+                Strategy::QuickTurnaroundAnchor,
+                &input,
+                SolverTargetMode::ShiftExcursion,
+            )
+            .is_err(),
+            "a HomeAnchor plan must not re-certify as a ShiftExcursion plan"
+        );
+    }
+
+    /// Re-certification under the original mode accepts the plan and returns the
+    /// relabelled strategy.
+    #[test]
+    fn relabel_recertified_returns_the_new_strategy_when_the_mode_matches() {
+        let input = round_trip_input();
+        let shift = HierarchicalCircadianSolver
+            .solve(&input, Some(SolverTargetMode::ShiftExcursion), false)
+            .expect("shift solve succeeds");
+        assert_eq!(shift.as_plan().strategy, Strategy::ShiftDelay);
+        let recertified = relabel_recertified(
+            shift,
+            Strategy::ShiftAdvance,
+            &input,
+            SolverTargetMode::ShiftExcursion,
+        )
+        .expect("matching mode re-certifies");
+        assert_eq!(recertified.as_plan().strategy, Strategy::ShiftAdvance);
+    }
+}
