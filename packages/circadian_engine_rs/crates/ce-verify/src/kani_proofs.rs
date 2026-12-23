@@ -4,7 +4,7 @@
 //!
 //! Every harness that reaches a loop carries an explicit `#[kani::unwind(N)]`.
 //! Harnesses calling loop-free shipped code (sleep budget, clinical gates,
-//! amplitude floor, melatonin gate) need no bound.
+//! amplitude floor, melatonin gate, target-shift trajectory) need no bound.
 //!
 //! | Harness | Bound | Loops covered |
 //! | --- | --- | --- |
@@ -13,23 +13,34 @@
 //! | `proof_context_mask_precedence_overlapping` | 4 | `classify_flight_context`: three `legs.iter().any(..)` scans over 2 legs |
 //! | `proof_sleep_cap_violation_matches_spec` | 4 | independent spec over 3 symbolic actions |
 //! | `proof_caffeine_dose_within_cap` | 2 | `caffeine_dose_within_cap`: one-prior scan |
+//! | `proof_nap_tiers` | 3 | `validate_nap_tiers`: 2-block scan; `is_nap_duration`: 2-tier scan |
+//! | `proof_checkpoint_amplitude` | 2 | `validate_checkpoints`: one-checkpoint scan |
+//! | `proof_advance_zone_boundary` | 2 | `has_checkpoint_in_advance_zone`: one-checkpoint scan |
+//!
+//! `proof_target_delta_bounded` needs no bound. It proves the trajectory bound,
+//! the flat pre-shift start and the exact post-ramp value for one representative
+//! shift per sign, and monotonicity against concrete later anchors - a property
+//! relating two symbolic instants is not tractable under Kani 0.68.
 
 use ce_core::clinical_gates::{ClinicalGateResult, evaluate_clinical_gates_core};
 use ce_core::context_mask::classify_flight_context;
 use ce_core::sleep_policy::{
-    SleepCapViolation, habitual_sleep_duration_min, is_valid_sleep_window, sleep_budget_for_window,
-    sleep_cap_violation,
+    SleepCapViolation, habitual_sleep_duration_min, is_sleeping_action, is_valid_sleep_window,
+    sleep_budget_for_window, sleep_cap_violation,
 };
 use ce_core::trip_segments::{
     SegmentType, segment_type_for_core, should_split_segment_at_layover_core,
 };
 use ce_types::{
-    ActionBlock, ActionType, CaffeineMetabolism, ClinicalScreen, ContextEnv, FlightLegUtc,
+    ActionBlock, ActionType, CaffeineMetabolism, ClinicalScreen, ContextEnv, EngineState,
+    FlightLegUtc, NapTier, SolverTargetMode, StateCheckpoint,
 };
 
 use crate::{
-    CaffeineCapPolicy, DAY_MS, caffeine_dose_within_cap, caffeine_rolling_cap_exceeded,
-    rolling_two_doses_exceed_cap_core, validate_amplitude_floor, validate_melatonin_gate,
+    CaffeineCapPolicy, DAY_MS, SLOT_MS, TargetSpec, caffeine_dose_within_cap,
+    caffeine_rolling_cap_exceeded, has_checkpoint_in_advance_zone,
+    rolling_two_doses_exceed_cap_core, target_delta_at, validate_amplitude_floor,
+    validate_checkpoints, validate_melatonin_gate, validate_nap_tiers,
 };
 
 /// Pins the exact sleep-budget derivation and validity contract:
@@ -511,7 +522,9 @@ fn proof_caffeine_dose_within_cap() {
 /// each index is trivially the prefix ending there; the independent spec sums
 /// that prefix of `SLEEP|NAP` slots and the current contiguous `SLEEP` run,
 /// reporting the first breach in slot order (continuous cap first, matching the
-/// implementation).
+/// implementation). The same symbolic actions then isolate each dimension with
+/// a generous opposite cap, proving the continuous-run and rolling-window
+/// contracts separately.
 #[kani::proof]
 #[kani::unwind(4)]
 fn proof_sleep_cap_violation_matches_spec() {
@@ -525,6 +538,15 @@ fn proof_sleep_cap_violation_matches_spec() {
     let i2: u8 = kani::any();
     kani::assume(i0 < 9 && i1 < 9 && i2 < 9);
     let actions = [any_action(i0), any_action(i1), any_action(i2)];
+
+    // The predicate itself is exactly SLEEP|NAP: each symbolic index spans
+    // all nine variants, so three of them cover the whole enum.
+    for action in actions {
+        assert_eq!(
+            is_sleeping_action(action),
+            matches!(action, ActionType::Sleep | ActionType::Nap)
+        );
+    }
 
     // Independent spec: prefix sum of SLEEP|NAP for the rolling cap, current
     // core SLEEP run for the continuous cap, first breach wins.
@@ -562,4 +584,231 @@ fn proof_sleep_cap_violation_matches_spec() {
     kani::cover!(actual.is_none());
     kani::cover!(matches!(actual, Some(SleepCapViolation::Continuous { .. })));
     kani::cover!(matches!(actual, Some(SleepCapViolation::Rolling24h { .. })));
+
+    // Continuous dimension alone: a generous rolling cap isolates the core
+    // `SLEEP` run rule (the contract of the former `validate_continuous_sleep_cap`).
+    let continuous_only = sleep_cap_violation(&actions, max_continuous, i32::MAX);
+    let mut expected_continuous: Option<SleepCapViolation> = None;
+    let mut isolated_run = 0_i32;
+    for (at_index, action) in actions.iter().enumerate() {
+        if matches!(action, ActionType::Sleep) {
+            isolated_run += 1;
+        } else {
+            isolated_run = 0;
+        }
+        if isolated_run > max_continuous {
+            expected_continuous = Some(SleepCapViolation::Continuous {
+                at_index,
+                run_slots: isolated_run,
+            });
+            break;
+        }
+    }
+    assert_eq!(continuous_only, expected_continuous);
+
+    // Rolling dimension alone: a generous continuous cap isolates the 24 h
+    // window rule (the contract of the former `validate_rolling_sleep_cap`).
+    let rolling_only = sleep_cap_violation(&actions, i32::MAX, max_rolling);
+    let mut expected_rolling: Option<SleepCapViolation> = None;
+    let mut isolated_window = 0_i32;
+    for (at_index, action) in actions.iter().enumerate() {
+        if matches!(action, ActionType::Sleep | ActionType::Nap) {
+            isolated_window += 1;
+        }
+        if isolated_window > max_rolling {
+            expected_rolling = Some(SleepCapViolation::Rolling24h {
+                at_index,
+                window_slots: isolated_window,
+            });
+            break;
+        }
+    }
+    assert_eq!(rolling_only, expected_rolling);
+}
+
+/// Builds a checkpoint at `timestamp_utc_ms` with oscillator state `(x, xc)` and
+/// otherwise default fields.
+fn checkpoint_at(timestamp_utc_ms: i64, x: f64, xc: f64) -> StateCheckpoint {
+    StateCheckpoint {
+        timestamp_utc_ms,
+        state: EngineState {
+            x,
+            xc,
+            ..EngineState::default()
+        },
+        predicted_cbtmin_ms: 0,
+    }
+}
+
+/// Pins nap tiers to the single duration source: a nap block is accepted iff its
+/// duration is exactly 2 or 6 slots (the [`NapTier::duration_slots`] values), and
+/// back-to-back naps are rejected.
+#[kani::proof]
+#[kani::unwind(3)]
+fn proof_nap_tiers() {
+    let slots: i64 = kani::any();
+    kani::assume((0..=8).contains(&slots));
+    let dur_ms = slots * SLOT_MS;
+    let nap = ActionBlock::new(
+        0,
+        dur_ms,
+        ActionType::Nap,
+        ContextEnv::GroundDay,
+        "nap".to_owned(),
+    )
+    .expect("end >= start");
+    // Independent spec: the only nap durations are the 30 and 90 minute tiers.
+    let expected_ok = matches!(slots, 2 | 6);
+    assert_eq!(validate_nap_tiers(&[&nap]).is_ok(), expected_ok);
+    // The tier table itself is authoritative.
+    assert_eq!(NapTier::Power15Min.duration_slots(), 2);
+    assert_eq!(NapTier::Recovery75Min.duration_slots(), 6);
+    // Two adjacent naps are rejected even when both durations are valid.
+    let second = ActionBlock::new(
+        dur_ms,
+        dur_ms.saturating_mul(2),
+        ActionType::Nap,
+        ContextEnv::GroundDay,
+        "nap".to_owned(),
+    )
+    .expect("end >= start");
+    if expected_ok {
+        assert!(validate_nap_tiers(&[&nap, &second]).is_err());
+    }
+    kani::cover!(expected_ok);
+    kani::cover!(!expected_ok);
+}
+
+/// Proves `validate_checkpoints` accepts exactly the finite oscillator states at
+/// or above the `0.45` amplitude floor, and rejects the empty checkpoint list.
+///
+/// The exact predicate is the documented one: both components finite, their
+/// squared amplitude finite (overflow fails closed), and `x² + xc² >= 0.45²`.
+#[kani::proof]
+#[kani::unwind(2)]
+fn proof_checkpoint_amplitude() {
+    let x: f64 = kani::any();
+    let xc: f64 = kani::any();
+    let sq = x * x + xc * xc;
+    let expected = x.is_finite() && xc.is_finite() && sq.is_finite() && sq >= 0.45 * 0.45;
+    assert_eq!(
+        validate_checkpoints(&[checkpoint_at(0, x, xc)]).is_ok(),
+        expected
+    );
+    assert!(validate_checkpoints(&[]).is_err());
+    kani::cover!(expected);
+    kani::cover!(!expected);
+}
+
+/// Pins `has_checkpoint_in_advance_zone` to the exact bipolar advance-zone
+/// boundary and span: only checkpoints inside `[block.start, block.end]` count,
+/// and for those the zone is exactly `[18 h, 24 h)` before `CBTmin`, i.e. phase
+/// in `[pi/2, pi)`, i.e. `x <= 0` and `xc > 0`.
+#[kani::proof]
+#[kani::unwind(2)]
+fn proof_advance_zone_boundary() {
+    let x: f64 = kani::any();
+    let xc: f64 = kani::any();
+    kani::assume((-1.0..=1.0).contains(&x) && (-1.0..=1.0).contains(&xc));
+    // Keep each axis either exactly zero or at least 1e-9 away from it, so the
+    // phase cannot round across a boundary ray (`atan2` has ~1e-16 resolution).
+    kani::assume((x == 0.0 || x.abs() >= 1e-9) && (xc == 0.0 || xc.abs() >= 1e-9));
+    let offset: i64 = kani::any();
+    kani::assume((-1..=1).contains(&offset));
+    let block = ActionBlock::new(
+        0,
+        0,
+        ActionType::SeekLight,
+        ContextEnv::GroundDay,
+        "advance".to_owned(),
+    )
+    .expect("point-in-time block");
+    let expected = offset == 0 && x <= 0.0 && xc > 0.0;
+    assert_eq!(
+        has_checkpoint_in_advance_zone(&block, &[checkpoint_at(offset, x, xc)]),
+        expected
+    );
+    // Exact boundary: `atan2(1, 0) == pi/2` makes `h_until_cbt` exactly 18.0, so
+    // the inclusive `>=` accepts it; a hair below rejects, a hair above accepts.
+    assert!(has_checkpoint_in_advance_zone(
+        &block,
+        &[checkpoint_at(0, 0.0, 1.0)]
+    ));
+    assert!(!has_checkpoint_in_advance_zone(
+        &block,
+        &[checkpoint_at(0, 1e-9, 1.0)]
+    ));
+    assert!(has_checkpoint_in_advance_zone(
+        &block,
+        &[checkpoint_at(0, -1e-9, 1.0)]
+    ));
+    kani::cover!(expected);
+    kani::cover!(!expected);
+}
+
+/// Proves the target-shift trajectory is bounded by the solved shift, flat
+/// before the ramp starts, exact at and after ramp completion, and monotone
+/// while the ramp is still growing.
+///
+/// Each property relates one symbolic instant to at most one concrete instant:
+/// a property relating two symbolic instants ran for hours without a verdict,
+/// so monotonicity is checked against concrete later anchors instead. The
+/// timeline is concrete (two pre-travel days, one travel day, then the
+/// five-day ramp), the instant spans a window around it, and the solved shift
+/// takes one representative value per sign; the rate arithmetic is piecewise
+/// in `t - start` and `t - departure`, so the window still exercises every
+/// regime.
+#[kani::proof]
+fn proof_target_delta_bounded() {
+    check_target_trajectory(3.0);
+    check_target_trajectory(-3.0);
+}
+
+/// Asserts the target trajectory contracts for one solved shift `delta_phi`
+/// at a symbolic instant over the concrete timeline used by
+/// [`proof_target_delta_bounded`].
+fn check_target_trajectory(delta_phi: f64) {
+    let t: i64 = kani::any();
+    kani::assume((-DAY_MS..=7 * DAY_MS).contains(&t));
+    let target = TargetSpec {
+        shift_start_ms: 0,
+        departure_ms: DAY_MS,
+        ramp_end_ms: 6 * DAY_MS,
+        delta_phi,
+        mode: SolverTargetMode::FinalDestination,
+        turnaround: None,
+    };
+    let at = target_delta_at(&target, t);
+    // Bound: the trajectory never overshoots the solved shift beyond the
+    // `12/pi` round trip. The tolerance is ~2000 ulps at pi (1e-12 rad is
+    // ~1e-11 h), far below any meaningful shift.
+    assert!(at.abs() <= delta_phi.abs() + 1e-12);
+    // Exact at and after ramp completion.
+    assert!(t < target.ramp_end_ms || at == delta_phi);
+    // Flat before the ramp starts.
+    assert!(t > target.shift_start_ms || at == 0.0);
+    // Monotone: every instant before an anchor is ordered against the
+    // anchor's value (all anchors are below ramp completion, where the
+    // trajectory is exactly monotone).
+    check_anchor(&target, t, at, 0);
+    check_anchor(&target, t, at, DAY_MS / 2);
+    check_anchor(&target, t, at, DAY_MS);
+    check_anchor(&target, t, at, 2 * DAY_MS);
+    check_anchor(&target, t, at, 4 * DAY_MS);
+    kani::cover!(at == delta_phi);
+    kani::cover!(at != 0.0 && at.abs() < delta_phi.abs());
+}
+
+/// Asserts the monotone contract at one concrete `anchor`: when `t <= anchor`,
+/// the trajectory at `t` is at most (for a positive shift) or at least (for a
+/// negative shift) the trajectory at the anchor.
+fn check_anchor(target: &TargetSpec, t: i64, at: f64, anchor: i64) {
+    if t <= anchor {
+        let at_anchor = target_delta_at(target, anchor);
+        if target.delta_phi > 0.0 {
+            assert!(at <= at_anchor);
+        } else {
+            assert!(at >= at_anchor);
+        }
+    }
 }

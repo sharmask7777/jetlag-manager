@@ -194,6 +194,12 @@ path = "ce-core::sleep_policy::is_in_sleep_opportunity"
 status = "uncovered"
 
 [[function]]
+path = "ce-core::sleep_policy::is_sleeping_action"
+status = "proven_shipped"
+artifacts = ["kani:proof_sleep_cap_violation_matches_spec"]
+notes = "Three symbolic ActionType indices span all nine variants; the harness asserts the predicate equals SLEEP|NAP independently for each"
+
+[[function]]
 path = "ce-core::sleep_policy::is_valid_sleep_window"
 status = "uncovered"
 
@@ -201,6 +207,12 @@ status = "uncovered"
 path = "ce-core::sleep_policy::sleep_budget_for_window"
 status = "partial"
 artifacts = ["kani:proof_sleep_budget_exact"]
+
+[[function]]
+path = "ce-core::sleep_policy::sleep_cap_violation"
+status = "partial"
+artifacts = ["kani:proof_sleep_cap_violation_matches_spec"]
+notes = "3-slot symbolic trajectories with caps 1..=3 match an independent run/prefix spec, and each cap dimension is isolated against a generous opposite cap; the 96-slot window is not symbolically reachable at that size, so trailing-window expiration is covered by ce-core/tests/sleep_caps_test.rs only"
 
 [[function]]
 path = "ce-core::solar_ephemeris::solar_elevation_deg"
@@ -500,7 +512,8 @@ status = "uncovered"
 
 [[function]]
 path = "ce-types::NapTier::duration_slots"
-status = "uncovered"
+status = "proven_shipped"
+artifacts = ["kani:proof_nap_tiers"]
 
 [[function]]
 path = "ce-types::PlanResult::new"
@@ -570,6 +583,12 @@ status = "uncovered"
 [[function]]
 path = "ce-verify::CertifiedPlan::relabel_strategy"
 status = "uncovered"
+
+[[function]]
+path = "ce-verify::caffeine_dose_within_cap"
+status = "partial"
+artifacts = ["kani:proof_caffeine_dose_within_cap"]
+notes = "Kani proves the one-prior 24 h window spec and monotonicity in the cap; multi-dose accumulation and the fail-closed inputs are covered by unit tests in crates/ce-verify/tests/validator_test.rs"
 
 [[function]]
 path = "ce-verify::caffeine_rolling_cap_exceeded"

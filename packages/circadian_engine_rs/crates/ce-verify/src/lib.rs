@@ -945,7 +945,16 @@ fn has_checkpoint_in_advance_zone(block: &ActionBlock, checkpoints: &[StateCheck
         if !phase_rad.is_finite() {
             return true;
         }
-        let shifted = (phase_rad - core::f64::consts::PI).rem_euclid(two_pi);
+        // `atan2` returns `[-pi, pi]`, so `phase_rad - PI` lies in
+        // `[-2pi, 0]` and one conditional wrap is exactly
+        // `rem_euclid(two_pi)` here (only the sign of a zero result can
+        // differ, which the `>= 18.0` comparison cannot observe). Kani
+        // cannot model floating-point remainder, so this keeps the
+        // advance-zone boundary provable.
+        let mut shifted = phase_rad - core::f64::consts::PI;
+        if shifted < 0.0 {
+            shifted += two_pi;
+        }
         let h_until_cbt = shifted * 24.0 / two_pi;
         if h_until_cbt >= 18.0 {
             return true;
