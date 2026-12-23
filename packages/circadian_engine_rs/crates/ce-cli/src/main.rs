@@ -125,6 +125,15 @@ fn cmd_latency() -> ExitCode {
     }
 }
 
+/// Parses the scenario name and runs the `scenario` subcommand.
+fn cmd_scenario_from_args(mut args: impl Iterator<Item = String>) -> ExitCode {
+    let Some(name) = args.next() else {
+        eprintln!("missing scenario name");
+        return ExitCode::FAILURE;
+    };
+    cmd_scenario(&name)
+}
+
 /// Solves a single named golden fixture and prints its `PlanResult` JSON.
 fn cmd_scenario(name: &str) -> ExitCode {
     let Ok(fixtures) = all_golden_fixtures() else {
@@ -530,6 +539,17 @@ fn parse_out_arg(mut args: impl Iterator<Item = String>) -> Result<String, Strin
     out.ok_or_else(|| "verify-vectors requires --out <path>".to_owned())
 }
 
+/// Parses `--out <path>` and runs the `verify-vectors` subcommand.
+fn cmd_verify_vectors_from_args(args: impl Iterator<Item = String>) -> ExitCode {
+    match parse_out_arg(args) {
+        Ok(path) => cmd_verify_vectors(&path),
+        Err(msg) => {
+            eprintln!("{msg}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
     let Some(cmd) = args.next() else {
@@ -540,23 +560,11 @@ fn main() -> ExitCode {
     match cmd.as_str() {
         "golden" => cmd_golden(),
         "latency" => cmd_latency(),
-        "scenario" => {
-            let Some(name) = args.next() else {
-                eprintln!("missing scenario name");
-                return ExitCode::FAILURE;
-            };
-            cmd_scenario(&name)
-        }
+        "scenario" => cmd_scenario_from_args(args),
         "solve-json" => cmd_stream_json(false),
         "trace-json" => cmd_stream_json(true),
         "hash-goldens" => cmd_hash_goldens(),
-        "verify-vectors" => match parse_out_arg(args) {
-            Ok(path) => cmd_verify_vectors(&path),
-            Err(msg) => {
-                eprintln!("{msg}");
-                ExitCode::FAILURE
-            }
-        },
+        "verify-vectors" => cmd_verify_vectors_from_args(args),
         other => {
             eprintln!("unknown subcommand: {other}");
             print_usage();

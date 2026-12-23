@@ -357,7 +357,8 @@ jobs:
         working-directory: packages/circadian_engine_rs
         run: |
           cargo +nightly miri setup
-          cargo +nightly miri test -p ce-ffi
+          # Skip the solver round-trip: Miri checks the unsafe FFI boundary, and the solver uses inline assembly Miri cannot execute.
+          cargo +nightly miri test -p ce-ffi --test ffi_test -- --skip ffi_solve_and_validate_round_trip
 
   rust-verify-heavy:
     name: rust formal verification (Verus / Lean 4 / dReal)
