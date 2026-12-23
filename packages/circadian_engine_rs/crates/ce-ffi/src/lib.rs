@@ -535,3 +535,20 @@ pub unsafe extern "C" fn ce_free_buffer(ptr: *mut u8, len: usize) {
     let boxed = unsafe { Box::from_raw(slice_ptr) };
     drop(boxed);
 }
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::expect_used)]
+
+    use super::*;
+
+    /// The app's Dart parser is correctly rounded, so the FFI JSON codec must
+    /// not round floats to a neighboring double.
+    #[test]
+    fn json_float_parsing_is_correctly_rounded() {
+        // 1675862819481060.3 is the double 0x4317_d0c0_e030_9791; serde_json's
+        // default parser returns the neighbor 0x4317_d0c0_e030_9792.
+        let parsed = parse_json::<f64>(b"1675862819481060.3").expect("float parses");
+        assert_eq!(parsed.to_bits(), 0x4317_d0c0_e030_9791);
+    }
+}

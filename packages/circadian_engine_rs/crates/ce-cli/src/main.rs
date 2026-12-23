@@ -572,3 +572,33 @@ fn main() -> ExitCode {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::expect_used)]
+
+    use super::*;
+
+    /// The app's Dart parser is correctly rounded, so the production
+    /// `SolverInput` JSON path must not round floats to a neighboring double.
+    #[test]
+    fn solver_input_json_parsing_is_correctly_rounded() {
+        let mut fixtures = all_golden_fixtures().expect("golden fixtures");
+        let mut input = fixtures.remove(0).input;
+        input.profile.body_weight_kg = 0.0;
+        let text = serde_json::to_string(&input).expect("SolverInput JSON");
+        // The literal text is what the app can send; the correctly rounded
+        // value is the double 0x4317_d0c0_e030_9791, while serde_json's
+        // default parser returns the neighbor 0x4317_d0c0_e030_9792.
+        let adversarial = text.replace(
+            "\"bodyWeightKg\":0.0",
+            "\"bodyWeightKg\":1675862819481060.3",
+        );
+        assert_ne!(text, adversarial, "fixture must serialize the body weight");
+        let parsed: SolverInput = serde_json::from_str(&adversarial).expect("SolverInput parses");
+        assert_eq!(
+            parsed.profile.body_weight_kg.to_bits(),
+            0x4317_d0c0_e030_9791
+        );
+    }
+}
