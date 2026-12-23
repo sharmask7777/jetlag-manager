@@ -4,7 +4,8 @@ open Lake DSL
 package «circadian_proofs» where
   leanOptions := #[
     ⟨`pp.unicode.fun, true⟩,
-    ⟨`autoImplicit, false⟩
+    ⟨`autoImplicit, false⟩,
+    ⟨`warningAsError, true⟩
   ]
 
 require mathlib from git

@@ -1,0 +1,1748 @@
+# gate  vmask  age  use_mel  allow  lux  mel  cap_ng  bps
+# caffeine  n  t1  mg1  [t2  mg2 ...]  cap_mg  exceeded
+# Skip rule: a caffeine row is skipped when any rolling 24 h window total is
+# within 0.000001 mg of the cap. The Verus model compares scaled integer
+# nanograms with a strict `> cap_ng + 1`, while the shipped code compares milligrams
+# with a strict `> cap_mg + 1e-6`; inside that band the two are not comparable.
+gate	0	18	false	true	10000	false	400000000	10000
+gate	0	18	true	true	10000	true	400000000	10000
+gate	0	35	false	true	10000	false	400000000	10000
+gate	0	35	true	true	10000	true	400000000	10000
+gate	0	59	false	true	10000	false	400000000	10000
+gate	0	59	true	true	10000	true	400000000	10000
+gate	0	60	false	true	10000	false	400000000	13500
+gate	0	60	true	true	10000	true	400000000	13500
+gate	0	100	false	true	10000	false	400000000	13500
+gate	0	100	true	true	10000	true	400000000	13500
+gate	1	18	false	true	10000	false	400000000	10000
+gate	1	18	true	true	10000	true	400000000	10000
+gate	1	35	false	true	10000	false	400000000	10000
+gate	1	35	true	true	10000	true	400000000	10000
+gate	1	59	false	true	10000	false	400000000	10000
+gate	1	59	true	true	10000	true	400000000	10000
+gate	1	60	false	true	10000	false	400000000	13500
+gate	1	60	true	true	10000	true	400000000	13500
+gate	1	100	false	true	10000	false	400000000	13500
+gate	1	100	true	true	10000	true	400000000	13500
+gate	2	18	false	false	10000	false	400000000	10000
+gate	2	18	true	false	10000	true	400000000	10000
+gate	2	35	false	false	10000	false	400000000	10000
+gate	2	35	true	false	10000	true	400000000	10000
+gate	2	59	false	false	10000	false	400000000	10000
+gate	2	59	true	false	10000	true	400000000	10000
+gate	2	60	false	false	10000	false	400000000	13500
+gate	2	60	true	false	10000	true	400000000	13500
+gate	2	100	false	false	10000	false	400000000	13500
+gate	2	100	true	false	10000	true	400000000	13500
+gate	3	18	false	false	10000	false	400000000	10000
+gate	3	18	true	false	10000	true	400000000	10000
+gate	3	35	false	false	10000	false	400000000	10000
+gate	3	35	true	false	10000	true	400000000	10000
+gate	3	59	false	false	10000	false	400000000	10000
+gate	3	59	true	false	10000	true	400000000	10000
+gate	3	60	false	false	10000	false	400000000	13500
+gate	3	60	true	false	10000	true	400000000	13500
+gate	3	100	false	false	10000	false	400000000	13500
+gate	3	100	true	false	10000	true	400000000	13500
+gate	8	18	false	true	500	false	400000000	10000
+gate	8	18	true	true	500	true	400000000	10000
+gate	8	35	false	true	500	false	400000000	10000
+gate	8	35	true	true	500	true	400000000	10000
+gate	8	59	false	true	500	false	400000000	10000
+gate	8	59	true	true	500	true	400000000	10000
+gate	8	60	false	true	500	false	400000000	13500
+gate	8	60	true	true	500	true	400000000	13500
+gate	8	100	false	true	500	false	400000000	13500
+gate	8	100	true	true	500	true	400000000	13500
+gate	9	18	false	true	500	false	400000000	10000
+gate	9	18	true	true	500	true	400000000	10000
+gate	9	35	false	true	500	false	400000000	10000
+gate	9	35	true	true	500	true	400000000	10000
+gate	9	59	false	true	500	false	400000000	10000
+gate	9	59	true	true	500	true	400000000	10000
+gate	9	60	false	true	500	false	400000000	13500
+gate	9	60	true	true	500	true	400000000	13500
+gate	9	100	false	true	500	false	400000000	13500
+gate	9	100	true	true	500	true	400000000	13500
+gate	10	18	false	false	500	false	400000000	10000
+gate	10	18	true	false	500	true	400000000	10000
+gate	10	35	false	false	500	false	400000000	10000
+gate	10	35	true	false	500	true	400000000	10000
+gate	10	59	false	false	500	false	400000000	10000
+gate	10	59	true	false	500	true	400000000	10000
+gate	10	60	false	false	500	false	400000000	13500
+gate	10	60	true	false	500	true	400000000	13500
+gate	10	100	false	false	500	false	400000000	13500
+gate	10	100	true	false	500	true	400000000	13500
+gate	11	18	false	false	500	false	400000000	10000
+gate	11	18	true	false	500	true	400000000	10000
+gate	11	35	false	false	500	false	400000000	10000
+gate	11	35	true	false	500	true	400000000	10000
+gate	11	59	false	false	500	false	400000000	10000
+gate	11	59	true	false	500	true	400000000	10000
+gate	11	60	false	false	500	false	400000000	13500
+gate	11	60	true	false	500	true	400000000	13500
+gate	11	100	false	false	500	false	400000000	13500
+gate	11	100	true	false	500	true	400000000	13500
+gate	8	18	false	true	500	false	400000000	10000
+gate	8	18	true	true	500	true	400000000	10000
+gate	8	35	false	true	500	false	400000000	10000
+gate	8	35	true	true	500	true	400000000	10000
+gate	8	59	false	true	500	false	400000000	10000
+gate	8	59	true	true	500	true	400000000	10000
+gate	8	60	false	true	500	false	400000000	13500
+gate	8	60	true	true	500	true	400000000	13500
+gate	8	100	false	true	500	false	400000000	13500
+gate	8	100	true	true	500	true	400000000	13500
+gate	9	18	false	true	500	false	400000000	10000
+gate	9	18	true	true	500	true	400000000	10000
+gate	9	35	false	true	500	false	400000000	10000
+gate	9	35	true	true	500	true	400000000	10000
+gate	9	59	false	true	500	false	400000000	10000
+gate	9	59	true	true	500	true	400000000	10000
+gate	9	60	false	true	500	false	400000000	13500
+gate	9	60	true	true	500	true	400000000	13500
+gate	9	100	false	true	500	false	400000000	13500
+gate	9	100	true	true	500	true	400000000	13500
+gate	10	18	false	false	500	false	400000000	10000
+gate	10	18	true	false	500	true	400000000	10000
+gate	10	35	false	false	500	false	400000000	10000
+gate	10	35	true	false	500	true	400000000	10000
+gate	10	59	false	false	500	false	400000000	10000
+gate	10	59	true	false	500	true	400000000	10000
+gate	10	60	false	false	500	false	400000000	13500
+gate	10	60	true	false	500	true	400000000	13500
+gate	10	100	false	false	500	false	400000000	13500
+gate	10	100	true	false	500	true	400000000	13500
+gate	11	18	false	false	500	false	400000000	10000
+gate	11	18	true	false	500	true	400000000	10000
+gate	11	35	false	false	500	false	400000000	10000
+gate	11	35	true	false	500	true	400000000	10000
+gate	11	59	false	false	500	false	400000000	10000
+gate	11	59	true	false	500	true	400000000	10000
+gate	11	60	false	false	500	false	400000000	13500
+gate	11	60	true	false	500	true	400000000	13500
+gate	11	100	false	false	500	false	400000000	13500
+gate	11	100	true	false	500	true	400000000	13500
+gate	8	18	false	true	500	false	400000000	10000
+gate	8	18	true	true	500	true	400000000	10000
+gate	8	35	false	true	500	false	400000000	10000
+gate	8	35	true	true	500	true	400000000	10000
+gate	8	59	false	true	500	false	400000000	10000
+gate	8	59	true	true	500	true	400000000	10000
+gate	8	60	false	true	500	false	400000000	13500
+gate	8	60	true	true	500	true	400000000	13500
+gate	8	100	false	true	500	false	400000000	13500
+gate	8	100	true	true	500	true	400000000	13500
+gate	9	18	false	true	500	false	400000000	10000
+gate	9	18	true	true	500	true	400000000	10000
+gate	9	35	false	true	500	false	400000000	10000
+gate	9	35	true	true	500	true	400000000	10000
+gate	9	59	false	true	500	false	400000000	10000
+gate	9	59	true	true	500	true	400000000	10000
+gate	9	60	false	true	500	false	400000000	13500
+gate	9	60	true	true	500	true	400000000	13500
+gate	9	100	false	true	500	false	400000000	13500
+gate	9	100	true	true	500	true	400000000	13500
+gate	10	18	false	false	500	false	400000000	10000
+gate	10	18	true	false	500	true	400000000	10000
+gate	10	35	false	false	500	false	400000000	10000
+gate	10	35	true	false	500	true	400000000	10000
+gate	10	59	false	false	500	false	400000000	10000
+gate	10	59	true	false	500	true	400000000	10000
+gate	10	60	false	false	500	false	400000000	13500
+gate	10	60	true	false	500	true	400000000	13500
+gate	10	100	false	false	500	false	400000000	13500
+gate	10	100	true	false	500	true	400000000	13500
+gate	11	18	false	false	500	false	400000000	10000
+gate	11	18	true	false	500	true	400000000	10000
+gate	11	35	false	false	500	false	400000000	10000
+gate	11	35	true	false	500	true	400000000	10000
+gate	11	59	false	false	500	false	400000000	10000
+gate	11	59	true	false	500	true	400000000	10000
+gate	11	60	false	false	500	false	400000000	13500
+gate	11	60	true	false	500	true	400000000	13500
+gate	11	100	false	false	500	false	400000000	13500
+gate	11	100	true	false	500	true	400000000	13500
+gate	16	18	false	true	10000	false	400000000	10000
+gate	16	18	true	true	10000	false	400000000	10000
+gate	16	35	false	true	10000	false	400000000	10000
+gate	16	35	true	true	10000	false	400000000	10000
+gate	16	59	false	true	10000	false	400000000	10000
+gate	16	59	true	true	10000	false	400000000	10000
+gate	16	60	false	true	10000	false	400000000	13500
+gate	16	60	true	true	10000	false	400000000	13500
+gate	16	100	false	true	10000	false	400000000	13500
+gate	16	100	true	true	10000	false	400000000	13500
+gate	17	18	false	true	10000	false	400000000	10000
+gate	17	18	true	true	10000	false	400000000	10000
+gate	17	35	false	true	10000	false	400000000	10000
+gate	17	35	true	true	10000	false	400000000	10000
+gate	17	59	false	true	10000	false	400000000	10000
+gate	17	59	true	true	10000	false	400000000	10000
+gate	17	60	false	true	10000	false	400000000	13500
+gate	17	60	true	true	10000	false	400000000	13500
+gate	17	100	false	true	10000	false	400000000	13500
+gate	17	100	true	true	10000	false	400000000	13500
+gate	18	18	false	false	10000	false	400000000	10000
+gate	18	18	true	false	10000	false	400000000	10000
+gate	18	35	false	false	10000	false	400000000	10000
+gate	18	35	true	false	10000	false	400000000	10000
+gate	18	59	false	false	10000	false	400000000	10000
+gate	18	59	true	false	10000	false	400000000	10000
+gate	18	60	false	false	10000	false	400000000	13500
+gate	18	60	true	false	10000	false	400000000	13500
+gate	18	100	false	false	10000	false	400000000	13500
+gate	18	100	true	false	10000	false	400000000	13500
+gate	19	18	false	false	10000	false	400000000	10000
+gate	19	18	true	false	10000	false	400000000	10000
+gate	19	35	false	false	10000	false	400000000	10000
+gate	19	35	true	false	10000	false	400000000	10000
+gate	19	59	false	false	10000	false	400000000	10000
+gate	19	59	true	false	10000	false	400000000	10000
+gate	19	60	false	false	10000	false	400000000	13500
+gate	19	60	true	false	10000	false	400000000	13500
+gate	19	100	false	false	10000	false	400000000	13500
+gate	19	100	true	false	10000	false	400000000	13500
+gate	24	18	false	true	500	false	400000000	10000
+gate	24	18	true	true	500	false	400000000	10000
+gate	24	35	false	true	500	false	400000000	10000
+gate	24	35	true	true	500	false	400000000	10000
+gate	24	59	false	true	500	false	400000000	10000
+gate	24	59	true	true	500	false	400000000	10000
+gate	24	60	false	true	500	false	400000000	13500
+gate	24	60	true	true	500	false	400000000	13500
+gate	24	100	false	true	500	false	400000000	13500
+gate	24	100	true	true	500	false	400000000	13500
+gate	25	18	false	true	500	false	400000000	10000
+gate	25	18	true	true	500	false	400000000	10000
+gate	25	35	false	true	500	false	400000000	10000
+gate	25	35	true	true	500	false	400000000	10000
+gate	25	59	false	true	500	false	400000000	10000
+gate	25	59	true	true	500	false	400000000	10000
+gate	25	60	false	true	500	false	400000000	13500
+gate	25	60	true	true	500	false	400000000	13500
+gate	25	100	false	true	500	false	400000000	13500
+gate	25	100	true	true	500	false	400000000	13500
+gate	26	18	false	false	500	false	400000000	10000
+gate	26	18	true	false	500	false	400000000	10000
+gate	26	35	false	false	500	false	400000000	10000
+gate	26	35	true	false	500	false	400000000	10000
+gate	26	59	false	false	500	false	400000000	10000
+gate	26	59	true	false	500	false	400000000	10000
+gate	26	60	false	false	500	false	400000000	13500
+gate	26	60	true	false	500	false	400000000	13500
+gate	26	100	false	false	500	false	400000000	13500
+gate	26	100	true	false	500	false	400000000	13500
+gate	27	18	false	false	500	false	400000000	10000
+gate	27	18	true	false	500	false	400000000	10000
+gate	27	35	false	false	500	false	400000000	10000
+gate	27	35	true	false	500	false	400000000	10000
+gate	27	59	false	false	500	false	400000000	10000
+gate	27	59	true	false	500	false	400000000	10000
+gate	27	60	false	false	500	false	400000000	13500
+gate	27	60	true	false	500	false	400000000	13500
+gate	27	100	false	false	500	false	400000000	13500
+gate	27	100	true	false	500	false	400000000	13500
+gate	24	18	false	true	500	false	400000000	10000
+gate	24	18	true	true	500	false	400000000	10000
+gate	24	35	false	true	500	false	400000000	10000
+gate	24	35	true	true	500	false	400000000	10000
+gate	24	59	false	true	500	false	400000000	10000
+gate	24	59	true	true	500	false	400000000	10000
+gate	24	60	false	true	500	false	400000000	13500
+gate	24	60	true	true	500	false	400000000	13500
+gate	24	100	false	true	500	false	400000000	13500
+gate	24	100	true	true	500	false	400000000	13500
+gate	25	18	false	true	500	false	400000000	10000
+gate	25	18	true	true	500	false	400000000	10000
+gate	25	35	false	true	500	false	400000000	10000
+gate	25	35	true	true	500	false	400000000	10000
+gate	25	59	false	true	500	false	400000000	10000
+gate	25	59	true	true	500	false	400000000	10000
+gate	25	60	false	true	500	false	400000000	13500
+gate	25	60	true	true	500	false	400000000	13500
+gate	25	100	false	true	500	false	400000000	13500
+gate	25	100	true	true	500	false	400000000	13500
+gate	26	18	false	false	500	false	400000000	10000
+gate	26	18	true	false	500	false	400000000	10000
+gate	26	35	false	false	500	false	400000000	10000
+gate	26	35	true	false	500	false	400000000	10000
+gate	26	59	false	false	500	false	400000000	10000
+gate	26	59	true	false	500	false	400000000	10000
+gate	26	60	false	false	500	false	400000000	13500
+gate	26	60	true	false	500	false	400000000	13500
+gate	26	100	false	false	500	false	400000000	13500
+gate	26	100	true	false	500	false	400000000	13500
+gate	27	18	false	false	500	false	400000000	10000
+gate	27	18	true	false	500	false	400000000	10000
+gate	27	35	false	false	500	false	400000000	10000
+gate	27	35	true	false	500	false	400000000	10000
+gate	27	59	false	false	500	false	400000000	10000
+gate	27	59	true	false	500	false	400000000	10000
+gate	27	60	false	false	500	false	400000000	13500
+gate	27	60	true	false	500	false	400000000	13500
+gate	27	100	false	false	500	false	400000000	13500
+gate	27	100	true	false	500	false	400000000	13500
+gate	24	18	false	true	500	false	400000000	10000
+gate	24	18	true	true	500	false	400000000	10000
+gate	24	35	false	true	500	false	400000000	10000
+gate	24	35	true	true	500	false	400000000	10000
+gate	24	59	false	true	500	false	400000000	10000
+gate	24	59	true	true	500	false	400000000	10000
+gate	24	60	false	true	500	false	400000000	13500
+gate	24	60	true	true	500	false	400000000	13500
+gate	24	100	false	true	500	false	400000000	13500
+gate	24	100	true	true	500	false	400000000	13500
+gate	25	18	false	true	500	false	400000000	10000
+gate	25	18	true	true	500	false	400000000	10000
+gate	25	35	false	true	500	false	400000000	10000
+gate	25	35	true	true	500	false	400000000	10000
+gate	25	59	false	true	500	false	400000000	10000
+gate	25	59	true	true	500	false	400000000	10000
+gate	25	60	false	true	500	false	400000000	13500
+gate	25	60	true	true	500	false	400000000	13500
+gate	25	100	false	true	500	false	400000000	13500
+gate	25	100	true	true	500	false	400000000	13500
+gate	26	18	false	false	500	false	400000000	10000
+gate	26	18	true	false	500	false	400000000	10000
+gate	26	35	false	false	500	false	400000000	10000
+gate	26	35	true	false	500	false	400000000	10000
+gate	26	59	false	false	500	false	400000000	10000
+gate	26	59	true	false	500	false	400000000	10000
+gate	26	60	false	false	500	false	400000000	13500
+gate	26	60	true	false	500	false	400000000	13500
+gate	26	100	false	false	500	false	400000000	13500
+gate	26	100	true	false	500	false	400000000	13500
+gate	27	18	false	false	500	false	400000000	10000
+gate	27	18	true	false	500	false	400000000	10000
+gate	27	35	false	false	500	false	400000000	10000
+gate	27	35	true	false	500	false	400000000	10000
+gate	27	59	false	false	500	false	400000000	10000
+gate	27	59	true	false	500	false	400000000	10000
+gate	27	60	false	false	500	false	400000000	13500
+gate	27	60	true	false	500	false	400000000	13500
+gate	27	100	false	false	500	false	400000000	13500
+gate	27	100	true	false	500	false	400000000	13500
+gate	4	18	false	true	10000	false	200000000	10000
+gate	4	18	true	true	10000	false	200000000	10000
+gate	4	35	false	true	10000	false	200000000	10000
+gate	4	35	true	true	10000	false	200000000	10000
+gate	4	59	false	true	10000	false	200000000	10000
+gate	4	59	true	true	10000	false	200000000	10000
+gate	4	60	false	true	10000	false	200000000	13500
+gate	4	60	true	true	10000	false	200000000	13500
+gate	4	100	false	true	10000	false	200000000	13500
+gate	4	100	true	true	10000	false	200000000	13500
+gate	5	18	false	true	10000	false	200000000	10000
+gate	5	18	true	true	10000	false	200000000	10000
+gate	5	35	false	true	10000	false	200000000	10000
+gate	5	35	true	true	10000	false	200000000	10000
+gate	5	59	false	true	10000	false	200000000	10000
+gate	5	59	true	true	10000	false	200000000	10000
+gate	5	60	false	true	10000	false	200000000	13500
+gate	5	60	true	true	10000	false	200000000	13500
+gate	5	100	false	true	10000	false	200000000	13500
+gate	5	100	true	true	10000	false	200000000	13500
+gate	6	18	false	false	10000	false	200000000	10000
+gate	6	18	true	false	10000	false	200000000	10000
+gate	6	35	false	false	10000	false	200000000	10000
+gate	6	35	true	false	10000	false	200000000	10000
+gate	6	59	false	false	10000	false	200000000	10000
+gate	6	59	true	false	10000	false	200000000	10000
+gate	6	60	false	false	10000	false	200000000	13500
+gate	6	60	true	false	10000	false	200000000	13500
+gate	6	100	false	false	10000	false	200000000	13500
+gate	6	100	true	false	10000	false	200000000	13500
+gate	7	18	false	false	10000	false	200000000	10000
+gate	7	18	true	false	10000	false	200000000	10000
+gate	7	35	false	false	10000	false	200000000	10000
+gate	7	35	true	false	10000	false	200000000	10000
+gate	7	59	false	false	10000	false	200000000	10000
+gate	7	59	true	false	10000	false	200000000	10000
+gate	7	60	false	false	10000	false	200000000	13500
+gate	7	60	true	false	10000	false	200000000	13500
+gate	7	100	false	false	10000	false	200000000	13500
+gate	7	100	true	false	10000	false	200000000	13500
+gate	12	18	false	true	500	false	200000000	10000
+gate	12	18	true	true	500	false	200000000	10000
+gate	12	35	false	true	500	false	200000000	10000
+gate	12	35	true	true	500	false	200000000	10000
+gate	12	59	false	true	500	false	200000000	10000
+gate	12	59	true	true	500	false	200000000	10000
+gate	12	60	false	true	500	false	200000000	13500
+gate	12	60	true	true	500	false	200000000	13500
+gate	12	100	false	true	500	false	200000000	13500
+gate	12	100	true	true	500	false	200000000	13500
+gate	13	18	false	true	500	false	200000000	10000
+gate	13	18	true	true	500	false	200000000	10000
+gate	13	35	false	true	500	false	200000000	10000
+gate	13	35	true	true	500	false	200000000	10000
+gate	13	59	false	true	500	false	200000000	10000
+gate	13	59	true	true	500	false	200000000	10000
+gate	13	60	false	true	500	false	200000000	13500
+gate	13	60	true	true	500	false	200000000	13500
+gate	13	100	false	true	500	false	200000000	13500
+gate	13	100	true	true	500	false	200000000	13500
+gate	14	18	false	false	500	false	200000000	10000
+gate	14	18	true	false	500	false	200000000	10000
+gate	14	35	false	false	500	false	200000000	10000
+gate	14	35	true	false	500	false	200000000	10000
+gate	14	59	false	false	500	false	200000000	10000
+gate	14	59	true	false	500	false	200000000	10000
+gate	14	60	false	false	500	false	200000000	13500
+gate	14	60	true	false	500	false	200000000	13500
+gate	14	100	false	false	500	false	200000000	13500
+gate	14	100	true	false	500	false	200000000	13500
+gate	15	18	false	false	500	false	200000000	10000
+gate	15	18	true	false	500	false	200000000	10000
+gate	15	35	false	false	500	false	200000000	10000
+gate	15	35	true	false	500	false	200000000	10000
+gate	15	59	false	false	500	false	200000000	10000
+gate	15	59	true	false	500	false	200000000	10000
+gate	15	60	false	false	500	false	200000000	13500
+gate	15	60	true	false	500	false	200000000	13500
+gate	15	100	false	false	500	false	200000000	13500
+gate	15	100	true	false	500	false	200000000	13500
+gate	12	18	false	true	500	false	200000000	10000
+gate	12	18	true	true	500	false	200000000	10000
+gate	12	35	false	true	500	false	200000000	10000
+gate	12	35	true	true	500	false	200000000	10000
+gate	12	59	false	true	500	false	200000000	10000
+gate	12	59	true	true	500	false	200000000	10000
+gate	12	60	false	true	500	false	200000000	13500
+gate	12	60	true	true	500	false	200000000	13500
+gate	12	100	false	true	500	false	200000000	13500
+gate	12	100	true	true	500	false	200000000	13500
+gate	13	18	false	true	500	false	200000000	10000
+gate	13	18	true	true	500	false	200000000	10000
+gate	13	35	false	true	500	false	200000000	10000
+gate	13	35	true	true	500	false	200000000	10000
+gate	13	59	false	true	500	false	200000000	10000
+gate	13	59	true	true	500	false	200000000	10000
+gate	13	60	false	true	500	false	200000000	13500
+gate	13	60	true	true	500	false	200000000	13500
+gate	13	100	false	true	500	false	200000000	13500
+gate	13	100	true	true	500	false	200000000	13500
+gate	14	18	false	false	500	false	200000000	10000
+gate	14	18	true	false	500	false	200000000	10000
+gate	14	35	false	false	500	false	200000000	10000
+gate	14	35	true	false	500	false	200000000	10000
+gate	14	59	false	false	500	false	200000000	10000
+gate	14	59	true	false	500	false	200000000	10000
+gate	14	60	false	false	500	false	200000000	13500
+gate	14	60	true	false	500	false	200000000	13500
+gate	14	100	false	false	500	false	200000000	13500
+gate	14	100	true	false	500	false	200000000	13500
+gate	15	18	false	false	500	false	200000000	10000
+gate	15	18	true	false	500	false	200000000	10000
+gate	15	35	false	false	500	false	200000000	10000
+gate	15	35	true	false	500	false	200000000	10000
+gate	15	59	false	false	500	false	200000000	10000
+gate	15	59	true	false	500	false	200000000	10000
+gate	15	60	false	false	500	false	200000000	13500
+gate	15	60	true	false	500	false	200000000	13500
+gate	15	100	false	false	500	false	200000000	13500
+gate	15	100	true	false	500	false	200000000	13500
+gate	12	18	false	true	500	false	200000000	10000
+gate	12	18	true	true	500	false	200000000	10000
+gate	12	35	false	true	500	false	200000000	10000
+gate	12	35	true	true	500	false	200000000	10000
+gate	12	59	false	true	500	false	200000000	10000
+gate	12	59	true	true	500	false	200000000	10000
+gate	12	60	false	true	500	false	200000000	13500
+gate	12	60	true	true	500	false	200000000	13500
+gate	12	100	false	true	500	false	200000000	13500
+gate	12	100	true	true	500	false	200000000	13500
+gate	13	18	false	true	500	false	200000000	10000
+gate	13	18	true	true	500	false	200000000	10000
+gate	13	35	false	true	500	false	200000000	10000
+gate	13	35	true	true	500	false	200000000	10000
+gate	13	59	false	true	500	false	200000000	10000
+gate	13	59	true	true	500	false	200000000	10000
+gate	13	60	false	true	500	false	200000000	13500
+gate	13	60	true	true	500	false	200000000	13500
+gate	13	100	false	true	500	false	200000000	13500
+gate	13	100	true	true	500	false	200000000	13500
+gate	14	18	false	false	500	false	200000000	10000
+gate	14	18	true	false	500	false	200000000	10000
+gate	14	35	false	false	500	false	200000000	10000
+gate	14	35	true	false	500	false	200000000	10000
+gate	14	59	false	false	500	false	200000000	10000
+gate	14	59	true	false	500	false	200000000	10000
+gate	14	60	false	false	500	false	200000000	13500
+gate	14	60	true	false	500	false	200000000	13500
+gate	14	100	false	false	500	false	200000000	13500
+gate	14	100	true	false	500	false	200000000	13500
+gate	15	18	false	false	500	false	200000000	10000
+gate	15	18	true	false	500	false	200000000	10000
+gate	15	35	false	false	500	false	200000000	10000
+gate	15	35	true	false	500	false	200000000	10000
+gate	15	59	false	false	500	false	200000000	10000
+gate	15	59	true	false	500	false	200000000	10000
+gate	15	60	false	false	500	false	200000000	13500
+gate	15	60	true	false	500	false	200000000	13500
+gate	15	100	false	false	500	false	200000000	13500
+gate	15	100	true	false	500	false	200000000	13500
+gate	20	18	false	true	10000	false	200000000	10000
+gate	20	18	true	true	10000	false	200000000	10000
+gate	20	35	false	true	10000	false	200000000	10000
+gate	20	35	true	true	10000	false	200000000	10000
+gate	20	59	false	true	10000	false	200000000	10000
+gate	20	59	true	true	10000	false	200000000	10000
+gate	20	60	false	true	10000	false	200000000	13500
+gate	20	60	true	true	10000	false	200000000	13500
+gate	20	100	false	true	10000	false	200000000	13500
+gate	20	100	true	true	10000	false	200000000	13500
+gate	21	18	false	true	10000	false	200000000	10000
+gate	21	18	true	true	10000	false	200000000	10000
+gate	21	35	false	true	10000	false	200000000	10000
+gate	21	35	true	true	10000	false	200000000	10000
+gate	21	59	false	true	10000	false	200000000	10000
+gate	21	59	true	true	10000	false	200000000	10000
+gate	21	60	false	true	10000	false	200000000	13500
+gate	21	60	true	true	10000	false	200000000	13500
+gate	21	100	false	true	10000	false	200000000	13500
+gate	21	100	true	true	10000	false	200000000	13500
+gate	22	18	false	false	10000	false	200000000	10000
+gate	22	18	true	false	10000	false	200000000	10000
+gate	22	35	false	false	10000	false	200000000	10000
+gate	22	35	true	false	10000	false	200000000	10000
+gate	22	59	false	false	10000	false	200000000	10000
+gate	22	59	true	false	10000	false	200000000	10000
+gate	22	60	false	false	10000	false	200000000	13500
+gate	22	60	true	false	10000	false	200000000	13500
+gate	22	100	false	false	10000	false	200000000	13500
+gate	22	100	true	false	10000	false	200000000	13500
+gate	23	18	false	false	10000	false	200000000	10000
+gate	23	18	true	false	10000	false	200000000	10000
+gate	23	35	false	false	10000	false	200000000	10000
+gate	23	35	true	false	10000	false	200000000	10000
+gate	23	59	false	false	10000	false	200000000	10000
+gate	23	59	true	false	10000	false	200000000	10000
+gate	23	60	false	false	10000	false	200000000	13500
+gate	23	60	true	false	10000	false	200000000	13500
+gate	23	100	false	false	10000	false	200000000	13500
+gate	23	100	true	false	10000	false	200000000	13500
+gate	28	18	false	true	500	false	200000000	10000
+gate	28	18	true	true	500	false	200000000	10000
+gate	28	35	false	true	500	false	200000000	10000
+gate	28	35	true	true	500	false	200000000	10000
+gate	28	59	false	true	500	false	200000000	10000
+gate	28	59	true	true	500	false	200000000	10000
+gate	28	60	false	true	500	false	200000000	13500
+gate	28	60	true	true	500	false	200000000	13500
+gate	28	100	false	true	500	false	200000000	13500
+gate	28	100	true	true	500	false	200000000	13500
+gate	29	18	false	true	500	false	200000000	10000
+gate	29	18	true	true	500	false	200000000	10000
+gate	29	35	false	true	500	false	200000000	10000
+gate	29	35	true	true	500	false	200000000	10000
+gate	29	59	false	true	500	false	200000000	10000
+gate	29	59	true	true	500	false	200000000	10000
+gate	29	60	false	true	500	false	200000000	13500
+gate	29	60	true	true	500	false	200000000	13500
+gate	29	100	false	true	500	false	200000000	13500
+gate	29	100	true	true	500	false	200000000	13500
+gate	30	18	false	false	500	false	200000000	10000
+gate	30	18	true	false	500	false	200000000	10000
+gate	30	35	false	false	500	false	200000000	10000
+gate	30	35	true	false	500	false	200000000	10000
+gate	30	59	false	false	500	false	200000000	10000
+gate	30	59	true	false	500	false	200000000	10000
+gate	30	60	false	false	500	false	200000000	13500
+gate	30	60	true	false	500	false	200000000	13500
+gate	30	100	false	false	500	false	200000000	13500
+gate	30	100	true	false	500	false	200000000	13500
+gate	31	18	false	false	500	false	200000000	10000
+gate	31	18	true	false	500	false	200000000	10000
+gate	31	35	false	false	500	false	200000000	10000
+gate	31	35	true	false	500	false	200000000	10000
+gate	31	59	false	false	500	false	200000000	10000
+gate	31	59	true	false	500	false	200000000	10000
+gate	31	60	false	false	500	false	200000000	13500
+gate	31	60	true	false	500	false	200000000	13500
+gate	31	100	false	false	500	false	200000000	13500
+gate	31	100	true	false	500	false	200000000	13500
+gate	28	18	false	true	500	false	200000000	10000
+gate	28	18	true	true	500	false	200000000	10000
+gate	28	35	false	true	500	false	200000000	10000
+gate	28	35	true	true	500	false	200000000	10000
+gate	28	59	false	true	500	false	200000000	10000
+gate	28	59	true	true	500	false	200000000	10000
+gate	28	60	false	true	500	false	200000000	13500
+gate	28	60	true	true	500	false	200000000	13500
+gate	28	100	false	true	500	false	200000000	13500
+gate	28	100	true	true	500	false	200000000	13500
+gate	29	18	false	true	500	false	200000000	10000
+gate	29	18	true	true	500	false	200000000	10000
+gate	29	35	false	true	500	false	200000000	10000
+gate	29	35	true	true	500	false	200000000	10000
+gate	29	59	false	true	500	false	200000000	10000
+gate	29	59	true	true	500	false	200000000	10000
+gate	29	60	false	true	500	false	200000000	13500
+gate	29	60	true	true	500	false	200000000	13500
+gate	29	100	false	true	500	false	200000000	13500
+gate	29	100	true	true	500	false	200000000	13500
+gate	30	18	false	false	500	false	200000000	10000
+gate	30	18	true	false	500	false	200000000	10000
+gate	30	35	false	false	500	false	200000000	10000
+gate	30	35	true	false	500	false	200000000	10000
+gate	30	59	false	false	500	false	200000000	10000
+gate	30	59	true	false	500	false	200000000	10000
+gate	30	60	false	false	500	false	200000000	13500
+gate	30	60	true	false	500	false	200000000	13500
+gate	30	100	false	false	500	false	200000000	13500
+gate	30	100	true	false	500	false	200000000	13500
+gate	31	18	false	false	500	false	200000000	10000
+gate	31	18	true	false	500	false	200000000	10000
+gate	31	35	false	false	500	false	200000000	10000
+gate	31	35	true	false	500	false	200000000	10000
+gate	31	59	false	false	500	false	200000000	10000
+gate	31	59	true	false	500	false	200000000	10000
+gate	31	60	false	false	500	false	200000000	13500
+gate	31	60	true	false	500	false	200000000	13500
+gate	31	100	false	false	500	false	200000000	13500
+gate	31	100	true	false	500	false	200000000	13500
+gate	28	18	false	true	500	false	200000000	10000
+gate	28	18	true	true	500	false	200000000	10000
+gate	28	35	false	true	500	false	200000000	10000
+gate	28	35	true	true	500	false	200000000	10000
+gate	28	59	false	true	500	false	200000000	10000
+gate	28	59	true	true	500	false	200000000	10000
+gate	28	60	false	true	500	false	200000000	13500
+gate	28	60	true	true	500	false	200000000	13500
+gate	28	100	false	true	500	false	200000000	13500
+gate	28	100	true	true	500	false	200000000	13500
+gate	29	18	false	true	500	false	200000000	10000
+gate	29	18	true	true	500	false	200000000	10000
+gate	29	35	false	true	500	false	200000000	10000
+gate	29	35	true	true	500	false	200000000	10000
+gate	29	59	false	true	500	false	200000000	10000
+gate	29	59	true	true	500	false	200000000	10000
+gate	29	60	false	true	500	false	200000000	13500
+gate	29	60	true	true	500	false	200000000	13500
+gate	29	100	false	true	500	false	200000000	13500
+gate	29	100	true	true	500	false	200000000	13500
+gate	30	18	false	false	500	false	200000000	10000
+gate	30	18	true	false	500	false	200000000	10000
+gate	30	35	false	false	500	false	200000000	10000
+gate	30	35	true	false	500	false	200000000	10000
+gate	30	59	false	false	500	false	200000000	10000
+gate	30	59	true	false	500	false	200000000	10000
+gate	30	60	false	false	500	false	200000000	13500
+gate	30	60	true	false	500	false	200000000	13500
+gate	30	100	false	false	500	false	200000000	13500
+gate	30	100	true	false	500	false	200000000	13500
+gate	31	18	false	false	500	false	200000000	10000
+gate	31	18	true	false	500	false	200000000	10000
+gate	31	35	false	false	500	false	200000000	10000
+gate	31	35	true	false	500	false	200000000	10000
+gate	31	59	false	false	500	false	200000000	10000
+gate	31	59	true	false	500	false	200000000	10000
+gate	31	60	false	false	500	false	200000000	13500
+gate	31	60	true	false	500	false	200000000	13500
+gate	31	100	false	false	500	false	200000000	13500
+gate	31	100	true	false	500	false	200000000	13500
+gate	32	18	false	true	10000	false	200000000	10000
+gate	32	18	true	true	10000	true	200000000	10000
+gate	32	35	false	true	10000	false	200000000	10000
+gate	32	35	true	true	10000	true	200000000	10000
+gate	32	59	false	true	10000	false	200000000	10000
+gate	32	59	true	true	10000	true	200000000	10000
+gate	32	60	false	true	10000	false	200000000	13500
+gate	32	60	true	true	10000	true	200000000	13500
+gate	32	100	false	true	10000	false	200000000	13500
+gate	32	100	true	true	10000	true	200000000	13500
+gate	33	18	false	true	10000	false	200000000	10000
+gate	33	18	true	true	10000	true	200000000	10000
+gate	33	35	false	true	10000	false	200000000	10000
+gate	33	35	true	true	10000	true	200000000	10000
+gate	33	59	false	true	10000	false	200000000	10000
+gate	33	59	true	true	10000	true	200000000	10000
+gate	33	60	false	true	10000	false	200000000	13500
+gate	33	60	true	true	10000	true	200000000	13500
+gate	33	100	false	true	10000	false	200000000	13500
+gate	33	100	true	true	10000	true	200000000	13500
+gate	34	18	false	false	10000	false	200000000	10000
+gate	34	18	true	false	10000	true	200000000	10000
+gate	34	35	false	false	10000	false	200000000	10000
+gate	34	35	true	false	10000	true	200000000	10000
+gate	34	59	false	false	10000	false	200000000	10000
+gate	34	59	true	false	10000	true	200000000	10000
+gate	34	60	false	false	10000	false	200000000	13500
+gate	34	60	true	false	10000	true	200000000	13500
+gate	34	100	false	false	10000	false	200000000	13500
+gate	34	100	true	false	10000	true	200000000	13500
+gate	35	18	false	false	10000	false	200000000	10000
+gate	35	18	true	false	10000	true	200000000	10000
+gate	35	35	false	false	10000	false	200000000	10000
+gate	35	35	true	false	10000	true	200000000	10000
+gate	35	59	false	false	10000	false	200000000	10000
+gate	35	59	true	false	10000	true	200000000	10000
+gate	35	60	false	false	10000	false	200000000	13500
+gate	35	60	true	false	10000	true	200000000	13500
+gate	35	100	false	false	10000	false	200000000	13500
+gate	35	100	true	false	10000	true	200000000	13500
+gate	40	18	false	true	500	false	200000000	10000
+gate	40	18	true	true	500	true	200000000	10000
+gate	40	35	false	true	500	false	200000000	10000
+gate	40	35	true	true	500	true	200000000	10000
+gate	40	59	false	true	500	false	200000000	10000
+gate	40	59	true	true	500	true	200000000	10000
+gate	40	60	false	true	500	false	200000000	13500
+gate	40	60	true	true	500	true	200000000	13500
+gate	40	100	false	true	500	false	200000000	13500
+gate	40	100	true	true	500	true	200000000	13500
+gate	41	18	false	true	500	false	200000000	10000
+gate	41	18	true	true	500	true	200000000	10000
+gate	41	35	false	true	500	false	200000000	10000
+gate	41	35	true	true	500	true	200000000	10000
+gate	41	59	false	true	500	false	200000000	10000
+gate	41	59	true	true	500	true	200000000	10000
+gate	41	60	false	true	500	false	200000000	13500
+gate	41	60	true	true	500	true	200000000	13500
+gate	41	100	false	true	500	false	200000000	13500
+gate	41	100	true	true	500	true	200000000	13500
+gate	42	18	false	false	500	false	200000000	10000
+gate	42	18	true	false	500	true	200000000	10000
+gate	42	35	false	false	500	false	200000000	10000
+gate	42	35	true	false	500	true	200000000	10000
+gate	42	59	false	false	500	false	200000000	10000
+gate	42	59	true	false	500	true	200000000	10000
+gate	42	60	false	false	500	false	200000000	13500
+gate	42	60	true	false	500	true	200000000	13500
+gate	42	100	false	false	500	false	200000000	13500
+gate	42	100	true	false	500	true	200000000	13500
+gate	43	18	false	false	500	false	200000000	10000
+gate	43	18	true	false	500	true	200000000	10000
+gate	43	35	false	false	500	false	200000000	10000
+gate	43	35	true	false	500	true	200000000	10000
+gate	43	59	false	false	500	false	200000000	10000
+gate	43	59	true	false	500	true	200000000	10000
+gate	43	60	false	false	500	false	200000000	13500
+gate	43	60	true	false	500	true	200000000	13500
+gate	43	100	false	false	500	false	200000000	13500
+gate	43	100	true	false	500	true	200000000	13500
+gate	40	18	false	true	500	false	200000000	10000
+gate	40	18	true	true	500	true	200000000	10000
+gate	40	35	false	true	500	false	200000000	10000
+gate	40	35	true	true	500	true	200000000	10000
+gate	40	59	false	true	500	false	200000000	10000
+gate	40	59	true	true	500	true	200000000	10000
+gate	40	60	false	true	500	false	200000000	13500
+gate	40	60	true	true	500	true	200000000	13500
+gate	40	100	false	true	500	false	200000000	13500
+gate	40	100	true	true	500	true	200000000	13500
+gate	41	18	false	true	500	false	200000000	10000
+gate	41	18	true	true	500	true	200000000	10000
+gate	41	35	false	true	500	false	200000000	10000
+gate	41	35	true	true	500	true	200000000	10000
+gate	41	59	false	true	500	false	200000000	10000
+gate	41	59	true	true	500	true	200000000	10000
+gate	41	60	false	true	500	false	200000000	13500
+gate	41	60	true	true	500	true	200000000	13500
+gate	41	100	false	true	500	false	200000000	13500
+gate	41	100	true	true	500	true	200000000	13500
+gate	42	18	false	false	500	false	200000000	10000
+gate	42	18	true	false	500	true	200000000	10000
+gate	42	35	false	false	500	false	200000000	10000
+gate	42	35	true	false	500	true	200000000	10000
+gate	42	59	false	false	500	false	200000000	10000
+gate	42	59	true	false	500	true	200000000	10000
+gate	42	60	false	false	500	false	200000000	13500
+gate	42	60	true	false	500	true	200000000	13500
+gate	42	100	false	false	500	false	200000000	13500
+gate	42	100	true	false	500	true	200000000	13500
+gate	43	18	false	false	500	false	200000000	10000
+gate	43	18	true	false	500	true	200000000	10000
+gate	43	35	false	false	500	false	200000000	10000
+gate	43	35	true	false	500	true	200000000	10000
+gate	43	59	false	false	500	false	200000000	10000
+gate	43	59	true	false	500	true	200000000	10000
+gate	43	60	false	false	500	false	200000000	13500
+gate	43	60	true	false	500	true	200000000	13500
+gate	43	100	false	false	500	false	200000000	13500
+gate	43	100	true	false	500	true	200000000	13500
+gate	40	18	false	true	500	false	200000000	10000
+gate	40	18	true	true	500	true	200000000	10000
+gate	40	35	false	true	500	false	200000000	10000
+gate	40	35	true	true	500	true	200000000	10000
+gate	40	59	false	true	500	false	200000000	10000
+gate	40	59	true	true	500	true	200000000	10000
+gate	40	60	false	true	500	false	200000000	13500
+gate	40	60	true	true	500	true	200000000	13500
+gate	40	100	false	true	500	false	200000000	13500
+gate	40	100	true	true	500	true	200000000	13500
+gate	41	18	false	true	500	false	200000000	10000
+gate	41	18	true	true	500	true	200000000	10000
+gate	41	35	false	true	500	false	200000000	10000
+gate	41	35	true	true	500	true	200000000	10000
+gate	41	59	false	true	500	false	200000000	10000
+gate	41	59	true	true	500	true	200000000	10000
+gate	41	60	false	true	500	false	200000000	13500
+gate	41	60	true	true	500	true	200000000	13500
+gate	41	100	false	true	500	false	200000000	13500
+gate	41	100	true	true	500	true	200000000	13500
+gate	42	18	false	false	500	false	200000000	10000
+gate	42	18	true	false	500	true	200000000	10000
+gate	42	35	false	false	500	false	200000000	10000
+gate	42	35	true	false	500	true	200000000	10000
+gate	42	59	false	false	500	false	200000000	10000
+gate	42	59	true	false	500	true	200000000	10000
+gate	42	60	false	false	500	false	200000000	13500
+gate	42	60	true	false	500	true	200000000	13500
+gate	42	100	false	false	500	false	200000000	13500
+gate	42	100	true	false	500	true	200000000	13500
+gate	43	18	false	false	500	false	200000000	10000
+gate	43	18	true	false	500	true	200000000	10000
+gate	43	35	false	false	500	false	200000000	10000
+gate	43	35	true	false	500	true	200000000	10000
+gate	43	59	false	false	500	false	200000000	10000
+gate	43	59	true	false	500	true	200000000	10000
+gate	43	60	false	false	500	false	200000000	13500
+gate	43	60	true	false	500	true	200000000	13500
+gate	43	100	false	false	500	false	200000000	13500
+gate	43	100	true	false	500	true	200000000	13500
+gate	48	18	false	true	10000	false	200000000	10000
+gate	48	18	true	true	10000	false	200000000	10000
+gate	48	35	false	true	10000	false	200000000	10000
+gate	48	35	true	true	10000	false	200000000	10000
+gate	48	59	false	true	10000	false	200000000	10000
+gate	48	59	true	true	10000	false	200000000	10000
+gate	48	60	false	true	10000	false	200000000	13500
+gate	48	60	true	true	10000	false	200000000	13500
+gate	48	100	false	true	10000	false	200000000	13500
+gate	48	100	true	true	10000	false	200000000	13500
+gate	49	18	false	true	10000	false	200000000	10000
+gate	49	18	true	true	10000	false	200000000	10000
+gate	49	35	false	true	10000	false	200000000	10000
+gate	49	35	true	true	10000	false	200000000	10000
+gate	49	59	false	true	10000	false	200000000	10000
+gate	49	59	true	true	10000	false	200000000	10000
+gate	49	60	false	true	10000	false	200000000	13500
+gate	49	60	true	true	10000	false	200000000	13500
+gate	49	100	false	true	10000	false	200000000	13500
+gate	49	100	true	true	10000	false	200000000	13500
+gate	50	18	false	false	10000	false	200000000	10000
+gate	50	18	true	false	10000	false	200000000	10000
+gate	50	35	false	false	10000	false	200000000	10000
+gate	50	35	true	false	10000	false	200000000	10000
+gate	50	59	false	false	10000	false	200000000	10000
+gate	50	59	true	false	10000	false	200000000	10000
+gate	50	60	false	false	10000	false	200000000	13500
+gate	50	60	true	false	10000	false	200000000	13500
+gate	50	100	false	false	10000	false	200000000	13500
+gate	50	100	true	false	10000	false	200000000	13500
+gate	51	18	false	false	10000	false	200000000	10000
+gate	51	18	true	false	10000	false	200000000	10000
+gate	51	35	false	false	10000	false	200000000	10000
+gate	51	35	true	false	10000	false	200000000	10000
+gate	51	59	false	false	10000	false	200000000	10000
+gate	51	59	true	false	10000	false	200000000	10000
+gate	51	60	false	false	10000	false	200000000	13500
+gate	51	60	true	false	10000	false	200000000	13500
+gate	51	100	false	false	10000	false	200000000	13500
+gate	51	100	true	false	10000	false	200000000	13500
+gate	56	18	false	true	500	false	200000000	10000
+gate	56	18	true	true	500	false	200000000	10000
+gate	56	35	false	true	500	false	200000000	10000
+gate	56	35	true	true	500	false	200000000	10000
+gate	56	59	false	true	500	false	200000000	10000
+gate	56	59	true	true	500	false	200000000	10000
+gate	56	60	false	true	500	false	200000000	13500
+gate	56	60	true	true	500	false	200000000	13500
+gate	56	100	false	true	500	false	200000000	13500
+gate	56	100	true	true	500	false	200000000	13500
+gate	57	18	false	true	500	false	200000000	10000
+gate	57	18	true	true	500	false	200000000	10000
+gate	57	35	false	true	500	false	200000000	10000
+gate	57	35	true	true	500	false	200000000	10000
+gate	57	59	false	true	500	false	200000000	10000
+gate	57	59	true	true	500	false	200000000	10000
+gate	57	60	false	true	500	false	200000000	13500
+gate	57	60	true	true	500	false	200000000	13500
+gate	57	100	false	true	500	false	200000000	13500
+gate	57	100	true	true	500	false	200000000	13500
+gate	58	18	false	false	500	false	200000000	10000
+gate	58	18	true	false	500	false	200000000	10000
+gate	58	35	false	false	500	false	200000000	10000
+gate	58	35	true	false	500	false	200000000	10000
+gate	58	59	false	false	500	false	200000000	10000
+gate	58	59	true	false	500	false	200000000	10000
+gate	58	60	false	false	500	false	200000000	13500
+gate	58	60	true	false	500	false	200000000	13500
+gate	58	100	false	false	500	false	200000000	13500
+gate	58	100	true	false	500	false	200000000	13500
+gate	59	18	false	false	500	false	200000000	10000
+gate	59	18	true	false	500	false	200000000	10000
+gate	59	35	false	false	500	false	200000000	10000
+gate	59	35	true	false	500	false	200000000	10000
+gate	59	59	false	false	500	false	200000000	10000
+gate	59	59	true	false	500	false	200000000	10000
+gate	59	60	false	false	500	false	200000000	13500
+gate	59	60	true	false	500	false	200000000	13500
+gate	59	100	false	false	500	false	200000000	13500
+gate	59	100	true	false	500	false	200000000	13500
+gate	56	18	false	true	500	false	200000000	10000
+gate	56	18	true	true	500	false	200000000	10000
+gate	56	35	false	true	500	false	200000000	10000
+gate	56	35	true	true	500	false	200000000	10000
+gate	56	59	false	true	500	false	200000000	10000
+gate	56	59	true	true	500	false	200000000	10000
+gate	56	60	false	true	500	false	200000000	13500
+gate	56	60	true	true	500	false	200000000	13500
+gate	56	100	false	true	500	false	200000000	13500
+gate	56	100	true	true	500	false	200000000	13500
+gate	57	18	false	true	500	false	200000000	10000
+gate	57	18	true	true	500	false	200000000	10000
+gate	57	35	false	true	500	false	200000000	10000
+gate	57	35	true	true	500	false	200000000	10000
+gate	57	59	false	true	500	false	200000000	10000
+gate	57	59	true	true	500	false	200000000	10000
+gate	57	60	false	true	500	false	200000000	13500
+gate	57	60	true	true	500	false	200000000	13500
+gate	57	100	false	true	500	false	200000000	13500
+gate	57	100	true	true	500	false	200000000	13500
+gate	58	18	false	false	500	false	200000000	10000
+gate	58	18	true	false	500	false	200000000	10000
+gate	58	35	false	false	500	false	200000000	10000
+gate	58	35	true	false	500	false	200000000	10000
+gate	58	59	false	false	500	false	200000000	10000
+gate	58	59	true	false	500	false	200000000	10000
+gate	58	60	false	false	500	false	200000000	13500
+gate	58	60	true	false	500	false	200000000	13500
+gate	58	100	false	false	500	false	200000000	13500
+gate	58	100	true	false	500	false	200000000	13500
+gate	59	18	false	false	500	false	200000000	10000
+gate	59	18	true	false	500	false	200000000	10000
+gate	59	35	false	false	500	false	200000000	10000
+gate	59	35	true	false	500	false	200000000	10000
+gate	59	59	false	false	500	false	200000000	10000
+gate	59	59	true	false	500	false	200000000	10000
+gate	59	60	false	false	500	false	200000000	13500
+gate	59	60	true	false	500	false	200000000	13500
+gate	59	100	false	false	500	false	200000000	13500
+gate	59	100	true	false	500	false	200000000	13500
+gate	56	18	false	true	500	false	200000000	10000
+gate	56	18	true	true	500	false	200000000	10000
+gate	56	35	false	true	500	false	200000000	10000
+gate	56	35	true	true	500	false	200000000	10000
+gate	56	59	false	true	500	false	200000000	10000
+gate	56	59	true	true	500	false	200000000	10000
+gate	56	60	false	true	500	false	200000000	13500
+gate	56	60	true	true	500	false	200000000	13500
+gate	56	100	false	true	500	false	200000000	13500
+gate	56	100	true	true	500	false	200000000	13500
+gate	57	18	false	true	500	false	200000000	10000
+gate	57	18	true	true	500	false	200000000	10000
+gate	57	35	false	true	500	false	200000000	10000
+gate	57	35	true	true	500	false	200000000	10000
+gate	57	59	false	true	500	false	200000000	10000
+gate	57	59	true	true	500	false	200000000	10000
+gate	57	60	false	true	500	false	200000000	13500
+gate	57	60	true	true	500	false	200000000	13500
+gate	57	100	false	true	500	false	200000000	13500
+gate	57	100	true	true	500	false	200000000	13500
+gate	58	18	false	false	500	false	200000000	10000
+gate	58	18	true	false	500	false	200000000	10000
+gate	58	35	false	false	500	false	200000000	10000
+gate	58	35	true	false	500	false	200000000	10000
+gate	58	59	false	false	500	false	200000000	10000
+gate	58	59	true	false	500	false	200000000	10000
+gate	58	60	false	false	500	false	200000000	13500
+gate	58	60	true	false	500	false	200000000	13500
+gate	58	100	false	false	500	false	200000000	13500
+gate	58	100	true	false	500	false	200000000	13500
+gate	59	18	false	false	500	false	200000000	10000
+gate	59	18	true	false	500	false	200000000	10000
+gate	59	35	false	false	500	false	200000000	10000
+gate	59	35	true	false	500	false	200000000	10000
+gate	59	59	false	false	500	false	200000000	10000
+gate	59	59	true	false	500	false	200000000	10000
+gate	59	60	false	false	500	false	200000000	13500
+gate	59	60	true	false	500	false	200000000	13500
+gate	59	100	false	false	500	false	200000000	13500
+gate	59	100	true	false	500	false	200000000	13500
+gate	36	18	false	true	10000	false	200000000	10000
+gate	36	18	true	true	10000	false	200000000	10000
+gate	36	35	false	true	10000	false	200000000	10000
+gate	36	35	true	true	10000	false	200000000	10000
+gate	36	59	false	true	10000	false	200000000	10000
+gate	36	59	true	true	10000	false	200000000	10000
+gate	36	60	false	true	10000	false	200000000	13500
+gate	36	60	true	true	10000	false	200000000	13500
+gate	36	100	false	true	10000	false	200000000	13500
+gate	36	100	true	true	10000	false	200000000	13500
+gate	37	18	false	true	10000	false	200000000	10000
+gate	37	18	true	true	10000	false	200000000	10000
+gate	37	35	false	true	10000	false	200000000	10000
+gate	37	35	true	true	10000	false	200000000	10000
+gate	37	59	false	true	10000	false	200000000	10000
+gate	37	59	true	true	10000	false	200000000	10000
+gate	37	60	false	true	10000	false	200000000	13500
+gate	37	60	true	true	10000	false	200000000	13500
+gate	37	100	false	true	10000	false	200000000	13500
+gate	37	100	true	true	10000	false	200000000	13500
+gate	38	18	false	false	10000	false	200000000	10000
+gate	38	18	true	false	10000	false	200000000	10000
+gate	38	35	false	false	10000	false	200000000	10000
+gate	38	35	true	false	10000	false	200000000	10000
+gate	38	59	false	false	10000	false	200000000	10000
+gate	38	59	true	false	10000	false	200000000	10000
+gate	38	60	false	false	10000	false	200000000	13500
+gate	38	60	true	false	10000	false	200000000	13500
+gate	38	100	false	false	10000	false	200000000	13500
+gate	38	100	true	false	10000	false	200000000	13500
+gate	39	18	false	false	10000	false	200000000	10000
+gate	39	18	true	false	10000	false	200000000	10000
+gate	39	35	false	false	10000	false	200000000	10000
+gate	39	35	true	false	10000	false	200000000	10000
+gate	39	59	false	false	10000	false	200000000	10000
+gate	39	59	true	false	10000	false	200000000	10000
+gate	39	60	false	false	10000	false	200000000	13500
+gate	39	60	true	false	10000	false	200000000	13500
+gate	39	100	false	false	10000	false	200000000	13500
+gate	39	100	true	false	10000	false	200000000	13500
+gate	44	18	false	true	500	false	200000000	10000
+gate	44	18	true	true	500	false	200000000	10000
+gate	44	35	false	true	500	false	200000000	10000
+gate	44	35	true	true	500	false	200000000	10000
+gate	44	59	false	true	500	false	200000000	10000
+gate	44	59	true	true	500	false	200000000	10000
+gate	44	60	false	true	500	false	200000000	13500
+gate	44	60	true	true	500	false	200000000	13500
+gate	44	100	false	true	500	false	200000000	13500
+gate	44	100	true	true	500	false	200000000	13500
+gate	45	18	false	true	500	false	200000000	10000
+gate	45	18	true	true	500	false	200000000	10000
+gate	45	35	false	true	500	false	200000000	10000
+gate	45	35	true	true	500	false	200000000	10000
+gate	45	59	false	true	500	false	200000000	10000
+gate	45	59	true	true	500	false	200000000	10000
+gate	45	60	false	true	500	false	200000000	13500
+gate	45	60	true	true	500	false	200000000	13500
+gate	45	100	false	true	500	false	200000000	13500
+gate	45	100	true	true	500	false	200000000	13500
+gate	46	18	false	false	500	false	200000000	10000
+gate	46	18	true	false	500	false	200000000	10000
+gate	46	35	false	false	500	false	200000000	10000
+gate	46	35	true	false	500	false	200000000	10000
+gate	46	59	false	false	500	false	200000000	10000
+gate	46	59	true	false	500	false	200000000	10000
+gate	46	60	false	false	500	false	200000000	13500
+gate	46	60	true	false	500	false	200000000	13500
+gate	46	100	false	false	500	false	200000000	13500
+gate	46	100	true	false	500	false	200000000	13500
+gate	47	18	false	false	500	false	200000000	10000
+gate	47	18	true	false	500	false	200000000	10000
+gate	47	35	false	false	500	false	200000000	10000
+gate	47	35	true	false	500	false	200000000	10000
+gate	47	59	false	false	500	false	200000000	10000
+gate	47	59	true	false	500	false	200000000	10000
+gate	47	60	false	false	500	false	200000000	13500
+gate	47	60	true	false	500	false	200000000	13500
+gate	47	100	false	false	500	false	200000000	13500
+gate	47	100	true	false	500	false	200000000	13500
+gate	44	18	false	true	500	false	200000000	10000
+gate	44	18	true	true	500	false	200000000	10000
+gate	44	35	false	true	500	false	200000000	10000
+gate	44	35	true	true	500	false	200000000	10000
+gate	44	59	false	true	500	false	200000000	10000
+gate	44	59	true	true	500	false	200000000	10000
+gate	44	60	false	true	500	false	200000000	13500
+gate	44	60	true	true	500	false	200000000	13500
+gate	44	100	false	true	500	false	200000000	13500
+gate	44	100	true	true	500	false	200000000	13500
+gate	45	18	false	true	500	false	200000000	10000
+gate	45	18	true	true	500	false	200000000	10000
+gate	45	35	false	true	500	false	200000000	10000
+gate	45	35	true	true	500	false	200000000	10000
+gate	45	59	false	true	500	false	200000000	10000
+gate	45	59	true	true	500	false	200000000	10000
+gate	45	60	false	true	500	false	200000000	13500
+gate	45	60	true	true	500	false	200000000	13500
+gate	45	100	false	true	500	false	200000000	13500
+gate	45	100	true	true	500	false	200000000	13500
+gate	46	18	false	false	500	false	200000000	10000
+gate	46	18	true	false	500	false	200000000	10000
+gate	46	35	false	false	500	false	200000000	10000
+gate	46	35	true	false	500	false	200000000	10000
+gate	46	59	false	false	500	false	200000000	10000
+gate	46	59	true	false	500	false	200000000	10000
+gate	46	60	false	false	500	false	200000000	13500
+gate	46	60	true	false	500	false	200000000	13500
+gate	46	100	false	false	500	false	200000000	13500
+gate	46	100	true	false	500	false	200000000	13500
+gate	47	18	false	false	500	false	200000000	10000
+gate	47	18	true	false	500	false	200000000	10000
+gate	47	35	false	false	500	false	200000000	10000
+gate	47	35	true	false	500	false	200000000	10000
+gate	47	59	false	false	500	false	200000000	10000
+gate	47	59	true	false	500	false	200000000	10000
+gate	47	60	false	false	500	false	200000000	13500
+gate	47	60	true	false	500	false	200000000	13500
+gate	47	100	false	false	500	false	200000000	13500
+gate	47	100	true	false	500	false	200000000	13500
+gate	44	18	false	true	500	false	200000000	10000
+gate	44	18	true	true	500	false	200000000	10000
+gate	44	35	false	true	500	false	200000000	10000
+gate	44	35	true	true	500	false	200000000	10000
+gate	44	59	false	true	500	false	200000000	10000
+gate	44	59	true	true	500	false	200000000	10000
+gate	44	60	false	true	500	false	200000000	13500
+gate	44	60	true	true	500	false	200000000	13500
+gate	44	100	false	true	500	false	200000000	13500
+gate	44	100	true	true	500	false	200000000	13500
+gate	45	18	false	true	500	false	200000000	10000
+gate	45	18	true	true	500	false	200000000	10000
+gate	45	35	false	true	500	false	200000000	10000
+gate	45	35	true	true	500	false	200000000	10000
+gate	45	59	false	true	500	false	200000000	10000
+gate	45	59	true	true	500	false	200000000	10000
+gate	45	60	false	true	500	false	200000000	13500
+gate	45	60	true	true	500	false	200000000	13500
+gate	45	100	false	true	500	false	200000000	13500
+gate	45	100	true	true	500	false	200000000	13500
+gate	46	18	false	false	500	false	200000000	10000
+gate	46	18	true	false	500	false	200000000	10000
+gate	46	35	false	false	500	false	200000000	10000
+gate	46	35	true	false	500	false	200000000	10000
+gate	46	59	false	false	500	false	200000000	10000
+gate	46	59	true	false	500	false	200000000	10000
+gate	46	60	false	false	500	false	200000000	13500
+gate	46	60	true	false	500	false	200000000	13500
+gate	46	100	false	false	500	false	200000000	13500
+gate	46	100	true	false	500	false	200000000	13500
+gate	47	18	false	false	500	false	200000000	10000
+gate	47	18	true	false	500	false	200000000	10000
+gate	47	35	false	false	500	false	200000000	10000
+gate	47	35	true	false	500	false	200000000	10000
+gate	47	59	false	false	500	false	200000000	10000
+gate	47	59	true	false	500	false	200000000	10000
+gate	47	60	false	false	500	false	200000000	13500
+gate	47	60	true	false	500	false	200000000	13500
+gate	47	100	false	false	500	false	200000000	13500
+gate	47	100	true	false	500	false	200000000	13500
+gate	52	18	false	true	10000	false	200000000	10000
+gate	52	18	true	true	10000	false	200000000	10000
+gate	52	35	false	true	10000	false	200000000	10000
+gate	52	35	true	true	10000	false	200000000	10000
+gate	52	59	false	true	10000	false	200000000	10000
+gate	52	59	true	true	10000	false	200000000	10000
+gate	52	60	false	true	10000	false	200000000	13500
+gate	52	60	true	true	10000	false	200000000	13500
+gate	52	100	false	true	10000	false	200000000	13500
+gate	52	100	true	true	10000	false	200000000	13500
+gate	53	18	false	true	10000	false	200000000	10000
+gate	53	18	true	true	10000	false	200000000	10000
+gate	53	35	false	true	10000	false	200000000	10000
+gate	53	35	true	true	10000	false	200000000	10000
+gate	53	59	false	true	10000	false	200000000	10000
+gate	53	59	true	true	10000	false	200000000	10000
+gate	53	60	false	true	10000	false	200000000	13500
+gate	53	60	true	true	10000	false	200000000	13500
+gate	53	100	false	true	10000	false	200000000	13500
+gate	53	100	true	true	10000	false	200000000	13500
+gate	54	18	false	false	10000	false	200000000	10000
+gate	54	18	true	false	10000	false	200000000	10000
+gate	54	35	false	false	10000	false	200000000	10000
+gate	54	35	true	false	10000	false	200000000	10000
+gate	54	59	false	false	10000	false	200000000	10000
+gate	54	59	true	false	10000	false	200000000	10000
+gate	54	60	false	false	10000	false	200000000	13500
+gate	54	60	true	false	10000	false	200000000	13500
+gate	54	100	false	false	10000	false	200000000	13500
+gate	54	100	true	false	10000	false	200000000	13500
+gate	55	18	false	false	10000	false	200000000	10000
+gate	55	18	true	false	10000	false	200000000	10000
+gate	55	35	false	false	10000	false	200000000	10000
+gate	55	35	true	false	10000	false	200000000	10000
+gate	55	59	false	false	10000	false	200000000	10000
+gate	55	59	true	false	10000	false	200000000	10000
+gate	55	60	false	false	10000	false	200000000	13500
+gate	55	60	true	false	10000	false	200000000	13500
+gate	55	100	false	false	10000	false	200000000	13500
+gate	55	100	true	false	10000	false	200000000	13500
+gate	60	18	false	true	500	false	200000000	10000
+gate	60	18	true	true	500	false	200000000	10000
+gate	60	35	false	true	500	false	200000000	10000
+gate	60	35	true	true	500	false	200000000	10000
+gate	60	59	false	true	500	false	200000000	10000
+gate	60	59	true	true	500	false	200000000	10000
+gate	60	60	false	true	500	false	200000000	13500
+gate	60	60	true	true	500	false	200000000	13500
+gate	60	100	false	true	500	false	200000000	13500
+gate	60	100	true	true	500	false	200000000	13500
+gate	61	18	false	true	500	false	200000000	10000
+gate	61	18	true	true	500	false	200000000	10000
+gate	61	35	false	true	500	false	200000000	10000
+gate	61	35	true	true	500	false	200000000	10000
+gate	61	59	false	true	500	false	200000000	10000
+gate	61	59	true	true	500	false	200000000	10000
+gate	61	60	false	true	500	false	200000000	13500
+gate	61	60	true	true	500	false	200000000	13500
+gate	61	100	false	true	500	false	200000000	13500
+gate	61	100	true	true	500	false	200000000	13500
+gate	62	18	false	false	500	false	200000000	10000
+gate	62	18	true	false	500	false	200000000	10000
+gate	62	35	false	false	500	false	200000000	10000
+gate	62	35	true	false	500	false	200000000	10000
+gate	62	59	false	false	500	false	200000000	10000
+gate	62	59	true	false	500	false	200000000	10000
+gate	62	60	false	false	500	false	200000000	13500
+gate	62	60	true	false	500	false	200000000	13500
+gate	62	100	false	false	500	false	200000000	13500
+gate	62	100	true	false	500	false	200000000	13500
+gate	63	18	false	false	500	false	200000000	10000
+gate	63	18	true	false	500	false	200000000	10000
+gate	63	35	false	false	500	false	200000000	10000
+gate	63	35	true	false	500	false	200000000	10000
+gate	63	59	false	false	500	false	200000000	10000
+gate	63	59	true	false	500	false	200000000	10000
+gate	63	60	false	false	500	false	200000000	13500
+gate	63	60	true	false	500	false	200000000	13500
+gate	63	100	false	false	500	false	200000000	13500
+gate	63	100	true	false	500	false	200000000	13500
+gate	60	18	false	true	500	false	200000000	10000
+gate	60	18	true	true	500	false	200000000	10000
+gate	60	35	false	true	500	false	200000000	10000
+gate	60	35	true	true	500	false	200000000	10000
+gate	60	59	false	true	500	false	200000000	10000
+gate	60	59	true	true	500	false	200000000	10000
+gate	60	60	false	true	500	false	200000000	13500
+gate	60	60	true	true	500	false	200000000	13500
+gate	60	100	false	true	500	false	200000000	13500
+gate	60	100	true	true	500	false	200000000	13500
+gate	61	18	false	true	500	false	200000000	10000
+gate	61	18	true	true	500	false	200000000	10000
+gate	61	35	false	true	500	false	200000000	10000
+gate	61	35	true	true	500	false	200000000	10000
+gate	61	59	false	true	500	false	200000000	10000
+gate	61	59	true	true	500	false	200000000	10000
+gate	61	60	false	true	500	false	200000000	13500
+gate	61	60	true	true	500	false	200000000	13500
+gate	61	100	false	true	500	false	200000000	13500
+gate	61	100	true	true	500	false	200000000	13500
+gate	62	18	false	false	500	false	200000000	10000
+gate	62	18	true	false	500	false	200000000	10000
+gate	62	35	false	false	500	false	200000000	10000
+gate	62	35	true	false	500	false	200000000	10000
+gate	62	59	false	false	500	false	200000000	10000
+gate	62	59	true	false	500	false	200000000	10000
+gate	62	60	false	false	500	false	200000000	13500
+gate	62	60	true	false	500	false	200000000	13500
+gate	62	100	false	false	500	false	200000000	13500
+gate	62	100	true	false	500	false	200000000	13500
+gate	63	18	false	false	500	false	200000000	10000
+gate	63	18	true	false	500	false	200000000	10000
+gate	63	35	false	false	500	false	200000000	10000
+gate	63	35	true	false	500	false	200000000	10000
+gate	63	59	false	false	500	false	200000000	10000
+gate	63	59	true	false	500	false	200000000	10000
+gate	63	60	false	false	500	false	200000000	13500
+gate	63	60	true	false	500	false	200000000	13500
+gate	63	100	false	false	500	false	200000000	13500
+gate	63	100	true	false	500	false	200000000	13500
+gate	60	18	false	true	500	false	200000000	10000
+gate	60	18	true	true	500	false	200000000	10000
+gate	60	35	false	true	500	false	200000000	10000
+gate	60	35	true	true	500	false	200000000	10000
+gate	60	59	false	true	500	false	200000000	10000
+gate	60	59	true	true	500	false	200000000	10000
+gate	60	60	false	true	500	false	200000000	13500
+gate	60	60	true	true	500	false	200000000	13500
+gate	60	100	false	true	500	false	200000000	13500
+gate	60	100	true	true	500	false	200000000	13500
+gate	61	18	false	true	500	false	200000000	10000
+gate	61	18	true	true	500	false	200000000	10000
+gate	61	35	false	true	500	false	200000000	10000
+gate	61	35	true	true	500	false	200000000	10000
+gate	61	59	false	true	500	false	200000000	10000
+gate	61	59	true	true	500	false	200000000	10000
+gate	61	60	false	true	500	false	200000000	13500
+gate	61	60	true	true	500	false	200000000	13500
+gate	61	100	false	true	500	false	200000000	13500
+gate	61	100	true	true	500	false	200000000	13500
+gate	62	18	false	false	500	false	200000000	10000
+gate	62	18	true	false	500	false	200000000	10000
+gate	62	35	false	false	500	false	200000000	10000
+gate	62	35	true	false	500	false	200000000	10000
+gate	62	59	false	false	500	false	200000000	10000
+gate	62	59	true	false	500	false	200000000	10000
+gate	62	60	false	false	500	false	200000000	13500
+gate	62	60	true	false	500	false	200000000	13500
+gate	62	100	false	false	500	false	200000000	13500
+gate	62	100	true	false	500	false	200000000	13500
+gate	63	18	false	false	500	false	200000000	10000
+gate	63	18	true	false	500	false	200000000	10000
+gate	63	35	false	false	500	false	200000000	10000
+gate	63	35	true	false	500	false	200000000	10000
+gate	63	59	false	false	500	false	200000000	10000
+gate	63	59	true	false	500	false	200000000	10000
+gate	63	60	false	false	500	false	200000000	13500
+gate	63	60	true	false	500	false	200000000	13500
+gate	63	100	false	false	500	false	200000000	13500
+gate	63	100	true	false	500	false	200000000	13500
+caffeine	2	0	0	0	0	400	false
+caffeine	2	0	0	0	100	400	false
+caffeine	2	0	0	0	250	400	false
+caffeine	2	0	0	0	300	400	false
+caffeine	2	0	100	0	100	400	false
+caffeine	2	0	100	0	250	400	false
+caffeine	2	0	250	0	250	400	true
+caffeine	2	0	250	0	300	400	true
+caffeine	2	0	300	0	300	400	true
+caffeine	2	0	0	86399999	0	400	false
+caffeine	2	0	0	86399999	100	400	false
+caffeine	2	0	0	86399999	250	400	false
+caffeine	2	0	0	86399999	300	400	false
+caffeine	2	0	100	86399999	100	400	false
+caffeine	2	0	100	86399999	250	400	false
+caffeine	2	0	250	86399999	250	400	true
+caffeine	2	0	250	86399999	300	400	true
+caffeine	2	0	300	86399999	300	400	true
+caffeine	2	0	0	86400000	0	400	false
+caffeine	2	0	0	86400000	100	400	false
+caffeine	2	0	0	86400000	250	400	false
+caffeine	2	0	0	86400000	300	400	false
+caffeine	2	0	100	86400000	100	400	false
+caffeine	2	0	100	86400000	250	400	false
+caffeine	2	0	100	86400000	300	400	false
+caffeine	2	0	250	86400000	250	400	false
+caffeine	2	0	250	86400000	300	400	false
+caffeine	2	0	300	86400000	300	400	false
+caffeine	2	0	0	172800000	0	400	false
+caffeine	2	0	0	172800000	100	400	false
+caffeine	2	0	0	172800000	250	400	false
+caffeine	2	0	0	172800000	300	400	false
+caffeine	2	0	100	172800000	100	400	false
+caffeine	2	0	100	172800000	250	400	false
+caffeine	2	0	100	172800000	300	400	false
+caffeine	2	0	250	172800000	250	400	false
+caffeine	2	0	250	172800000	300	400	false
+caffeine	2	0	300	172800000	300	400	false
+caffeine	2	86399999	0	86399999	0	400	false
+caffeine	2	86399999	0	86399999	100	400	false
+caffeine	2	86399999	0	86399999	250	400	false
+caffeine	2	86399999	0	86399999	300	400	false
+caffeine	2	86399999	100	86399999	100	400	false
+caffeine	2	86399999	100	86399999	250	400	false
+caffeine	2	86399999	250	86399999	250	400	true
+caffeine	2	86399999	250	86399999	300	400	true
+caffeine	2	86399999	300	86399999	300	400	true
+caffeine	2	86399999	0	86400000	0	400	false
+caffeine	2	86399999	0	86400000	100	400	false
+caffeine	2	86399999	0	86400000	250	400	false
+caffeine	2	86399999	0	86400000	300	400	false
+caffeine	2	86399999	100	86400000	100	400	false
+caffeine	2	86399999	100	86400000	250	400	false
+caffeine	2	86399999	250	86400000	250	400	true
+caffeine	2	86399999	250	86400000	300	400	true
+caffeine	2	86399999	300	86400000	300	400	true
+caffeine	2	86399999	0	172800000	0	400	false
+caffeine	2	86399999	0	172800000	100	400	false
+caffeine	2	86399999	0	172800000	250	400	false
+caffeine	2	86399999	0	172800000	300	400	false
+caffeine	2	86399999	100	172800000	100	400	false
+caffeine	2	86399999	100	172800000	250	400	false
+caffeine	2	86399999	100	172800000	300	400	false
+caffeine	2	86399999	250	172800000	250	400	false
+caffeine	2	86399999	250	172800000	300	400	false
+caffeine	2	86399999	300	172800000	300	400	false
+caffeine	2	86400000	0	86400000	0	400	false
+caffeine	2	86400000	0	86400000	100	400	false
+caffeine	2	86400000	0	86400000	250	400	false
+caffeine	2	86400000	0	86400000	300	400	false
+caffeine	2	86400000	100	86400000	100	400	false
+caffeine	2	86400000	100	86400000	250	400	false
+caffeine	2	86400000	250	86400000	250	400	true
+caffeine	2	86400000	250	86400000	300	400	true
+caffeine	2	86400000	300	86400000	300	400	true
+caffeine	2	86400000	0	172800000	0	400	false
+caffeine	2	86400000	0	172800000	100	400	false
+caffeine	2	86400000	0	172800000	250	400	false
+caffeine	2	86400000	0	172800000	300	400	false
+caffeine	2	86400000	100	172800000	100	400	false
+caffeine	2	86400000	100	172800000	250	400	false
+caffeine	2	86400000	100	172800000	300	400	false
+caffeine	2	86400000	250	172800000	250	400	false
+caffeine	2	86400000	250	172800000	300	400	false
+caffeine	2	86400000	300	172800000	300	400	false
+caffeine	2	172800000	0	172800000	0	400	false
+caffeine	2	172800000	0	172800000	100	400	false
+caffeine	2	172800000	0	172800000	250	400	false
+caffeine	2	172800000	0	172800000	300	400	false
+caffeine	2	172800000	100	172800000	100	400	false
+caffeine	2	172800000	100	172800000	250	400	false
+caffeine	2	172800000	250	172800000	250	400	true
+caffeine	2	172800000	250	172800000	300	400	true
+caffeine	2	172800000	300	172800000	300	400	true
+caffeine	3	0	0	0	0	0	0	400	false
+caffeine	3	0	0	0	0	0	100	400	false
+caffeine	3	0	0	0	0	0	250	400	false
+caffeine	3	0	0	0	0	0	300	400	false
+caffeine	3	0	0	0	100	0	100	400	false
+caffeine	3	0	0	0	100	0	250	400	false
+caffeine	3	0	0	0	250	0	250	400	true
+caffeine	3	0	0	0	250	0	300	400	true
+caffeine	3	0	0	0	300	0	300	400	true
+caffeine	3	0	100	0	100	0	100	400	false
+caffeine	3	0	100	0	100	0	250	400	true
+caffeine	3	0	100	0	100	0	300	400	true
+caffeine	3	0	100	0	250	0	250	400	true
+caffeine	3	0	100	0	250	0	300	400	true
+caffeine	3	0	250	0	250	0	250	400	true
+caffeine	3	0	250	0	250	0	300	400	true
+caffeine	3	0	250	0	300	0	300	400	true
+caffeine	3	0	300	0	300	0	300	400	true
+caffeine	3	0	0	0	0	86399999	0	400	false
+caffeine	3	0	0	0	0	86399999	100	400	false
+caffeine	3	0	0	0	0	86399999	250	400	false
+caffeine	3	0	0	0	0	86399999	300	400	false
+caffeine	3	0	0	0	100	86399999	100	400	false
+caffeine	3	0	0	0	100	86399999	250	400	false
+caffeine	3	0	0	0	250	86399999	250	400	true
+caffeine	3	0	0	0	250	86399999	300	400	true
+caffeine	3	0	0	0	300	86399999	300	400	true
+caffeine	3	0	100	0	100	86399999	100	400	false
+caffeine	3	0	100	0	100	86399999	250	400	true
+caffeine	3	0	100	0	100	86399999	300	400	true
+caffeine	3	0	100	0	250	86399999	250	400	true
+caffeine	3	0	100	0	250	86399999	300	400	true
+caffeine	3	0	250	0	250	86399999	250	400	true
+caffeine	3	0	250	0	250	86399999	300	400	true
+caffeine	3	0	250	0	300	86399999	300	400	true
+caffeine	3	0	300	0	300	86399999	300	400	true
+caffeine	3	0	0	0	0	86400000	0	400	false
+caffeine	3	0	0	0	0	86400000	100	400	false
+caffeine	3	0	0	0	0	86400000	250	400	false
+caffeine	3	0	0	0	0	86400000	300	400	false
+caffeine	3	0	0	0	100	86400000	100	400	false
+caffeine	3	0	0	0	100	86400000	250	400	false
+caffeine	3	0	0	0	100	86400000	300	400	false
+caffeine	3	0	0	0	250	86400000	250	400	false
+caffeine	3	0	0	0	250	86400000	300	400	false
+caffeine	3	0	0	0	300	86400000	300	400	false
+caffeine	3	0	100	0	100	86400000	100	400	false
+caffeine	3	0	100	0	100	86400000	250	400	false
+caffeine	3	0	100	0	100	86400000	300	400	false
+caffeine	3	0	100	0	250	86400000	250	400	false
+caffeine	3	0	100	0	250	86400000	300	400	false
+caffeine	3	0	250	0	250	86400000	250	400	true
+caffeine	3	0	250	0	250	86400000	300	400	true
+caffeine	3	0	250	0	300	86400000	300	400	true
+caffeine	3	0	300	0	300	86400000	300	400	true
+caffeine	3	0	0	0	0	172800000	0	400	false
+caffeine	3	0	0	0	0	172800000	100	400	false
+caffeine	3	0	0	0	0	172800000	250	400	false
+caffeine	3	0	0	0	0	172800000	300	400	false
+caffeine	3	0	0	0	100	172800000	100	400	false
+caffeine	3	0	0	0	100	172800000	250	400	false
+caffeine	3	0	0	0	100	172800000	300	400	false
+caffeine	3	0	0	0	250	172800000	250	400	false
+caffeine	3	0	0	0	250	172800000	300	400	false
+caffeine	3	0	0	0	300	172800000	300	400	false
+caffeine	3	0	100	0	100	172800000	100	400	false
+caffeine	3	0	100	0	100	172800000	250	400	false
+caffeine	3	0	100	0	100	172800000	300	400	false
+caffeine	3	0	100	0	250	172800000	250	400	false
+caffeine	3	0	100	0	250	172800000	300	400	false
+caffeine	3	0	250	0	250	172800000	250	400	true
+caffeine	3	0	250	0	250	172800000	300	400	true
+caffeine	3	0	250	0	300	172800000	300	400	true
+caffeine	3	0	300	0	300	172800000	300	400	true
+caffeine	3	0	0	86399999	0	86399999	0	400	false
+caffeine	3	0	0	86399999	0	86399999	100	400	false
+caffeine	3	0	0	86399999	0	86399999	250	400	false
+caffeine	3	0	0	86399999	0	86399999	300	400	false
+caffeine	3	0	0	86399999	100	86399999	100	400	false
+caffeine	3	0	0	86399999	100	86399999	250	400	false
+caffeine	3	0	0	86399999	250	86399999	250	400	true
+caffeine	3	0	0	86399999	250	86399999	300	400	true
+caffeine	3	0	0	86399999	300	86399999	300	400	true
+caffeine	3	0	100	86399999	100	86399999	100	400	false
+caffeine	3	0	100	86399999	100	86399999	250	400	true
+caffeine	3	0	100	86399999	100	86399999	300	400	true
+caffeine	3	0	100	86399999	250	86399999	250	400	true
+caffeine	3	0	100	86399999	250	86399999	300	400	true
+caffeine	3	0	250	86399999	250	86399999	250	400	true
+caffeine	3	0	250	86399999	250	86399999	300	400	true
+caffeine	3	0	250	86399999	300	86399999	300	400	true
+caffeine	3	0	300	86399999	300	86399999	300	400	true
+caffeine	3	0	0	86399999	0	86400000	0	400	false
+caffeine	3	0	0	86399999	0	86400000	100	400	false
+caffeine	3	0	0	86399999	0	86400000	250	400	false
+caffeine	3	0	0	86399999	0	86400000	300	400	false
+caffeine	3	0	0	86399999	100	86400000	100	400	false
+caffeine	3	0	0	86399999	100	86400000	250	400	false
+caffeine	3	0	0	86399999	250	86400000	250	400	true
+caffeine	3	0	0	86399999	250	86400000	300	400	true
+caffeine	3	0	0	86399999	300	86400000	300	400	true
+caffeine	3	0	100	86399999	100	86400000	100	400	false
+caffeine	3	0	100	86399999	100	86400000	250	400	false
+caffeine	3	0	100	86399999	250	86400000	250	400	true
+caffeine	3	0	100	86399999	250	86400000	300	400	true
+caffeine	3	0	250	86399999	250	86400000	250	400	true
+caffeine	3	0	250	86399999	250	86400000	300	400	true
+caffeine	3	0	250	86399999	300	86400000	300	400	true
+caffeine	3	0	300	86399999	300	86400000	300	400	true
+caffeine	3	0	0	86399999	0	172800000	0	400	false
+caffeine	3	0	0	86399999	0	172800000	100	400	false
+caffeine	3	0	0	86399999	0	172800000	250	400	false
+caffeine	3	0	0	86399999	0	172800000	300	400	false
+caffeine	3	0	0	86399999	100	172800000	100	400	false
+caffeine	3	0	0	86399999	100	172800000	250	400	false
+caffeine	3	0	0	86399999	100	172800000	300	400	false
+caffeine	3	0	0	86399999	250	172800000	250	400	false
+caffeine	3	0	0	86399999	250	172800000	300	400	false
+caffeine	3	0	0	86399999	300	172800000	300	400	false
+caffeine	3	0	100	86399999	100	172800000	100	400	false
+caffeine	3	0	100	86399999	100	172800000	250	400	false
+caffeine	3	0	100	86399999	100	172800000	300	400	false
+caffeine	3	0	100	86399999	250	172800000	250	400	false
+caffeine	3	0	100	86399999	250	172800000	300	400	false
+caffeine	3	0	250	86399999	250	172800000	250	400	true
+caffeine	3	0	250	86399999	250	172800000	300	400	true
+caffeine	3	0	250	86399999	300	172800000	300	400	true
+caffeine	3	0	300	86399999	300	172800000	300	400	true
+caffeine	3	0	0	86400000	0	86400000	0	400	false
+caffeine	3	0	0	86400000	0	86400000	100	400	false
+caffeine	3	0	0	86400000	0	86400000	250	400	false
+caffeine	3	0	0	86400000	0	86400000	300	400	false
+caffeine	3	0	0	86400000	100	86400000	100	400	false
+caffeine	3	0	0	86400000	100	86400000	250	400	false
+caffeine	3	0	0	86400000	250	86400000	250	400	true
+caffeine	3	0	0	86400000	250	86400000	300	400	true
+caffeine	3	0	0	86400000	300	86400000	300	400	true
+caffeine	3	0	100	86400000	100	86400000	100	400	false
+caffeine	3	0	100	86400000	100	86400000	250	400	false
+caffeine	3	0	100	86400000	250	86400000	250	400	true
+caffeine	3	0	100	86400000	250	86400000	300	400	true
+caffeine	3	0	100	86400000	300	86400000	300	400	true
+caffeine	3	0	250	86400000	250	86400000	250	400	true
+caffeine	3	0	250	86400000	250	86400000	300	400	true
+caffeine	3	0	250	86400000	300	86400000	300	400	true
+caffeine	3	0	300	86400000	300	86400000	300	400	true
+caffeine	3	0	0	86400000	0	172800000	0	400	false
+caffeine	3	0	0	86400000	0	172800000	100	400	false
+caffeine	3	0	0	86400000	0	172800000	250	400	false
+caffeine	3	0	0	86400000	0	172800000	300	400	false
+caffeine	3	0	0	86400000	100	172800000	100	400	false
+caffeine	3	0	0	86400000	100	172800000	250	400	false
+caffeine	3	0	0	86400000	100	172800000	300	400	false
+caffeine	3	0	0	86400000	250	172800000	250	400	false
+caffeine	3	0	0	86400000	250	172800000	300	400	false
+caffeine	3	0	0	86400000	300	172800000	300	400	false
+caffeine	3	0	100	86400000	100	172800000	100	400	false
+caffeine	3	0	100	86400000	100	172800000	250	400	false
+caffeine	3	0	100	86400000	100	172800000	300	400	false
+caffeine	3	0	100	86400000	250	172800000	250	400	false
+caffeine	3	0	100	86400000	250	172800000	300	400	false
+caffeine	3	0	100	86400000	300	172800000	300	400	false
+caffeine	3	0	250	86400000	250	172800000	250	400	false
+caffeine	3	0	250	86400000	250	172800000	300	400	false
+caffeine	3	0	250	86400000	300	172800000	300	400	false
+caffeine	3	0	300	86400000	300	172800000	300	400	false
+caffeine	3	0	0	172800000	0	172800000	0	400	false
+caffeine	3	0	0	172800000	0	172800000	100	400	false
+caffeine	3	0	0	172800000	0	172800000	250	400	false
+caffeine	3	0	0	172800000	0	172800000	300	400	false
+caffeine	3	0	0	172800000	100	172800000	100	400	false
+caffeine	3	0	0	172800000	100	172800000	250	400	false
+caffeine	3	0	0	172800000	250	172800000	250	400	true
+caffeine	3	0	0	172800000	250	172800000	300	400	true
+caffeine	3	0	0	172800000	300	172800000	300	400	true
+caffeine	3	0	100	172800000	100	172800000	100	400	false
+caffeine	3	0	100	172800000	100	172800000	250	400	false
+caffeine	3	0	100	172800000	250	172800000	250	400	true
+caffeine	3	0	100	172800000	250	172800000	300	400	true
+caffeine	3	0	100	172800000	300	172800000	300	400	true
+caffeine	3	0	250	172800000	250	172800000	250	400	true
+caffeine	3	0	250	172800000	250	172800000	300	400	true
+caffeine	3	0	250	172800000	300	172800000	300	400	true
+caffeine	3	0	300	172800000	300	172800000	300	400	true
+caffeine	3	86399999	0	86399999	0	86399999	0	400	false
+caffeine	3	86399999	0	86399999	0	86399999	100	400	false
+caffeine	3	86399999	0	86399999	0	86399999	250	400	false
+caffeine	3	86399999	0	86399999	0	86399999	300	400	false
+caffeine	3	86399999	0	86399999	100	86399999	100	400	false
+caffeine	3	86399999	0	86399999	100	86399999	250	400	false
+caffeine	3	86399999	0	86399999	250	86399999	250	400	true
+caffeine	3	86399999	0	86399999	250	86399999	300	400	true
+caffeine	3	86399999	0	86399999	300	86399999	300	400	true
+caffeine	3	86399999	100	86399999	100	86399999	100	400	false
+caffeine	3	86399999	100	86399999	100	86399999	250	400	true
+caffeine	3	86399999	100	86399999	100	86399999	300	400	true
+caffeine	3	86399999	100	86399999	250	86399999	250	400	true
+caffeine	3	86399999	100	86399999	250	86399999	300	400	true
+caffeine	3	86399999	250	86399999	250	86399999	250	400	true
+caffeine	3	86399999	250	86399999	250	86399999	300	400	true
+caffeine	3	86399999	250	86399999	300	86399999	300	400	true
+caffeine	3	86399999	300	86399999	300	86399999	300	400	true
+caffeine	3	86399999	0	86399999	0	86400000	0	400	false
+caffeine	3	86399999	0	86399999	0	86400000	100	400	false
+caffeine	3	86399999	0	86399999	0	86400000	250	400	false
+caffeine	3	86399999	0	86399999	0	86400000	300	400	false
+caffeine	3	86399999	0	86399999	100	86400000	100	400	false
+caffeine	3	86399999	0	86399999	100	86400000	250	400	false
+caffeine	3	86399999	0	86399999	250	86400000	250	400	true
+caffeine	3	86399999	0	86399999	250	86400000	300	400	true
+caffeine	3	86399999	0	86399999	300	86400000	300	400	true
+caffeine	3	86399999	100	86399999	100	86400000	100	400	false
+caffeine	3	86399999	100	86399999	100	86400000	250	400	true
+caffeine	3	86399999	100	86399999	100	86400000	300	400	true
+caffeine	3	86399999	100	86399999	250	86400000	250	400	true
+caffeine	3	86399999	100	86399999	250	86400000	300	400	true
+caffeine	3	86399999	250	86399999	250	86400000	250	400	true
+caffeine	3	86399999	250	86399999	250	86400000	300	400	true
+caffeine	3	86399999	250	86399999	300	86400000	300	400	true
+caffeine	3	86399999	300	86399999	300	86400000	300	400	true
+caffeine	3	86399999	0	86399999	0	172800000	0	400	false
+caffeine	3	86399999	0	86399999	0	172800000	100	400	false
+caffeine	3	86399999	0	86399999	0	172800000	250	400	false
+caffeine	3	86399999	0	86399999	0	172800000	300	400	false
+caffeine	3	86399999	0	86399999	100	172800000	100	400	false
+caffeine	3	86399999	0	86399999	100	172800000	250	400	false
+caffeine	3	86399999	0	86399999	100	172800000	300	400	false
+caffeine	3	86399999	0	86399999	250	172800000	250	400	false
+caffeine	3	86399999	0	86399999	250	172800000	300	400	false
+caffeine	3	86399999	0	86399999	300	172800000	300	400	false
+caffeine	3	86399999	100	86399999	100	172800000	100	400	false
+caffeine	3	86399999	100	86399999	100	172800000	250	400	false
+caffeine	3	86399999	100	86399999	100	172800000	300	400	false
+caffeine	3	86399999	100	86399999	250	172800000	250	400	false
+caffeine	3	86399999	100	86399999	250	172800000	300	400	false
+caffeine	3	86399999	250	86399999	250	172800000	250	400	true
+caffeine	3	86399999	250	86399999	250	172800000	300	400	true
+caffeine	3	86399999	250	86399999	300	172800000	300	400	true
+caffeine	3	86399999	300	86399999	300	172800000	300	400	true
+caffeine	3	86399999	0	86400000	0	86400000	0	400	false
+caffeine	3	86399999	0	86400000	0	86400000	100	400	false
+caffeine	3	86399999	0	86400000	0	86400000	250	400	false
+caffeine	3	86399999	0	86400000	0	86400000	300	400	false
+caffeine	3	86399999	0	86400000	100	86400000	100	400	false
+caffeine	3	86399999	0	86400000	100	86400000	250	400	false
+caffeine	3	86399999	0	86400000	250	86400000	250	400	true
+caffeine	3	86399999	0	86400000	250	86400000	300	400	true
+caffeine	3	86399999	0	86400000	300	86400000	300	400	true
+caffeine	3	86399999	100	86400000	100	86400000	100	400	false
+caffeine	3	86399999	100	86400000	100	86400000	250	400	true
+caffeine	3	86399999	100	86400000	100	86400000	300	400	true
+caffeine	3	86399999	100	86400000	250	86400000	250	400	true
+caffeine	3	86399999	100	86400000	250	86400000	300	400	true
+caffeine	3	86399999	250	86400000	250	86400000	250	400	true
+caffeine	3	86399999	250	86400000	250	86400000	300	400	true
+caffeine	3	86399999	250	86400000	300	86400000	300	400	true
+caffeine	3	86399999	300	86400000	300	86400000	300	400	true
+caffeine	3	86399999	0	86400000	0	172800000	0	400	false
+caffeine	3	86399999	0	86400000	0	172800000	100	400	false
+caffeine	3	86399999	0	86400000	0	172800000	250	400	false
+caffeine	3	86399999	0	86400000	0	172800000	300	400	false
+caffeine	3	86399999	0	86400000	100	172800000	100	400	false
+caffeine	3	86399999	0	86400000	100	172800000	250	400	false
+caffeine	3	86399999	0	86400000	100	172800000	300	400	false
+caffeine	3	86399999	0	86400000	250	172800000	250	400	false
+caffeine	3	86399999	0	86400000	250	172800000	300	400	false
+caffeine	3	86399999	0	86400000	300	172800000	300	400	false
+caffeine	3	86399999	100	86400000	100	172800000	100	400	false
+caffeine	3	86399999	100	86400000	100	172800000	250	400	false
+caffeine	3	86399999	100	86400000	100	172800000	300	400	false
+caffeine	3	86399999	100	86400000	250	172800000	250	400	false
+caffeine	3	86399999	100	86400000	250	172800000	300	400	false
+caffeine	3	86399999	250	86400000	250	172800000	250	400	true
+caffeine	3	86399999	250	86400000	250	172800000	300	400	true
+caffeine	3	86399999	250	86400000	300	172800000	300	400	true
+caffeine	3	86399999	300	86400000	300	172800000	300	400	true
+caffeine	3	86399999	0	172800000	0	172800000	0	400	false
+caffeine	3	86399999	0	172800000	0	172800000	100	400	false
+caffeine	3	86399999	0	172800000	0	172800000	250	400	false
+caffeine	3	86399999	0	172800000	0	172800000	300	400	false
+caffeine	3	86399999	0	172800000	100	172800000	100	400	false
+caffeine	3	86399999	0	172800000	100	172800000	250	400	false
+caffeine	3	86399999	0	172800000	250	172800000	250	400	true
+caffeine	3	86399999	0	172800000	250	172800000	300	400	true
+caffeine	3	86399999	0	172800000	300	172800000	300	400	true
+caffeine	3	86399999	100	172800000	100	172800000	100	400	false
+caffeine	3	86399999	100	172800000	100	172800000	250	400	false
+caffeine	3	86399999	100	172800000	250	172800000	250	400	true
+caffeine	3	86399999	100	172800000	250	172800000	300	400	true
+caffeine	3	86399999	100	172800000	300	172800000	300	400	true
+caffeine	3	86399999	250	172800000	250	172800000	250	400	true
+caffeine	3	86399999	250	172800000	250	172800000	300	400	true
+caffeine	3	86399999	250	172800000	300	172800000	300	400	true
+caffeine	3	86399999	300	172800000	300	172800000	300	400	true
+caffeine	3	86400000	0	86400000	0	86400000	0	400	false
+caffeine	3	86400000	0	86400000	0	86400000	100	400	false
+caffeine	3	86400000	0	86400000	0	86400000	250	400	false
+caffeine	3	86400000	0	86400000	0	86400000	300	400	false
+caffeine	3	86400000	0	86400000	100	86400000	100	400	false
+caffeine	3	86400000	0	86400000	100	86400000	250	400	false
+caffeine	3	86400000	0	86400000	250	86400000	250	400	true
+caffeine	3	86400000	0	86400000	250	86400000	300	400	true
+caffeine	3	86400000	0	86400000	300	86400000	300	400	true
+caffeine	3	86400000	100	86400000	100	86400000	100	400	false
+caffeine	3	86400000	100	86400000	100	86400000	250	400	true
+caffeine	3	86400000	100	86400000	100	86400000	300	400	true
+caffeine	3	86400000	100	86400000	250	86400000	250	400	true
+caffeine	3	86400000	100	86400000	250	86400000	300	400	true
+caffeine	3	86400000	250	86400000	250	86400000	250	400	true
+caffeine	3	86400000	250	86400000	250	86400000	300	400	true
+caffeine	3	86400000	250	86400000	300	86400000	300	400	true
+caffeine	3	86400000	300	86400000	300	86400000	300	400	true
+caffeine	3	86400000	0	86400000	0	172800000	0	400	false
+caffeine	3	86400000	0	86400000	0	172800000	100	400	false
+caffeine	3	86400000	0	86400000	0	172800000	250	400	false
+caffeine	3	86400000	0	86400000	0	172800000	300	400	false
+caffeine	3	86400000	0	86400000	100	172800000	100	400	false
+caffeine	3	86400000	0	86400000	100	172800000	250	400	false
+caffeine	3	86400000	0	86400000	100	172800000	300	400	false
+caffeine	3	86400000	0	86400000	250	172800000	250	400	false
+caffeine	3	86400000	0	86400000	250	172800000	300	400	false
+caffeine	3	86400000	0	86400000	300	172800000	300	400	false
+caffeine	3	86400000	100	86400000	100	172800000	100	400	false
+caffeine	3	86400000	100	86400000	100	172800000	250	400	false
+caffeine	3	86400000	100	86400000	100	172800000	300	400	false
+caffeine	3	86400000	100	86400000	250	172800000	250	400	false
+caffeine	3	86400000	100	86400000	250	172800000	300	400	false
+caffeine	3	86400000	250	86400000	250	172800000	250	400	true
+caffeine	3	86400000	250	86400000	250	172800000	300	400	true
+caffeine	3	86400000	250	86400000	300	172800000	300	400	true
+caffeine	3	86400000	300	86400000	300	172800000	300	400	true
+caffeine	3	86400000	0	172800000	0	172800000	0	400	false
+caffeine	3	86400000	0	172800000	0	172800000	100	400	false
+caffeine	3	86400000	0	172800000	0	172800000	250	400	false
+caffeine	3	86400000	0	172800000	0	172800000	300	400	false
+caffeine	3	86400000	0	172800000	100	172800000	100	400	false
+caffeine	3	86400000	0	172800000	100	172800000	250	400	false
+caffeine	3	86400000	0	172800000	250	172800000	250	400	true
+caffeine	3	86400000	0	172800000	250	172800000	300	400	true
+caffeine	3	86400000	0	172800000	300	172800000	300	400	true
+caffeine	3	86400000	100	172800000	100	172800000	100	400	false
+caffeine	3	86400000	100	172800000	100	172800000	250	400	false
+caffeine	3	86400000	100	172800000	250	172800000	250	400	true
+caffeine	3	86400000	100	172800000	250	172800000	300	400	true
+caffeine	3	86400000	100	172800000	300	172800000	300	400	true
+caffeine	3	86400000	250	172800000	250	172800000	250	400	true
+caffeine	3	86400000	250	172800000	250	172800000	300	400	true
+caffeine	3	86400000	250	172800000	300	172800000	300	400	true
+caffeine	3	86400000	300	172800000	300	172800000	300	400	true
+caffeine	3	172800000	0	172800000	0	172800000	0	400	false
+caffeine	3	172800000	0	172800000	0	172800000	100	400	false
+caffeine	3	172800000	0	172800000	0	172800000	250	400	false
+caffeine	3	172800000	0	172800000	0	172800000	300	400	false
+caffeine	3	172800000	0	172800000	100	172800000	100	400	false
+caffeine	3	172800000	0	172800000	100	172800000	250	400	false
+caffeine	3	172800000	0	172800000	250	172800000	250	400	true
+caffeine	3	172800000	0	172800000	250	172800000	300	400	true
+caffeine	3	172800000	0	172800000	300	172800000	300	400	true
+caffeine	3	172800000	100	172800000	100	172800000	100	400	false
+caffeine	3	172800000	100	172800000	100	172800000	250	400	true
+caffeine	3	172800000	100	172800000	100	172800000	300	400	true
+caffeine	3	172800000	100	172800000	250	172800000	250	400	true
+caffeine	3	172800000	100	172800000	250	172800000	300	400	true
+caffeine	3	172800000	250	172800000	250	172800000	250	400	true
+caffeine	3	172800000	250	172800000	250	172800000	300	400	true
+caffeine	3	172800000	250	172800000	300	172800000	300	400	true
+caffeine	3	172800000	300	172800000	300	172800000	300	400	true
+# skipped 39 caffeine rows within 0.000001 mg of the cap

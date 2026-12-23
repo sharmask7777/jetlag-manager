@@ -1,8 +1,8 @@
 # Rust Migration, Deterministic Compliance & Formal Verification Design
 
 **Date:** 2026-12-19  
-**Status:** Draft (pending user review)  
-**Scope:** Full migration of `packages/circadian_engine` (~9.5k LOC pure Dart) and the duplicated clinical-guard predicates in `lib/core/clinical_guard.dart` to a formally verified, cross-platform deterministic Rust workspace, integrated into the Flutter app via `dart:ffi` + Dart Build Hooks.
+**Status:** Draft design - partially implemented. The Dart engine remains the app's plan-generation path; the Rust engine is called via FFI for two clinical guards. What is verified today is tracked in [`formal/VERIFICATION.md`](../../../formal/VERIFICATION.md).  
+**Scope:** Migration of `packages/circadian_engine` (~9.5k LOC pure Dart) and the duplicated clinical-guard predicates in `lib/core/clinical_guard.dart` to a cross-platform deterministic Rust workspace, integrated into the Flutter app via `dart:ffi` + Dart Build Hooks. Formal verification covers only what [`formal/VERIFICATION.md`](../../../formal/VERIFICATION.md) records an artifact for; the remaining migration and verification work is roadmap.
 
 ---
 
@@ -21,16 +21,17 @@ Three concrete pressures in this repository motivate migrating the engine to Rus
 ### Goals
 - **G1 — Full engine migration with API stability:** Migrate all 15 modules in `packages/circadian_engine/lib/src/` to Rust while keeping the Dart package's public API (`solveTrip`, `computePlanOffline`, `computeTripPlanOffline`, `isValidSleepWindow`, `sleepBudgetForWindow`, `evaluateClinicalGates`, `caffeineRollingCapExceeded`, `validatePlanResult`, and all data models/enums) compatible with all 6 app consumers (`lib/core/plan_controller.dart`, `lib/data/sync/sync_service.dart`, `lib/features/disruption/disruption_modal.dart`, `lib/features/onboarding/onboarding_screen.dart`, `lib/features/timeline/generate_plan_sheet.dart`, `lib/features/timeline/timeline_screen.dart`).
 - **G2 — Cross-platform bit-identical determinism (NFR-07):** Produce identical SHA-256 hashes of canonicalized plan JSON across repeated runs **and** across `x86_64-unknown-linux-gnu`, `aarch64-apple-darwin`, `aarch64-apple-ios`, and `aarch64-linux-android`—retiring the `JETLAG_SKIP_GOLDENS=1` split in `.github/workflows/ci.yml`.
-- **G3 — Formal verification of every algorithm class:**
-  - Exhaustive machine-checked proofs for all discrete rules, clinical gates, rolling caps, sleep-window wrap-around, segment tiling, quick-turnaround decision logic, and the independent plan validator (`ce-verify`)—plus panic/overflow freedom.
-  - Analytical & numerical-error proofs for the continuous ODE/PK/PD kernels (`jfk_oscillator`, `melatonin_pk`, `sleep_caffeine`, `phase_estimator`, `solar_ephemeris`) via Lean 4 and dReal.
-  - Verified-checker (translation-validation) soundness for the heuristic search/post-pass solvers (`beam_search_solver`, `hierarchical_solver`, `post_pass`), plus loop-termination bounds and replanning (`PriorPlanMismatchError`) contracts.
+- **G3 - Formal verification of the safety-critical core (actual scope: shipped discrete kernels via Kani, models via Verus/Lean, bounded numerical checks via dReal - see [`formal/VERIFICATION.md`](../../../formal/VERIFICATION.md)):**
+  - Shipped discrete kernels via Kani (14 harnesses in `ce-verify`): clinical gates, rolling caffeine-cap boundary/NaN/overflow fail-closed paths, sleep-budget clamping, context-mask precedence, segment split/type mapping, amplitude floor, and the melatonin gate.
+  - Unbounded discrete models via Verus (5 pure models in `ce-verify-verus`; 2 are vector-linked to production output through a plain-cargo mirror, 3 are unlinked models).
+  - Analytical properties of transcribed continuous formulas via Lean 4 (18 theorems across 8 modules), and bounded numerical checks via dReal (2: Lipschitz envelope, amplitude-floor soft barrier).
+  - Tier 3 (solver termination, the `CertifiedPlan` return path, the replan contract, the quick-turnaround rule) and the wider continuous-analysis obligations are roadmap; the ledger currently classifies 130 shipped functions, most of them `uncovered`.
 - **G4 — Single source of truth for clinical guards:** Drive `lib/core/clinical_guard.dart`'s profile-safety and rolling-caffeine checks from the verified Rust `ce-core`/`ce-verify` implementation (keeping only SQLite/JSON row adapters in Dart).
-- **G5 — Proven migration parity before cutover:** Run a 4-layer differential compliance suite comparing the new Rust engine against the frozen Dart reference oracle on leaf kernels, intermediate stage traces, all 5 existing golden fixtures, and 10,000+ stratified fuzz cases.
+- **G5 - Proven migration parity before cutover:** Run the 4-layer differential compliance suite comparing the new Rust engine against the frozen Dart reference oracle on leaf kernels, intermediate stage traces, and golden fixtures. What CI runs today is 200 Rust-only seeded fuzz cases (`diff_fuzz.py --count 200 --rust-only`); Dart-vs-Rust parity fuzzing at the script's full default count and golden-trip stage traces are manual tools, not CI gates.
 - **G6 — Performance preserved or improved:** Keep NFR-02 latency (`latency_14d_4leg`) comfortably below the 250 ms host median budget (expected ~5–20× faster in release Rust).
 
 ### Non-Goals
-- Proving global optimality of the heuristic beam search or hierarchical adjoint-guided solver. Soundness is guaranteed by certifying every emitted plan through the formally verified `ce-verify` checker.
+- Proving global optimality of the heuristic beam search or hierarchical adjoint-guided solver. Plan soundness is intended to come from certifying every emitted plan through the `ce-verify` checker; its shipped kernels are Kani-verified, while full validator verification is roadmap (see [`formal/VERIFICATION.md`](../../../formal/VERIFICATION.md)).
 - Rewriting Flutter UI, Drift/SQLCipher persistence, notifications, sync networking, or `lib/core/time/*` timezone database resolution in Rust. (`lib/core/time/*` DST/clock-skew rules remain in Dart; optionally covered by standalone Z3 checks in a follow-up.)
 - Replacing the clinical/scientific calibration constants of the St. Hilaire (2007b), Breslow (2013), or Borbély/Jewett-Kronauer (1999) models. Constants migrate verbatim.
 
@@ -78,8 +79,8 @@ packages/
                                     #   clinical_gates, sleep_policy, trip_segments,
                                     #   solar_ephemeris, context_mask, phase_estimator,
                                     #   jfk_oscillator, melatonin_pk, sleep_caffeine
-      ce-verify/                    # Formally verified plan validator + clinical-guard predicates
-                                    #   (zero heuristic dependencies; Kani harnesses directly on shipped code)
+      ce-verify/                    # Plan validator + clinical-guard predicates with Kani-verified
+                                    #   kernels (zero heuristic dependencies; harnesses on shipped code)
       ce-verify-verus/              # Standalone Verus-toolchain crate (vstd pure-int/bool model of
                                     #   discrete invariants; tied to ce-verify via shared vectors + Kani)
       ce-solver/                    # post_pass, beam_search_solver, hierarchical_solver,
@@ -130,29 +131,64 @@ Every non-determinism source is eliminated by construction in `ce-math` and `.ca
 
 ### 4.4 Formal Verification Architecture (3 Tiers)
 
+**As built:** the artifacts covering these tiers are tracked per function in [`formal/VERIFICATION.md`](../../../formal/VERIFICATION.md). Tier 1 is partially covered by 14 Kani harnesses and 5 Verus models, Tier 2 by the Lean/dReal checks listed in §4.4.1, and Tier 3 has no artifact yet.
+
 | Tier | Scope | Tool | Exact Proof Obligations |
 |---|---|---|---|
 | **Tier 1 — Exhaustive Discrete & Safety Proofs** | `ce-types`, `ce-core::{clinical_gates, sleep_policy, trip_segments, context_mask}`, `ce-verify` (**shipped discrete checks via Kani** using Kani's pinned nightly toolchain) + `ce-verify-verus` (**standalone `vstd` model via Verus**) | **Kani** (CBMC checking on **pure integer/boolean/transcendental-free factored functions** using symbolic `kani::any()` + `kani::assume(...)`, **zero unsound `libm` stubs** and zero enumeration loops) + **Verus** (unbounded SMT deductive proofs in isolated `ce-verify-verus` crate with Verus's pinned `rustc` fork, modeling caffeine caps in **scaled nanograms** `1 mg = 1_000_000 ng` so `total_ng > cap_ng + 1` is exact integer arithmetic, synced via embedded expected values in `discrete.json`) | (1) Panic-freedom & integer overflow-freedom (`checked_add`/`checked_sub`/`i128` for `t += 7_200_000` and `dep_utc_ms - arr_utc_ms`, with `dep_utc_ms >= 0` precondition); (2) Fail-closed non-finite & overflow guards (`!sq.is_finite() || sq < 0.45 * 0.45`, `!mg.is_finite() || mg < 0.0 || !cap_mg.is_finite() || cap_mg < 0.0 || !total.is_finite() || total > cap_mg + 1e-6` — catching `+inf > +inf + 1e-6 == false` and `1e200² == +inf`!); (3) `sleep_budget_for_window` clamping (`[360, 570]`), modulo-1440 wrap-around, continuous `<= min(600, target+90)`, rolling `<= min(660, target+120)`; (4) `evaluate_clinical_gates` contraindication completeness matching existing Dart semantics (`pregnantOrNursing || Pregnancy` → `200 mg` cap + `!effectiveUseMelatonin`, `caffeineSensitive` → `200 mg` cap, `bipolarHistory` → `!allowPhaseAdvanceLight`, retinal/photosensitizing → `500 lux` cap, `!lightPerception` → `!photicEntrainmentEnabled`, `ageYears >= 60` → `1.35x`); (5) `caffeine_rolling_cap_exceeded` parametrized explicitly by `CaffeineCapPolicy { fallback_dose_mg, count_zero_duration_markers }` (and enforcing primary tiling before `_validateCaffeineRollingCap`, noting `beam_search_solver.dart:2295` skips the `priority == 2` filter); (6) Factored pure-integer `classify_flight_context(slot_ms, legs)` (no `solar_elevation_deg` call!) global precedence independent of leg order; (7) `split_trip_segments` non-overlapping partition & `<= 36 h` rule; (8) Factored `validate_melatonin_gate` / `validate_amplitude_floor` + `validate_plan_result` soundness (no gap/overlap tiling, single-context primary blocks, overlay legality, clinical gates, **hourly-checkpoint `r >= 0.45`**, nap tiers, sleep caps). *(Per-slot `r >= 0.45` remains enforced inside `hierarchical_solver` as in Dart.)* |
-| **Tier 2 — Continuous ODE, PK/PD & Numerical Bounds** | `ce-core::{jfk_oscillator, melatonin_pk, sleep_caffeine, phase_estimator, solar_ephemeris}` | **Lean 4** (analytical theorems over exact ℝ) + **dReal** (δ-complete nonlinear SMT) | (1) `n(t) ∈ [0, 1]` preserved by exact exponential photoreceptor update for all `I_eff ≥ 0`, `dtH ≥ 0`; (2) `MelatoninPk` continuous ODE flow positivity (`H1, H2, H3 ≥ 0`) **and full RK4 matrix + intermediate-stage (`y1, y2, y3`) positivity** at `h ∈ [0, 0.05]` (noting `dtH == 0` drops bolus and `0 < effect h2 < mMax` holds in ℝ, saturating in `f64`); (3) Process S `S ∈ [0, 1]` invariance under `advance_s` & `advance_s_modulated` (explicit precondition `s ∈ [0, 1]`); (4) Post-peak unimodality & strict monotonicity of `C(t)` for `t > t_max` **including the degenerate `ka == ke` branch** (`sleep_caffeine.dart:123,135-138`), bisection reachability bound (`fraction >= 1e-105` for `PREGNANCY` under `maxResidualSearchH = 4096`), and `fr13_cutoff_h >= 6.0` (while the `12.0 h` cutoff floor lives in `post_pass`/`hierarchical_solver`); (5) `base_alertness` & `effective_alertness ∈ [0, 1]` (precondition `base_alertness ∈ [0, 1]`); (6) `tau_c ∈ [23.85, 24.45]`, `eta_age ∈ [0.35, 1.0]`, documented `15:00` branch cut in `phase_estimator`; (7) Polar-safe `solar_elevation_deg` finiteness (`sin_elevation ∈ [-1, 1]` clamped before `asin`, never `acos`) for `lat ∈ [-90, 90]`, `lon ∈ [-180, 180]`; (8) dReal δ-decidable derivative/Lipschitz & 5th-derivative Taylor-remainder envelope for RK4 at `dtH = 0.05 h` over the **complete** state box (`tauXh ∈ [23.85, 24.45]`, `x, xc ∈ [-2, 2]`, `n ∈ [0, 1]`, `I_eff ∈ [0, 10000]` conditioned on `ContextMask::luxBounds` & `eta* <= 1.0`, `melatoninEffect ∈ [0, mMax]`, `asleep ∈ {true, false, none}`, interval-split around `xc = 0` and `_tanh` clamp corner `xc = ±2.0`); soft-barrier check `1000*(0.6 - 0.45)^2 > pi^2` scoped explicitly to default `SolverWeights { phase: 1.0, amplitude: 1000.0 }`. |
-| **Tier 3 — Solver Termination, Replan Contract & Runtime Certification** | `ce-solver` | **Translation validation (`ce-verify`)** + **Kani termination harnesses** | (1) Every return path of `solve_trip` and `HierarchicalCircadianSolver::solve` returns a `CertifiedPlan` (`SegmentedPlanResult.stitched_plan: CertifiedPlan`; `SegmentPlan` slices constructed strictly from `&CertifiedPlan`; `quick_turnaround` uses `CertifiedPlan::relabel_strategy`); (2) Bounded loop/iteration counts (finite 15-min slot grid, fixed beam width, fixed `[false, true]` melatonin convergence retries) proving guaranteed termination; (3) Replanning (`PriorPlanMismatchError`) fail-closed contract including `_singleCompatibleEvaluation` when only one quick-turnaround branch mismatches; (4) `quick_turnaround` decision rule (`mAnchor < 0.85 * mShift` under `Auto`, fail closed on non-finite `mShift`/`mAnchor`, `anchor_to_shift_ratio` returns `None` when `m_shift == 0.0`). |
+| **Tier 2 - Continuous ODE, PK/PD & Numerical Bounds** | `ce-core::{jfk_oscillator, melatonin_pk, sleep_caffeine, phase_estimator, solar_ephemeris}` | **Lean 4** (analytical theorems over exact ℝ) + **dReal** (δ-complete nonlinear SMT) | **Scope as built** - one line per theorem in §4.4.1 below: clamps/range bounds, post-peak decay bounds and RK4 stage positivity over transcribed exact-`ℝ` formulas, plus 2 narrow numerical checks. Lean proves properties of the transcribed formulas, not `f64` equivalence. |
+| **Tier 3 - Solver Termination, Replan Contract & Runtime Certification** | `ce-solver` | **Translation validation (`ce-verify`)** + **Kani termination harnesses** | **Status: roadmap - no artifact yet.** Planned obligations: (1) every return path of `solve_trip` and `HierarchicalCircadianSolver::solve` returns a `CertifiedPlan` (`SegmentedPlanResult.stitched_plan: CertifiedPlan`; `SegmentPlan` slices constructed strictly from `&CertifiedPlan`; `quick_turnaround` uses `CertifiedPlan::relabel_strategy`); (2) bounded loop/iteration counts (finite 15-min slot grid, fixed beam width, fixed `[false, true]` melatonin convergence retries) proving guaranteed termination; (3) replanning (`PriorPlanMismatchError`) fail-closed contract including `_singleCompatibleEvaluation` when only one quick-turnaround branch mismatches; (4) `quick_turnaround` decision rule (`mAnchor < 0.85 * mShift` under `Auto`, fail closed on non-finite `mShift`/`mAnchor`, `anchor_to_shift_ratio` returns `None` when `m_shift == 0.0`). |
+
+#### 4.4.1 Tier 2 scope as built
+
+Every theorem below is over exact `ℝ` for a transcription of the Rust formula; `f64` equivalence is not proved here (it is bounded separately by differential parity and dReal). `NonVacuity.lean` instantiates each theorem's hypotheses, and `Axioms.lean` prints each theorem's axioms - the build fails if `sorryAx` appears.
+
+- `formal/lean/CircadianProofs/Photoreceptor.lean`
+  - `activationRate_nonneg` - the activation rate `α₀·(I_eff/I₀)^p·I_eff/(I_eff+I₁)` is non-negative for `α₀ ≥ 0`, `I₀, I₁ > 0`.
+  - `n_mem_Icc` - the exact exponential photoreceptor update keeps `n ∈ [0, 1]` for `n₀ ∈ [0, 1]`, `α, β ≥ 0`, `dt ≥ 0`.
+- `formal/lean/CircadianProofs/MelatoninPk.lean`
+  - `continuous_flow_nonneg` - the decoupled exponential flow keeps each compartment `(h1, h2, h3)` non-negative for non-negative initial values and rates.
+  - `euler_stage_nonneg` - a single Euler stage preserves non-negativity when `0 ≤ α·h·max(ka, ke, kp) ≤ 1`.
+  - `rk4_stages_nonneg` - every RK4 intermediate stage keeps `(h1, h2, h3)` non-negative for `h ∈ [0, 0.05]` with the shipped rate constants.
+  - `rk4_update_nonneg` - the complete RK4 update keeps `(h1, h2, h3)` non-negative for `h ∈ [0, 0.05]` with the shipped rate constants.
+  - `effect_mem_Ioo` - the sigmoid melatonin effect lies strictly in `(0, mMax)`.
+  - `effect_mem_Icc` - the sigmoid melatonin effect lies in `[0, mMax]`.
+- `formal/lean/CircadianProofs/SleepCaffeine.lean`
+  - `advanceS_mem_Icc` - one Process S advance keeps `S ∈ [0, 1]`.
+  - `caffeine_post_peak_strictly_decreasing_eq` - post-peak caffeine concentration is strictly decreasing in the degenerate `ka = ke` branch.
+  - `caffeine_post_peak_strictly_decreasing_ne` - post-peak caffeine concentration is strictly decreasing in the `ka ≠ ke` branch.
+  - `bisection_reachability_bound` - the residual-fraction bisection reaches `1e-105` under the 4096 h search bound used for `PREGNANCY`.
+  - `fr13_cutoff_ge_six` - the FR-13 caffeine cutoff is at least 6 h.
+  - `baseAlertness_mem_Icc` - base alertness stays in `[0, 1]` after clamping.
+  - `effectiveAlertness_mem_Icc` - effective alertness stays in `[0, 1]` for `base ∈ [0, 1]`, `c ≥ 0`.
+- `formal/lean/CircadianProofs/PhaseEstimator.lean`
+  - `tauC_mem_Icc` - the `τ_c` clamp lands in `[23.85, 24.45]`.
+  - `etaAge_mem_Icc` - the `η_age` clamp lands in `[0.35, 1.0]`.
+- `formal/lean/CircadianProofs/SolarEphemeris.lean`
+  - `sin_elevation_mem_Icc` - the clamped sine of solar elevation is in `[-1, 1]` (before `asin`).
+
+dReal (`formal/dreal/`, 2 checks):
+
+- `rk4_error_bound.smt2` - checks the algebraic Lipschitz upper bound `L_bound = ω² + μ·(1 + 3·xc²) + 1.5 ≤ 4.0` over the stated state box; it does not encode the full Jacobian, the `tanh` split, or the 5th-derivative Taylor remainder.
+- `amplitude_floor_check.smt2` - checks `1000·(0.6 - r)² > π²` for `r ∈ [0, 0.45]` (soft-barrier penalty dominance under the default `SolverWeights`).
 
 ### 4.5 4-Layer Deterministic Compliance Protocol
 
 1. **Layer 1 — Leaf Kernel Parity (Micro):** Export deterministic Dart test vectors for every function in `ce-core` (`jfk_oscillator`, `melatonin_pk`, `sleep_caffeine`, `phase_estimator`, `solar_ephemeris`, `context_mask`, `sleep_policy`, `clinical_gates`, `trip_segments`). Assert Rust matches Dart within `<= 1e-12` (or exact `f64` bits for discrete/algebraic formulas).
-2. **Layer 2 — Stage-by-Stage Trace Parity (Meso):** For each of the 5 golden trips, emit JSON stage traces from both Dart ref and Rust:
+2. **Layer 2 - Stage-by-Stage Trace Parity (Meso):** For each golden trip, emit JSON stage traces from both Dart ref and Rust:
    - baseline spin-up `(x, xc, n, s, bedPhase)`,
    - Stage 0 compiled feasibility masks,
    - slot-by-slot solver action/cost trace,
    - pre-`PostPass` vs post-`PostPass` blocks,
    - `QuickTurnaroundEvaluation` (`mShift`, `mAnchor`, ratio, winner).
-   Diffing stops at the **first divergent stage/slot** to localize issues immediately.
+   Diffing stops at the **first divergent stage/slot** to localize issues immediately. **Status:** the diff harness is a manual tool; stage-trace parity is not a CI gate.
 3. **Layer 3 — Golden Compliance & `libm` Reconciliation (Macro):**
    - Compare Rust against the 5 frozen Apple-`libm` JSON fixtures (`test/fixtures/*.json`).
    - **Explicit reconciliation rule:** If Rust `libm` matches all 5 goldens (`0` discrete diffs, `<= 1e-9` float diffs), keep fixtures untouched. If a documented 1-ULP `libm` difference (like the known Linux block-5 +1 h flip) occurs, verify with Layer 2 that the divergence originates solely from a transcendental `<= 1 ULP` delta at a near-tie slot, document the exact diff and clinical sanity check, and re-freeze canonical Rust-`libm` goldens with a `golden_schema_version: 2` + `libm_sha256` manifest.
-4. **Layer 4 — Stratified Differential Fuzzing & Cross-Platform SHA-256 Matrix:**
-   - Run **10,000+ deterministic seeded `SolverInput` cases** through both the frozen Dart CLI oracle and `ce-cli`, stratified across: `±12 h`/`±14 h` offsets, DST spring-forward/fall-back, polar latitudes (`±70°`–`±89.5°`), quick turnarounds near the `0.85` ratio boundary, `preTravelDays ∈ {0..3}`, all 5 `CaffeineMetabolism` phenotypes, all `ClinicalScreen` flag combinations, `ageYears ∈ {18, 35, 59, 60, 100}`, short-notice clamped horizons, and valid/corrupted/stale replan `priorPlan`s.
-   - **Hard-fail gate:** Zero mismatches in `strategy`, block type/timestamp/priority/context/guidance, clinical warnings, `PriorPlanMismatchError`, or `ce-verify` verdict. Float diffs `> 1e-9` or any near-tie beam flip must be explicitly classified and audited (target: zero unexplained flips).
-   - **Cross-platform matrix (CI):** Verify **identical SHA-256** of canonical JSON across `ubuntu-latest` (`x86_64`), `macos-15`/`macos-latest` (`arm64`), and mobile smoke targets (`android` emulator + `ios` simulator).
+4. **Layer 4 - Stratified Differential Fuzzing & Cross-Platform SHA-256 Matrix:**
+   - **What CI runs:** 200 deterministic seeded `SolverInput` cases, Rust-only (`python3 tools/diff_harness/diff_fuzz.py --count 200 --rust-only`). The fuzzer stratifies offsets, DST crossings, polar latitudes, quick-turnaround boundaries, pre-travel days, caffeine metabolism phenotypes, clinical flags, ages, and replan inputs.
+   - **Roadmap (manual tool, not a CI gate):** run the same seeded matrix through the frozen Dart CLI oracle at the script's full default count and diff `strategy`, block type/timestamp/priority/context/guidance, clinical warnings, `PriorPlanMismatchError`, and `ce-verify` verdict. Float diffs `> 1e-9` or any near-tie beam flip must be explicitly classified and audited (target: zero unexplained flips).
+   - **Cross-platform matrix:** CI runs `cargo test --workspace --test determinism_test` on `ubuntu-latest` (`x86_64`) only; identical SHA-256 across `macos-15`/`macos-latest` (`arm64`) and the mobile smoke targets (`android` emulator + `ios` simulator) remains a manual/release-gate check.
 
 ---
 
@@ -183,10 +219,11 @@ Every non-determinism source is eliminated by construction in `ce-math` and `.ca
 - **Shadow/parity period:** Keep `tools/diff_harness/dart_ref/` (exact copy of current Dart engine, unreferenced by app) until all exit gates pass:
   1. 100% of Tier 1 Kani/Verus proofs pass (zero `#[kani::stub]` unsoundness).
   2. Tier 2 Lean 4 & dReal proofs pass without `sorry`.
-  3. All 5 golden trips pass with `0` unapproved diffs + identical SHA-256 across Linux & macOS.
-  4. 10,000+ differential fuzz cases pass with `0` unexplained divergences.
+  3. All golden trips pass with `0` unapproved diffs + identical SHA-256 across Linux & macOS.
+  4. 10,000+ differential fuzz cases pass with `0` unexplained divergences (roadmap; CI currently runs 200 Rust-only seeded cases).
   5. All Flutter tests (`flutter test`), `tool/jetlag_engine_cli.dart`, Android debug build, iOS simulator build, and Maestro smoke pass via the FFI wrapper.
   6. `ce-cli latency` median `< 250 ms`.
+  - **Status: roadmap** - the cutover has not happened: the Dart engine remains the app's plan-generation path, and the Rust engine is called via FFI for two clinical guards.
 - **Rollback:** Until `tools/diff_harness/dart_ref/` is deleted in the final cleanup commit, reverting `packages/circadian_engine`'s Dart forwarding layer restores the pure-Dart engine in one commit without touching app callers.
 
 ---

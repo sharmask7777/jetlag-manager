@@ -1,3 +1,4 @@
+import CircadianProofs.Constants
 import Mathlib.Analysis.SpecialFunctions.Pow.Real
 import Mathlib.Analysis.SpecialFunctions.ExpDeriv
 
@@ -71,5 +72,13 @@ theorem n_mem_Icc {n₀ α β dt : ℝ}
           · exact mul_le_mul_of_nonneg_left hn_ss_le_one (by linarith)
           · exact mul_le_mul_of_nonneg_left hn.2 he_nonneg
         _ = 1 := by ring
+
+-- Bridge examples: the phototransduction and pacemaker parameters are generic
+-- in the theorems above, so pin the shipped Rust values here.
+example : (0.1 : ℝ) = Constants.alpha0PerMin := by rfl
+example : (0.007 : ℝ) = Constants.betaPerMin := by rfl
+example : (9500.0 : ℝ) = Constants.i0Lux := by rfl
+example : (100.0 : ℝ) = Constants.i1Lux := by rfl
+example : (0.5 : ℝ) = Constants.pExponent := by rfl
 
 end CircadianProofs.Photoreceptor

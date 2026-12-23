@@ -87,8 +87,10 @@ fn ffi_sleep_window_and_budget() {
     // SAFETY: output pointers are valid stack locals.
     let bad = unsafe { ce_sleep_budget_json(0, 60, &raw mut out_ptr, &raw mut out_len) };
     assert_eq!(bad, FFI_STATUS_INVALID_ARGUMENT);
-    // SAFETY: freeing null is a safe no-op.
-    unsafe { ce_free_buffer(ptr::null_mut(), 0) };
+    if !out_ptr.is_null() {
+        // SAFETY: error buffer came from FFI.
+        unsafe { ce_free_buffer(out_ptr, out_len) };
+    }
 }
 
 #[test]

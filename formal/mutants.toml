@@ -1,0 +1,110 @@
+# Kani mutation manifest (Task 10, plan 2026-12-22-verification-binding-and-gating).
+#
+# Each [[mutant]] applies one textual mutation to shipped code and expects the
+# named Kani harness to fail (`VERIFICATION:- FAILED`). A surviving mutant means
+# the harness no longer pins the property it claims to prove.
+#
+# Paths are relative to the lusca/ repo root; scripts/kani_mutants.py runs
+# `cargo kani` with cwd packages/circadian_engine_rs.
+#
+# Coverage: 14 mutants over 7 of the 14 Kani harnesses. The spec's per-harness
+# criterion (every harness kills >= 2 mutants) is not yet met - roadmap.
+# Validate offline with: python3 scripts/kani_mutants.py --dry-run
+
+[[mutant]]
+name = "sleep-max-target"
+file = "packages/circadian_engine_rs/crates/ce-core/src/sleep_policy.rs"
+find = "MAX_TARGET_SLEEP_MIN: i32 = 570"
+replace = "MAX_TARGET_SLEEP_MIN: i32 = 550"
+harness = "proof_sleep_budget_exact"
+
+[[mutant]]
+name = "sleep-min-target"
+file = "packages/circadian_engine_rs/crates/ce-core/src/sleep_policy.rs"
+find = "MIN_TARGET_SLEEP_MIN: i32 = 360"
+replace = "MIN_TARGET_SLEEP_MIN: i32 = 350"
+harness = "proof_sleep_budget_exact"
+
+[[mutant]]
+name = "sleep-cont-cap"
+file = "packages/circadian_engine_rs/crates/ce-core/src/sleep_policy.rs"
+find = "max_continuous_cap_min = 600"
+replace = "max_continuous_cap_min = 590"
+harness = "proof_sleep_budget_exact"
+
+[[mutant]]
+name = "sleep-max-habitual"
+file = "packages/circadian_engine_rs/crates/ce-core/src/sleep_policy.rs"
+find = "MAX_HABITUAL_SLEEP_MIN: i32 = 720"
+replace = "MAX_HABITUAL_SLEEP_MIN: i32 = 700"
+harness = "proof_sleep_budget_exact"
+
+[[mutant]]
+name = "rolling-boundary-gt"
+file = "packages/circadian_engine_rs/crates/ce-verify/src/lib.rs"
+find = "earlier_ms > cutoff_ms"
+replace = "earlier_ms >= cutoff_ms"
+harness = "proof_caffeine_rolling_cap_exact_24h_boundary_and_nan"
+
+[[mutant]]
+name = "rolling-cutoff-off-by-one"
+file = "packages/circadian_engine_rs/crates/ce-verify/src/lib.rs"
+find = "later_ms.checked_sub(DAY_MS)"
+replace = "later_ms.checked_sub(DAY_MS + 1)"
+harness = "proof_caffeine_rolling_cap_exact_24h_boundary_and_nan"
+
+[[mutant]]
+name = "gate-bipolar"
+file = "packages/circadian_engine_rs/crates/ce-core/src/clinical_gates.rs"
+find = "!screen.bipolar_history"
+replace = "screen.bipolar_history"
+harness = "proof_clinical_gates_completeness"
+
+[[mutant]]
+name = "gate-photic"
+file = "packages/circadian_engine_rs/crates/ce-core/src/clinical_gates.rs"
+find = "screen.light_perception;"
+replace = "true;"
+harness = "proof_clinical_gates_completeness"
+
+[[mutant]]
+name = "amp-floor"
+file = "packages/circadian_engine_rs/crates/ce-verify/src/lib.rs"
+find = "AMPLITUDE_FLOOR: f64 = 0.45"
+replace = "AMPLITUDE_FLOOR: f64 = 0.44"
+harness = "proof_validator_rejects_amplitude_below_floor_and_nan"
+
+[[mutant]]
+name = "mel-gate-invert"
+file = "packages/circadian_engine_rs/crates/ce-verify/src/lib.rs"
+find = "!gates.effective_use_melatonin &&"
+replace = "gates.effective_use_melatonin &&"
+harness = "proof_validator_rejects_contraindicated_melatonin"
+
+[[mutant]]
+name = "takeoff-window"
+file = "packages/circadian_engine_rs/crates/ce-core/src/context_mask.rs"
+find = "TAKEOFF_LANDING_MS: i64 = 30 * 60 * 1000"
+replace = "TAKEOFF_LANDING_MS: i64 = 20 * 60 * 1000"
+harness = "proof_context_mask_classification"
+
+[[mutant]]
+name = "takeoff-boundary"
+file = "packages/circadian_engine_rs/crates/ce-core/src/context_mask.rs"
+find = "slot_ms < leg.dep_utc_ms.saturating_add(TAKEOFF_LANDING_MS)"
+replace = "slot_ms <= leg.dep_utc_ms.saturating_add(TAKEOFF_LANDING_MS)"
+harness = "proof_context_mask_classification"
+
+[[mutant]]
+name = "split-threshold"
+file = "packages/circadian_engine_rs/crates/ce-core/src/trip_segments.rs"
+find = "SEGMENT_SPLIT_LAYOVER_MS: i64 = 36 * 3_600_000"
+replace = "SEGMENT_SPLIT_LAYOVER_MS: i64 = 35 * 3_600_000"
+harness = "proof_should_split_segment_boundary"
+
+[[mutant]]
+name = "split-boundary"
+file = "packages/circadian_engine_rs/crates/ce-core/src/trip_segments.rs"
+find = "prev_arr_ms) > SEGMENT_SPLIT_LAYOVER_MS"
+replace = "prev_arr_ms) >= SEGMENT_SPLIT_LAYOVER_MS"
+harness = "proof_should_split_segment_boundary"

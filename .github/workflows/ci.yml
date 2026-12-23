@@ -300,6 +300,16 @@ jobs:
           cargo build --release --manifest-path packages/circadian_engine_rs/Cargo.toml -p ce-cli
           python3 tools/diff_harness/diff_fuzz.py --count 200 --rust-only
 
+      - name: Verification ledger
+        working-directory: .
+        run: python3 scripts/check_verification_ledger.py --root . --ledger formal/verification-ledger.toml --check
+
+      - name: Verus sync vectors are fresh
+        working-directory: packages/circadian_engine_rs
+        run: |
+          cargo run -p ce-cli -- verify-vectors --out ../../tools/diff_harness/vectors/verus_model_sync.tsv
+          git diff --exit-code -- ../../tools/diff_harness/vectors/verus_model_sync.tsv
+
   engine-determinism-linux:
     name: engine determinism (linux)
     runs-on: ubuntu-latest
@@ -317,10 +327,6 @@ jobs:
   rust-verify-fast:
     name: rust formal verification (Kani)
     runs-on: ubuntu-latest
-    if: |
-      github.event_name != 'pull_request' ||
-      contains(github.event.pull_request.changed_files, 'circadian_engine_rs') ||
-      contains(github.event.pull_request.changed_files, 'formal/')
     steps:
       - uses: actions/checkout@v4
 
@@ -332,6 +338,27 @@ jobs:
         with:
           working-directory: packages/circadian_engine_rs
           args: -p ce-verify
+          kani-version: "0.68.0"
+
+  rust-verify-miri:
+    name: rust ub check (Miri, ce-ffi)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly
+          components: miri
+
+      # `+nightly` overrides packages/circadian_engine_rs/rust-toolchain.toml
+      # (1.100.0), which has no Miri component.
+      - name: Miri on ce-ffi
+        working-directory: packages/circadian_engine_rs
+        run: |
+          cargo +nightly miri setup
+          # Skip the solver round-trip: Miri checks the unsafe FFI boundary, and the solver uses inline assembly Miri cannot execute.
+          cargo +nightly miri test -p ce-ffi --test ffi_test -- --skip ffi_solve_and_validate_round_trip
 
   rust-verify-heavy:
     name: rust formal verification (Verus / Lean 4 / dReal)
@@ -340,32 +367,67 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Run heavy formal verifiers (Verus, Lean 4, dReal)
+      # Fail closed: every verifier below is installed and must run. There is
+      # no "tool missing -> skip" branch; a missing tool fails the job.
+      - name: Check pinned toolchains match the proof artifacts
         run: |
-          set -euo pipefail
-          ran=0
-          if command -v verus >/dev/null 2>&1; then
-            echo "Running Verus on ce-verify-verus..."
-            verus --crate-type=lib packages/circadian_engine_rs/crates/ce-verify-verus/src/lib.rs
-            ran=$((ran + 1))
-          else
-            echo "::warning::verus not installed — skipping ce-verify-verus proof check"
-          fi
-          if command -v lake >/dev/null 2>&1; then
-            echo "Running lake build on formal/lean..."
-            (cd formal/lean && lake build)
-            ran=$((ran + 1))
-          else
-            echo "::warning::lake (Lean 4) not installed — skipping formal/lean build"
-          fi
-          if command -v dreal >/dev/null 2>&1 || command -v docker >/dev/null 2>&1; then
-            echo "Running dReal checks on formal/dreal..."
-            bash formal/dreal/run_dreal.sh
-            ran=$((ran + 1))
-          else
-            echo "::warning::dreal/docker not installed — skipping formal/dreal checks"
-          fi
-          if [ "$ran" -eq 0 ]; then
-            echo "::error::No heavy formal verifier was installed; refusing silent green pass."
+          set -a
+          . formal/toolchain-versions.env
+          set +a
+          actual="$(cat formal/lean/lean-toolchain)"
+          if [[ "$actual" != "$LEAN_TOOLCHAIN" ]]; then
+            echo "::error::formal/lean/lean-toolchain is '$actual' but LEAN_TOOLCHAIN pins '$LEAN_TOOLCHAIN' in formal/toolchain-versions.env"
             exit 1
           fi
+
+      - name: Install Lean 4 via elan
+        run: |
+          curl -sSfL https://elan.lean-lang.org/elan-init.sh -o /tmp/elan-init.sh
+          sh /tmp/elan-init.sh -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Fetch Mathlib cache and build Lean proofs
+        working-directory: formal/lean
+        run: |
+          lake exe cache get
+          lake build
+
+      - name: Lean axiom audit
+        working-directory: formal/lean
+        run: |
+          set -o pipefail
+          lake build 2>&1 | tee /tmp/lean.log
+          if grep -q sorryAx /tmp/lean.log; then echo "::error::sorryAx found"; exit 1; fi
+
+      - name: Lean constants are in sync with Rust
+        run: python3 scripts/gen_lean_constants.py --check
+
+      - name: Install Verus (pinned)
+        run: bash scripts/install_verus.sh
+
+      - name: Run Verus on ce-verify-verus
+        run: verus --crate-type=lib packages/circadian_engine_rs/crates/ce-verify-verus/src/lib.rs
+
+      - name: Verus model vector tests
+        run: cd packages/circadian_engine_rs/crates/ce-verify-verus && cargo test
+
+      - name: Run dReal checks (pinned Docker image)
+        run: |
+          set -a
+          . formal/toolchain-versions.env
+          set +a
+          docker run --rm -v "$PWD/formal/dreal:/w" -w /w "$DREAL_IMAGE" bash run_dreal.sh
+
+  # Nightly mutation matrix: each mutant in formal/mutants.toml must make its
+  # Kani harness fail. A survivor means the harness stopped pinning its claim.
+  rust-verify-mutants:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: model-checking/kani-github-action@v1
+        with:
+          working-directory: packages/circadian_engine_rs
+          kani-version: "0.68.0"
+      - name: Mutation matrix
+        run: python3 scripts/kani_mutants.py
