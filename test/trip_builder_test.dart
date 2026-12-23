@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:drift/native.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jetlag_manager/app.dart';
@@ -723,6 +724,46 @@ void main() {
         find.descendant(of: byId('trip_scan_ticket'), matching: find.byType(FilledButton)),
       );
       expect(scanButton.onPressed, isNull);
+    });
+
+    testWidgets('upload success opens review and adds legs', (tester) async {
+      final ocr = FakeTicketOcrService(
+        uploadResult: const TicketOcrSuccess(rawText: _twoLegOcrText, lines: _twoLegOcrLines),
+      );
+      await pumpApp(tester, extraOverrides: scanOverrides(ocr));
+
+      await tapId(tester, 'trip_upload_ticket');
+      expect(ocr.uploadCallCount, 1);
+      expect(byId('scan_review_leg_0'), findsOneWidget);
+
+      await tapId(tester, 'scan_review_add');
+      expect(byId('saved_leg_0'), findsOneWidget);
+      expect(byId('saved_leg_1'), findsOneWidget);
+    });
+
+    testWidgets('upload unavailable shows inline and keeps legs', (tester) async {
+      final ocr = FakeTicketOcrService(uploadResult: const TicketOcrUnavailable('no picker'));
+      await pumpApp(tester, extraOverrides: scanOverrides(ocr));
+      await enterDefaultLeg(tester);
+
+      await tapId(tester, 'trip_upload_ticket');
+      expect(byId('scan_review_leg_0'), findsNothing);
+      expect(byId('trip_save_error'), findsOneWidget);
+      expect(saveErrorText(tester), contains('no picker'));
+      expect(byId('saved_leg_0'), findsOneWidget);
+    });
+
+    testWidgets('upload busy error re-enables the button', (tester) async {
+      final ocr = FakeTicketOcrService(error: PlatformException(code: 'OCR_BUSY'));
+      await pumpApp(tester, extraOverrides: scanOverrides(ocr));
+
+      await tapId(tester, 'trip_upload_ticket');
+
+      final button = tester.widget<FilledButton>(
+        find.descendant(of: byId('trip_upload_ticket'), matching: find.byType(FilledButton)),
+      );
+      expect(button.onPressed, isNotNull);
+      expect(byId('trip_save_error'), findsOneWidget);
     });
   });
 

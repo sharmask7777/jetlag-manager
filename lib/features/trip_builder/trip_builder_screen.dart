@@ -354,10 +354,18 @@ class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
     });
   }
 
-  /// Captures a ticket photo, runs on-device OCR, parses candidate legs and
-  /// opens the review sheet. Every failure path lands in [_saveError] without
-  /// touching [_savedLegs]; cancel is a silent no-op.
-  Future<void> _scanTicket() async {
+  /// Captures or picks a ticket, runs on-device OCR, parses candidate legs
+  /// and opens the review sheet. Every failure path lands in [_saveError]
+  /// without touching [_savedLegs]; cancel is a silent no-op.
+  Future<void> _scanTicket() =>
+      _runOcr(() => ref.read(ticketOcrServiceProvider).captureAndRecognize());
+
+  /// Picks a ticket PDF or image through the system document picker and runs
+  /// the same OCR review flow as [_scanTicket].
+  Future<void> _uploadTicket() =>
+      _runOcr(() => ref.read(ticketOcrServiceProvider).pickAndRecognize());
+
+  Future<void> _runOcr(Future<TicketOcrResult> Function() request) async {
     if (_scanning) {
       return;
     }
@@ -366,7 +374,7 @@ class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
       _saveError = null;
     });
     try {
-      final result = await ref.read(ticketOcrServiceProvider).captureAndRecognize();
+      final result = await request();
       if (!mounted) {
         return;
       }
@@ -712,25 +720,29 @@ class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
                 onSaved: _onLegSaved,
                 onCancel: () => setState(() => _showLegForm = false),
               ),
-            Row(
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
               children: [
-                Expanded(
-                  child: Semantics(
-                    identifier: 'trip_add_leg',
-                    child: FilledButton(
-                      onPressed: canAddLeg ? () => setState(() => _showLegForm = true) : null,
-                      child: const Text('Add leg'),
-                    ),
+                Semantics(
+                  identifier: 'trip_add_leg',
+                  child: FilledButton(
+                    onPressed: canAddLeg ? () => setState(() => _showLegForm = true) : null,
+                    child: const Text('Add leg'),
                   ),
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Semantics(
-                    identifier: 'trip_scan_ticket',
-                    child: FilledButton(
-                      onPressed: canScan ? () => unawaited(_scanTicket()) : null,
-                      child: const Text('Scan ticket'),
-                    ),
+                Semantics(
+                  identifier: 'trip_scan_ticket',
+                  child: FilledButton(
+                    onPressed: canScan ? () => unawaited(_scanTicket()) : null,
+                    child: const Text('Scan ticket'),
+                  ),
+                ),
+                Semantics(
+                  identifier: 'trip_upload_ticket',
+                  child: FilledButton(
+                    onPressed: canScan ? () => unawaited(_uploadTicket()) : null,
+                    child: const Text('Upload ticket'),
                   ),
                 ),
               ],
