@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:jetlag_manager/core/providers.dart';
@@ -8,6 +10,7 @@ import 'package:jetlag_manager/core/time/tz_resolver.dart';
 import 'package:jetlag_manager/data/db/app_database.dart';
 import 'package:jetlag_manager/data/repositories/trip_repository.dart';
 import 'package:jetlag_manager/features/trip_builder/leg_form.dart';
+import 'package:jetlag_manager/features/trip_builder/ocr_sample_pool.dart';
 import 'package:jetlag_manager/features/trip_builder/ticket_ocr_service.dart';
 import 'package:jetlag_manager/features/trip_builder/ticket_scan_review_sheet.dart';
 import 'package:jetlag_manager/features/trip_builder/ticket_text_parser.dart';
@@ -365,6 +368,65 @@ class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
   Future<void> _uploadTicket() =>
       _runOcr(() => ref.read(ticketOcrServiceProvider).pickAndRecognize());
 
+  /// Debug-only entry point over the committed sample pool: lists the samples
+  /// in a sheet, materializes the chosen one to a temp file, runs it through
+  /// the real [TicketOcrService.recognizeFile] path and deletes the temp file
+  /// afterwards (success or failure).
+  Future<void> _openOcrSamples() async {
+    final List<OcrSample> samples;
+    try {
+      samples = await loadOcrSamples();
+    } on Object {
+      if (mounted) {
+        setState(() {
+          _saveError = _unavailableScanMessage('could not load the OCR sample pool');
+        });
+      }
+      return;
+    }
+    if (!mounted) {
+      return;
+    }
+    final sample = await showModalBottomSheet<OcrSample>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            const ListTile(title: Text('OCR samples')),
+            for (final entry in samples)
+              Semantics(
+                identifier: entry.id,
+                child: ListTile(
+                  title: Text(entry.file),
+                  subtitle: Text(entry.mime),
+                  onTap: () => Navigator.of(sheetContext).pop(entry),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (sample == null || !mounted) {
+      return;
+    }
+    await _runOcr(() async {
+      final File file;
+      try {
+        file = await materializeOcrSample(sample);
+      } on Object {
+        return const TicketOcrUnavailable('could not materialize the sample file');
+      }
+      try {
+        return await ref.read(ticketOcrServiceProvider).recognizeFile(file.path);
+      } finally {
+        if (file.existsSync()) {
+          file.deleteSync();
+        }
+      }
+    });
+  }
+
   Future<void> _runOcr(Future<TicketOcrResult> Function() request) async {
     if (_scanning) {
       return;
@@ -673,7 +735,21 @@ class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
     final canAddLeg = _savedLegs.length < _maxLegs && !_showLegForm;
     final canScan = canAddLeg && !_scanning;
     return Scaffold(
-      appBar: AppBar(title: Text(widget.tripId == null ? 'New trip' : 'Trip builder')),
+      appBar: AppBar(
+        title: Text(widget.tripId == null ? 'New trip' : 'Trip builder'),
+        actions: [
+          if (kDebugMode)
+            Semantics(
+              identifier: 'ocr_samples_menu',
+              child: IconButton(
+                key: const ValueKey('ocr_samples_menu'),
+                tooltip: 'OCR samples',
+                icon: const Icon(Icons.science_outlined),
+                onPressed: () => unawaited(_openOcrSamples()),
+              ),
+            ),
+        ],
+      ),
       // SingleChildScrollView (not ListView) so every leg card and control
       // is built eagerly: the builder is a form, not a long list, and
       // Maestro/widget tests must be able to find below-fold legs.

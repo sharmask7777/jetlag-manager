@@ -765,6 +765,21 @@ void main() {
       expect(button.onPressed, isNotNull);
       expect(byId('trip_save_error'), findsOneWidget);
     });
+
+    testWidgets('debug sample menu runs a bundled sample through recognizeFile', (tester) async {
+      final ocr = FakeTicketOcrService(
+        fileResult: const TicketOcrSuccess(rawText: _twoLegOcrText, lines: _twoLegOcrLines),
+      );
+      await pumpApp(tester, extraOverrides: scanOverrides(ocr));
+
+      await tapId(tester, 'ocr_samples_menu');
+      await tapId(tester, 'ocr_sample_multi_leg_pdf');
+
+      expect(ocr.fileCallCount, 1);
+      expect(ocr.lastFilePath, endsWith('.pdf'));
+      expect(byId('scan_review_leg_0'), findsOneWidget);
+      expect(File(ocr.lastFilePath!).existsSync(), isFalse);
+    });
   });
 
   group('home timezone (UI-10)', () {
