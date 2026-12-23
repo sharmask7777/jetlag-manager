@@ -11,11 +11,13 @@
 //! | `proof_context_mask_classification` | 4 | `classify_flight_context`: three `legs.iter().any(..)` scans over 1 leg |
 //! | `proof_context_mask_precedence_order_independent` | 4 | `classify_flight_context`: three `legs.iter().any(..)` scans over 2 legs |
 //! | `proof_context_mask_precedence_overlapping` | 4 | `classify_flight_context`: three `legs.iter().any(..)` scans over 2 legs |
+//! | `proof_sleep_cap_violation_matches_spec` | 4 | independent spec over 3 symbolic actions |
 
 use ce_core::clinical_gates::{ClinicalGateResult, evaluate_clinical_gates_core};
 use ce_core::context_mask::classify_flight_context;
 use ce_core::sleep_policy::{
-    habitual_sleep_duration_min, is_valid_sleep_window, sleep_budget_for_window,
+    SleepCapViolation, habitual_sleep_duration_min, is_valid_sleep_window, sleep_budget_for_window,
+    sleep_cap_violation,
 };
 use ce_core::trip_segments::{
     SegmentType, segment_type_for_core, should_split_segment_at_layover_core,
@@ -447,4 +449,76 @@ fn proof_validator_rejects_contraindicated_melatonin() {
     } else {
         assert!(res.is_ok());
     }
+}
+
+/// Maps an index in `0..9` to one of the nine [`ActionType`] variants.
+fn any_action(index: u8) -> ActionType {
+    match index {
+        0 => ActionType::SeekLight,
+        1 => ActionType::AvoidLight,
+        2 => ActionType::Sleep,
+        3 => ActionType::Nap,
+        4 => ActionType::Melatonin,
+        5 => ActionType::CaffeineOk,
+        6 => ActionType::CaffeineCutoff,
+        7 => ActionType::PeakFatigue,
+        _ => ActionType::Neutral,
+    }
+}
+
+/// Pins [`sleep_cap_violation`] to an independent window-sum spec over three
+/// symbolic slots (each one of all nine `ActionType` variants) and caps `1..=3`.
+///
+/// Three slots never fill the 96-slot rolling window, so the trailing window at
+/// each index is trivially the prefix ending there; the independent spec sums
+/// that prefix and the current contiguous sleeping run, reporting the first
+/// breach in slot order (continuous cap first, matching the implementation).
+#[kani::proof]
+#[kani::unwind(4)]
+fn proof_sleep_cap_violation_matches_spec() {
+    let max_continuous: i32 = kani::any();
+    let max_rolling: i32 = kani::any();
+    kani::assume((1..=3).contains(&max_continuous));
+    kani::assume((1..=3).contains(&max_rolling));
+
+    let i0: u8 = kani::any();
+    let i1: u8 = kani::any();
+    let i2: u8 = kani::any();
+    kani::assume(i0 < 9 && i1 < 9 && i2 < 9);
+    let actions = [any_action(i0), any_action(i1), any_action(i2)];
+
+    // Independent spec: prefix sum for the rolling cap, current run for the
+    // continuous cap, first breach wins.
+    let mut expected: Option<SleepCapViolation> = None;
+    let mut run = 0_i32;
+    let mut prefix = 0_i32;
+    for (at_index, action) in actions.iter().enumerate() {
+        if matches!(action, ActionType::Sleep | ActionType::Nap) {
+            run = run.saturating_add(1);
+            prefix = prefix.saturating_add(1);
+        } else {
+            run = 0;
+        }
+        if expected.is_none() {
+            if run > max_continuous {
+                expected = Some(SleepCapViolation::Continuous {
+                    at_index,
+                    run_slots: run,
+                });
+            } else if prefix > max_rolling {
+                expected = Some(SleepCapViolation::Rolling24h {
+                    at_index,
+                    window_slots: prefix,
+                });
+            }
+        }
+    }
+
+    let actual = sleep_cap_violation(&actions, max_continuous, max_rolling);
+    // `None` iff every contiguous run is within the cap and every window is too.
+    assert_eq!(actual.is_none(), expected.is_none());
+    assert_eq!(actual, expected);
+    kani::cover!(actual.is_none());
+    kani::cover!(matches!(actual, Some(SleepCapViolation::Continuous { .. })));
+    kani::cover!(matches!(actual, Some(SleepCapViolation::Rolling24h { .. })));
 }

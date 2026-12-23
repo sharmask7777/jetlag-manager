@@ -1,6 +1,6 @@
 //! Sleep window validation, budget derivation, and sleep-opportunity membership.
 
-use ce_types::EngineError;
+use ce_types::{ActionType, EngineError};
 
 /// Minimum accepted habitual sleep-window duration (4 h, design §5.1).
 pub const MIN_HABITUAL_SLEEP_MIN: i32 = 240;
@@ -112,6 +112,79 @@ pub fn sleep_budget_for_window(
         max_rolling_24h_sleep_slots: max_rolling_cap_min.min(target.saturating_add(120))
             / slot_minutes,
     })
+}
+
+/// A sleep-cap breach found by [`sleep_cap_violation`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SleepCapViolation {
+    /// A contiguous run of sleeping slots exceeded the continuous cap.
+    Continuous {
+        /// Slot index of the slot that pushed the run over the cap.
+        at_index: usize,
+        /// Length of the sleeping run ending at `at_index`, in 15-minute slots.
+        run_slots: i32,
+    },
+    /// A trailing 24 h window exceeded the rolling sleep cap.
+    Rolling24h {
+        /// Slot index of the slot that pushed the window over the cap.
+        at_index: usize,
+        /// Sleeping slots in the trailing [`ROLLING_SLEEP_WINDOW_SLOTS`] window ending at `at_index`.
+        window_slots: i32,
+    },
+}
+
+/// Whether `action` counts as sleep for the continuous and rolling caps.
+///
+/// Both `SLEEP` and `NAP` count, so a nap adjacent to core sleep extends the
+/// same sleeping run and consumes the same rolling 24 h budget.
+#[must_use]
+pub const fn is_sleeping_action(action: ActionType) -> bool {
+    matches!(action, ActionType::Sleep | ActionType::Nap)
+}
+
+/// Returns the first sleep-cap violation in `slot_actions`, if any.
+///
+/// Sleeping slots ([`is_sleeping_action`]) are counted in a single pass: the
+/// current contiguous run is checked against `max_continuous_slots` and the
+/// trailing [`ROLLING_SLEEP_WINDOW_SLOTS`]-slot window against
+/// `max_rolling_24h_slots`. At each slot the continuous cap is checked first.
+/// Counts saturate, so extreme inputs never overflow.
+#[must_use]
+pub fn sleep_cap_violation(
+    slot_actions: &[ActionType],
+    max_continuous_slots: i32,
+    max_rolling_24h_slots: i32,
+) -> Option<SleepCapViolation> {
+    let window = usize::try_from(ROLLING_SLEEP_WINDOW_SLOTS).unwrap_or(usize::MAX);
+    let mut run_slots: i32 = 0;
+    let mut window_slots: i32 = 0;
+    for (at_index, &action) in slot_actions.iter().enumerate() {
+        if is_sleeping_action(action) {
+            run_slots = run_slots.saturating_add(1);
+            window_slots = window_slots.saturating_add(1);
+        } else {
+            run_slots = 0;
+        }
+        if run_slots > max_continuous_slots {
+            return Some(SleepCapViolation::Continuous {
+                at_index,
+                run_slots,
+            });
+        }
+        if let Some(exit_index) = at_index.checked_sub(window)
+            && let Some(&exiting) = slot_actions.get(exit_index)
+            && is_sleeping_action(exiting)
+        {
+            window_slots = window_slots.saturating_sub(1);
+        }
+        if window_slots > max_rolling_24h_slots {
+            return Some(SleepCapViolation::Rolling24h {
+                at_index,
+                window_slots,
+            });
+        }
+    }
+    None
 }
 
 /// Whether `slot_mid_ms` lies inside the shifted sleep opportunity.

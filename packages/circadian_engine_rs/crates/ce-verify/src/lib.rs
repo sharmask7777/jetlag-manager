@@ -11,7 +11,10 @@ use std::cmp::Ordering;
 use ce_core::clinical_gates::{ClinicalGateResult, evaluate_clinical_gates};
 use ce_core::context_mask::ContextMask;
 use ce_core::sleep_caffeine::SleepCaffeine;
-use ce_core::sleep_policy::{SleepBudget, is_in_sleep_opportunity, sleep_budget_for_window};
+use ce_core::sleep_policy::{
+    SleepBudget, is_in_sleep_opportunity, is_sleeping_action, sleep_budget_for_window,
+    sleep_cap_violation,
+};
 use ce_core::trip_segments::{
     TurnaroundShape, cumulative_allowed_shift_h, describe_turnaround,
     is_quick_turnaround_candidate, shortest_shift_delta_phi,
@@ -29,8 +32,6 @@ const HOUR_MS: i64 = 60 * 60 * 1000;
 const DAY_MS: i64 = 24 * HOUR_MS;
 /// Step size in milliseconds for rolling caffeine dose expansion (2 hours).
 const CAFFEINE_STEP_MS: i64 = 2 * HOUR_MS;
-/// Number of 15-minute slots in a 24-hour rolling sleep window.
-const ROLLING_SLEEP_WINDOW_SLOTS: usize = 96;
 /// Days after final arrival until ramp completion.
 const RAMP_COMPLETION_DAYS_AFTER_ARRIVAL: i64 = 5;
 /// Hard safety floor for oscillator amplitude `r`.
@@ -659,48 +660,14 @@ fn validate_sleep_caps(
     slot_actions: &[ActionType],
     ctx: &PlanValidationContext<'_>,
 ) -> Result<(), EngineError> {
-    validate_continuous_sleep_cap(slot_actions, ctx.budget)?;
-    validate_rolling_sleep_cap(slot_actions, ctx.budget)
-}
-
-/// Validates that no contiguous `SLEEP` run exceeds `budget.max_continuous_sleep_slots`.
-fn validate_continuous_sleep_cap(
-    slot_actions: &[ActionType],
-    budget: SleepBudget,
-) -> Result<(), EngineError> {
-    let mut continuous: i32 = 0;
-    for &action in slot_actions {
-        continuous = if action == ActionType::Sleep {
-            continuous.saturating_add(1)
-        } else {
-            0
-        };
-        if continuous > budget.max_continuous_sleep_slots {
-            return Err(EngineError::InvalidArgument);
-        }
-    }
-    Ok(())
-}
-
-/// Validates that no rolling 24-hour window exceeds `budget.max_rolling_24h_sleep_slots`.
-fn validate_rolling_sleep_cap(
-    slot_actions: &[ActionType],
-    budget: SleepBudget,
-) -> Result<(), EngineError> {
-    let mut rolling: i32 = 0;
-    for (i, &action) in slot_actions.iter().enumerate() {
-        if is_sleeping_action(action) {
-            rolling = rolling.saturating_add(1);
-        }
-        if let Some(exit_idx) = i.checked_sub(ROLLING_SLEEP_WINDOW_SLOTS)
-            && let Some(&exiting) = slot_actions.get(exit_idx)
-            && is_sleeping_action(exiting)
-        {
-            rolling = rolling.saturating_sub(1);
-        }
-        if rolling > budget.max_rolling_24h_sleep_slots {
-            return Err(EngineError::InvalidArgument);
-        }
+    if sleep_cap_violation(
+        slot_actions,
+        ctx.budget.max_continuous_sleep_slots,
+        ctx.budget.max_rolling_24h_sleep_slots,
+    )
+    .is_some()
+    {
+        return Err(EngineError::InvalidArgument);
     }
     Ok(())
 }
@@ -1101,11 +1068,6 @@ const fn is_wake_action(action: ActionType) -> bool {
         action,
         ActionType::SeekLight | ActionType::AvoidLight | ActionType::Neutral
     )
-}
-
-/// Returns `true` for sleeping primary actions (`SLEEP`, `NAP`).
-const fn is_sleeping_action(action: ActionType) -> bool {
-    matches!(action, ActionType::Sleep | ActionType::Nap)
 }
 
 /// Compares two `i64` values (helper for sorting).

@@ -3,7 +3,7 @@
 use ce_core::clinical_gates::ClinicalGateResult;
 use ce_core::context_mask::ContextMask;
 use ce_core::sleep_caffeine::SleepCaffeine;
-use ce_core::sleep_policy::SleepBudget;
+use ce_core::sleep_policy::{SleepBudget, sleep_cap_violation};
 use ce_types::{
     ActionBlock, ActionType, CaffeineMetabolism, ContextEnv, MelatoninMode, NapTier,
     ProfileSnapshot,
@@ -47,9 +47,6 @@ pub const CAFFEINE_CUTOFF_FLOOR_H: f64 = 12.0;
 /// Minimum duration of a primary action run (60 minutes = 4 slots).
 pub const MIN_PRIMARY_RUN_SLOTS: usize = 4;
 
-/// Number of 15-minute slots in a rolling 24-hour sleep budget window.
-const ROLLING_SLEEP_WINDOW_SLOTS: usize = 96;
-
 /// Policy context for [`smooth_primary_actions`].
 struct SmoothCtx<'a> {
     /// Per-slot context environments.
@@ -65,26 +62,12 @@ struct SmoothCtx<'a> {
 }
 
 /// Checks whether `actions` satisfies continuous and rolling 24h sleep caps.
+///
+/// Sleeping slots are `SLEEP` or `NAP`, matching the validator's shared cap policy.
 fn sleep_caps_satisfied(actions: &[ActionType], max_cont: usize, max_roll: usize) -> bool {
-    let mut cont = 0_usize;
-    for (idx, &action) in actions.iter().enumerate() {
-        if action == ActionType::Sleep {
-            cont = cont.saturating_add(1);
-        } else {
-            cont = 0;
-        }
-        if cont > max_cont {
-            return false;
-        }
-        let start = idx.saturating_sub(ROLLING_SLEEP_WINDOW_SLOTS.saturating_sub(1));
-        let roll = actions
-            .get(start..=idx)
-            .map_or(0, |s| s.iter().filter(|a| **a == ActionType::Sleep).count());
-        if roll > max_roll {
-            return false;
-        }
-    }
-    true
+    let max_continuous = i32::try_from(max_cont).unwrap_or(i32::MAX);
+    let max_rolling = i32::try_from(max_roll).unwrap_or(i32::MAX);
+    sleep_cap_violation(actions, max_continuous, max_rolling).is_none()
 }
 
 /// Checks whether assigning `target` to `[start, end)` is allowed under policy.

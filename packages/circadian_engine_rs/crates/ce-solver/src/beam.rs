@@ -8,6 +8,7 @@ use ce_core::jfk_oscillator::JfkOscillator;
 use ce_core::melatonin_pk::MelatoninPk;
 use ce_core::phase_estimator::estimate_tau_c;
 use ce_core::sleep_caffeine::{CaffeineDose, SleepCaffeine};
+use ce_core::sleep_policy::{ROLLING_SLEEP_WINDOW_SLOTS, sleep_cap_violation};
 use ce_types::{ActionType, ContextEnv, EngineError, EngineState, SolverInput, StateCheckpoint};
 
 use crate::post_pass::MelatoninDosePlacement;
@@ -39,9 +40,6 @@ const MELATONIN_SOPORIFIC_MG: f64 = 3.0;
 
 /// Plasma caffeine threshold (mg/L) above which sleep recovery is penalized.
 const CAFFEINE_SLEEP_THRESH_MG_L: f64 = 2.0;
-
-/// Number of 15-minute slots in a rolling 24-hour sleep-budget window.
-const ROLLING_SLEEP_WINDOW_SLOTS: usize = 96;
 
 /// Hours in a rolling 24-hour caffeine cap window.
 const DAY_H: f64 = 24.0;
@@ -93,8 +91,6 @@ struct BeamNode {
     last_action: Option<ActionType>,
     /// Slot index of the most recent melatonin dose.
     last_melatonin_slot: Option<usize>,
-    /// Consecutive `Sleep` slots ending at the previous slot.
-    continuous_sleep: usize,
     /// Dynamic caffeine doses taken within the active rolling window.
     caffeine_doses: Vec<CaffeineDose>,
     /// Head index into the shared [`HistoryEntry`] arena.
@@ -176,7 +172,6 @@ pub fn run_beam_search(
         state: initial_state,
         last_action: None,
         last_melatonin_slot: None,
-        continuous_sleep: 0,
         caffeine_doses: Vec::new(),
         history_idx: None,
     }];
@@ -571,12 +566,18 @@ fn advance_state(
 }
 
 /// Returns `true` if `node` can take another `Sleep` slot without exceeding sleep caps.
+///
+/// Rebuilds the trailing sleep window (the candidate slot plus up to 95 history
+/// slots) from the arena and applies the shared [`sleep_cap_violation`] policy,
+/// so the beam and the validator agree on what counts as sleep.
+///
+/// The sleep budget's continuous cap is at most 40 slots, well under the
+/// 96-slot window, so truncating the walk cannot hide a continuous breach.
 fn can_sleep_within_budget(node: &BeamNode, benv: &BeamEnv<'_>, arena: &[HistoryEntry]) -> bool {
-    if node.continuous_sleep >= benv.max_continuous_sleep_slots {
-        return false;
-    }
-    let mut rolling = 0_usize;
-    let mut remaining = ROLLING_SLEEP_WINDOW_SLOTS.saturating_sub(1);
+    let window = usize::try_from(ROLLING_SLEEP_WINDOW_SLOTS).unwrap_or(usize::MAX);
+    let mut actions = Vec::with_capacity(window);
+    actions.push(ActionType::Sleep);
+    let mut remaining = window.saturating_sub(1);
     let mut cursor = node.history_idx;
     while remaining > 0
         && let Some(idx) = cursor
@@ -584,13 +585,14 @@ fn can_sleep_within_budget(node: &BeamNode, benv: &BeamEnv<'_>, arena: &[History
         let Some(entry) = arena.get(idx) else {
             break;
         };
-        if entry.action == ActionType::Sleep || entry.action == ActionType::Nap {
-            rolling = rolling.saturating_add(1);
-        }
+        actions.push(entry.action);
         cursor = entry.parent;
         remaining = remaining.saturating_sub(1);
     }
-    rolling < benv.max_rolling_24h_sleep_slots
+    actions.reverse();
+    let max_continuous = i32::try_from(benv.max_continuous_sleep_slots).unwrap_or(i32::MAX);
+    let max_rolling = i32::try_from(benv.max_rolling_24h_sleep_slots).unwrap_or(i32::MAX);
+    sleep_cap_violation(&actions, max_continuous, max_rolling).is_none()
 }
 
 /// Expands one [`BeamNode`] by one 15-minute slot under `action`.
@@ -636,11 +638,6 @@ fn expand_node_ctx(
             Some(sc.slot_idx)
         } else {
             node.last_melatonin_slot
-        },
-        continuous_sleep: if action == ActionType::Sleep {
-            node.continuous_sleep.saturating_add(1)
-        } else {
-            0
         },
         caffeine_doses: res.caffeine_doses,
         history_idx: Some(entry_idx),
