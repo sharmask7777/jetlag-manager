@@ -24,10 +24,11 @@
 //! one-ulp `12/pi` round-trip defect at `0.1 rad` (pinned by a native test) -
 //! a property relating two symbolic instants is not tractable under Kani 0.68.
 //!
-//! `proof_sleep_opportunity_membership` also needs no bound; its rustdoc records
-//! the dimensional reduction (two window inputs pinned) that keeps it inside
-//! the proof budget, and the `ce-core` equivalence test covers what the
-//! reduction drops.
+//! `proof_sleep_opportunity_membership` and its companion
+//! `proof_sleep_opportunity_target_window` also need no bound; their rustdoc
+//! records the dimensional split (each harness keeps two symbolic inputs) that
+//! keeps them inside the proof budget, and the `ce-core` equivalence test
+//! covers what the split drops.
 
 use core::f64::consts::PI;
 
@@ -642,32 +643,70 @@ fn proof_sleep_cap_violation_matches_spec() {
 /// outside is exactly `target_sleep` minutes after the shifted local window
 /// start.
 ///
-/// `target_delta_h` is symbolic over the whole-hour grid in `[-12 h, 12 h]`:
-/// every f64 step is then an exact integer-millisecond computation (all
-/// magnitudes stay below `2^53`), so the `i128` spec is the real-arithmetic
-/// answer. A finer shift grid makes `target_delta_h * 3_600_000` inexact in
-/// f64 and the shipped rounding part of the semantics; Kani 0.68 also
-/// mis-models f64 `%`, which neither side uses here.
+/// `target_delta_h` is symbolic on the dyadic `1/256 h` grid in
+/// `[-12 h, 12 h]`: the shift is then an exact half-millisecond multiple
+/// (`k * 14_062.5 ms`) and every f64 step is exact (all magnitudes stay below
+/// `2^53`), so the `i128` spec runs in half-milliseconds and is the
+/// real-arithmetic answer. Odd `k` reaches both fractional branches of the
+/// wrap. A finer grid makes `target_delta_h * 3_600_000` inexact in f64 and
+/// the shipped rounding part of the semantics; Kani 0.68 also mis-models f64
+/// `%`, which neither side uses here.
 ///
-/// REDUCTION: `slot_mid_ms` (2 days), `target_delta_h` (whole hours) and
-/// `target_sleep_min` stay symbolic, but `sleep_start_min` and
-/// `home_offset_min` are pinned to one representative window (a window
-/// wrapping past midnight, a negative home offset). Every additional symbolic
-/// operand multiplied the proof cost by roughly an order of magnitude - all
-/// dimensions symbolic did not finish in 10+ min - so this shape trades those
-/// two dimensions for a proof inside the budget. The same wrap logic is
-/// exercised for them because the shifted instant is what enters the wrap.
+/// REDUCTION: `slot_mid_ms` (2 days) and `target_delta_h` (dyadic grid) stay
+/// symbolic, but `sleep_start_min`, `target_sleep_min` and `home_offset_min`
+/// are pinned to one representative window (a window wrapping past midnight,
+/// an 8 h target, a negative home offset). Every additional symbolic operand
+/// multiplied the proof cost by roughly an order of magnitude - the three
+/// symbolic-dimension shape did not finish in 28 min, and with the dyadic grid
+/// two dimensions verify in about a minute - so the dimensions are split
+/// across this harness and [`proof_sleep_opportunity_target_window`] instead.
+/// The pinned dimensions still enter the arithmetic (the window is 8 h long,
+/// wraps past midnight, and is on a negative-offset clock), and the `ce-core`
+/// equivalence test covers them natively.
 #[kani::proof]
 fn proof_sleep_opportunity_membership() {
     let slot_mid_ms: i64 = kani::any();
     kani::assume((0..=2 * DAY_MS).contains(&slot_mid_ms));
-    let home_offset_min = -480_i32;
-    let sleep_start_min = 1380_i32;
+    let k: i16 = kani::any();
+    kani::assume((-3072..=3072).contains(&k));
+    check_sleep_opportunity(slot_mid_ms, -480, 1380, 480, k);
+    // Half-millisecond instants, where the fractional part decides.
+    kani::cover!(k % 2 != 0);
+}
+
+/// Pins the `target_sleep_min` dimension of [`is_in_sleep_opportunity`] over
+/// `240..=720` with the shift on the whole-hour grid.
+///
+/// Companion to [`proof_sleep_opportunity_membership`] (same exact spec, same
+/// pinned window/clock) - the dimensions are split because each additional
+/// symbolic operand multiplies the proof cost.
+#[kani::proof]
+fn proof_sleep_opportunity_target_window() {
+    let slot_mid_ms: i64 = kani::any();
+    kani::assume((0..=2 * DAY_MS).contains(&slot_mid_ms));
     let target_sleep_min: i32 = kani::any();
     kani::assume((240..=720).contains(&target_sleep_min));
     let delta_h: i8 = kani::any();
     kani::assume((-12..=12).contains(&delta_h));
-    let target_delta_h = f64::from(delta_h);
+    check_sleep_opportunity(
+        slot_mid_ms,
+        -480,
+        1380,
+        target_sleep_min,
+        i16::from(delta_h) * 64,
+    );
+}
+
+/// Asserts the exact membership spec for `k / 256 h` shifts, including both
+/// boundary instants and 24 h periodicity; every other input is passed in.
+fn check_sleep_opportunity(
+    slot_mid_ms: i64,
+    home_offset_min: i32,
+    sleep_start_min: i32,
+    target_sleep_min: i32,
+    k: i16,
+) {
+    let target_delta_h = f64::from(k) / 256.0;
 
     let member = is_in_sleep_opportunity(
         slot_mid_ms,
@@ -677,39 +716,41 @@ fn proof_sleep_opportunity_membership() {
         target_delta_h,
     );
 
-    // Independent spec in exact i128 integer milliseconds: the shifted local
-    // time relative to the window start.
-    let minute_ms = i128::from(60_000);
-    let day = i128::from(DAY_MS);
-    let start_ms = i128::from(sleep_start_min) * minute_ms;
-    let target_ms = i128::from(target_sleep_min) * minute_ms;
-    let shifted = i128::from(slot_mid_ms) + i128::from(home_offset_min) * minute_ms
-        - start_ms
-        - i128::from(delta_h) * i128::from(3_600_000);
-    let elapsed = shifted.rem_euclid(day);
+    // Independent spec in exact i128 half-milliseconds: every quantity is
+    // doubled, so the `k / 256 h` shift is the integer `k * 28_125` and no
+    // value needs a fractional type.
+    let half_minute = i128::from(2 * 60_000);
+    let two_days = 2 * i128::from(DAY_MS);
+    let start2 = i128::from(sleep_start_min) * half_minute;
+    let target2 = i128::from(target_sleep_min) * half_minute;
+    let shifted2 = i128::from(slot_mid_ms) * 2 + i128::from(home_offset_min) * half_minute
+        - start2
+        - i128::from(k) * 28_125;
+    let elapsed2 = shifted2.rem_euclid(two_days);
 
-    // Membership is exactly `elapsed < target`.
-    assert_eq!(member, elapsed < target_ms);
+    // Membership is exactly `elapsed < target` (both doubled).
+    assert_eq!(member, elapsed2 < target2);
 
     // The same iff as the shifted window `[start, start + target)` mod 24 h:
     // rebase `elapsed` at the absolute local midnight without another wrap.
-    let mut local_of_day = elapsed + start_ms;
-    if local_of_day >= day {
-        local_of_day -= day;
+    let mut local_of_day2 = elapsed2 + start2;
+    if local_of_day2 >= two_days {
+        local_of_day2 -= two_days;
     }
-    let window_end = start_ms + target_ms;
-    let in_window = if window_end <= day {
-        (start_ms..window_end).contains(&local_of_day)
+    let window_end2 = start2 + target2;
+    let in_window = if window_end2 <= two_days {
+        (start2..window_end2).contains(&local_of_day2)
     } else {
-        local_of_day >= start_ms || local_of_day < window_end - day
+        local_of_day2 >= start2 || local_of_day2 < window_end2 - two_days
     };
     assert_eq!(member, in_window);
 
-    // Exact boundary: the last instant inside and the first instant outside.
-    if elapsed == target_ms - 1 {
+    // Exact boundary at half-millisecond resolution: the last instant inside
+    // and the first instant outside.
+    if elapsed2 == target2 - 1 {
         assert!(member);
     }
-    if elapsed == target_ms {
+    if elapsed2 == target2 {
         assert!(!member);
     }
 
@@ -727,8 +768,8 @@ fn proof_sleep_opportunity_membership() {
 
     kani::cover!(member);
     kani::cover!(!member);
-    kani::cover!(elapsed == 0);
-    kani::cover!(window_end > day);
+    kani::cover!(elapsed2 == 0);
+    kani::cover!(window_end2 > two_days);
 }
 
 /// Builds a checkpoint at `timestamp_utc_ms` with oscillator state `(x, xc)` and
