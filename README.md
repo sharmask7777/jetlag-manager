@@ -95,6 +95,21 @@ Notes:
   (reported as `<closure>`) are each scored as their own unit, so a heavy closure or
   constructor cannot hide inside a simple-looking declaration.
 
+### Formal Verification (Kani)
+
+Install Kani locally once:
+
+```sh
+cargo install --locked kani-verifier && cargo kani setup
+```
+
+Inner-loop commands:
+
+```sh
+cd packages/circadian_engine_rs && cargo kani -p ce-verify --harness <name>
+cli-anything-jetlag-manager --json verify run kani
+```
+
 ## Bounded sleep architecture + Timeshifter-inspired v1 engine (engine 0.3.0 / schema v4)
 
 Sleep is modeled as a bounded, profile-personalized behavior rather than a zero-cost dark state
@@ -161,7 +176,7 @@ Sleep is modeled as a bounded, profile-personalized behavior rather than a zero-
 - **UI, legacy plans and version**: `SLEEP` detail sheets show
   `Scheduled sleep · <duration> h · <when>`, bounded-window framing and early-wake tips; the exact
   FR-10 fallback string is unchanged. Engine package and `planEngineVersion` are `0.3.0`
-  (`circadian_engine-0.3.0`). Plans stamped by any older engine remain viewable with the
+  (`circadian_engine-0.4.0`). Plans stamped by any older engine remain viewable with the
   `legacy_plan_notice` + `legacy_plan_regenerate` action; their prefix is never frozen/replayed
   on replan — the fresh-regeneration confirmation solves fresh from `now`.
 - **WAKE alerts and schema v2**: `RollingScheduler` coalesces adjacent primary `SLEEP` blocks into
@@ -183,9 +198,10 @@ Sleep is modeled as a bounded, profile-personalized behavior rather than a zero-
 
 - **pre-commit** — formats staged Dart files at 100 columns, re-stages them, then runs
   `flutter analyze --fatal-infos`.
-- **pre-push** — runs the full `scripts/check.sh`, then the top-level Maestro smoke flow
-  when a device or emulator is attached (`.maestro/ios/` variants are excluded: scripts run
-  the Android appId). Skip the device leg deliberately with
+- **pre-push** — runs the full `scripts/check.sh`, then the Maestro smoke flows matching
+  the attached platform when a device or emulator is attached: `.maestro/*.yaml` (Android
+  appId) for a connected Android device, `.maestro/ios/*.yaml` (iOS bundle id) for a booted
+  iOS simulator. Skip the device leg deliberately with
   `JETLAG_SKIP_MAESTRO=1 git push` (CI still runs it).
 
 Emergency bypass: `git commit --no-verify` / `git push --no-verify` (CI still enforces).
@@ -204,7 +220,7 @@ Branch protection on `main` requires all five CI checks by exact name
 strict/up-to-date, zero required approvals (solo repo), force-pushes and
 deletions off. The engine goldens run on a dedicated macos-15 job because they
 are frozen under Apple libm (see Known limitations); the main quality gate
-sets `JETLAG_SKIP_GOLDENS=1` on ubuntu so the latency budget runs on a fast
+sets `JETLAG_SKIP_UI_GOLDENS=1` on ubuntu so UI PNG goldens run on macOS
 runner. Local `scripts/check.sh` runs everything, goldens included.
 
 ## Release signing & publishing
@@ -335,8 +351,8 @@ Two device layers sit on top of the host unit/widget suites:
   `build/notification-evidence/`.
 
 Scripts wrap both: `scripts/e2e_android.sh` / `scripts/e2e_ios.sh` with
-`E2E_SUITE=smoke|full|all` and `E2E_INTEGRATION=0|1`; artifacts (JUnit +
-Maestro output) land in `build/e2e/`.
+`E2E_SUITE=smoke|full|all` (iOS also accepts `visual`) and `E2E_INTEGRATION=0|1`;
+artifacts (JUnit + Maestro output) land in `build/e2e/`.
 
 Finder note (verified on device): in `integration_test`,
 `find.bySemanticsLabel(id)` does **not** match `Semantics(identifier:)` ids
@@ -532,10 +548,10 @@ regeneration gate locks on trip status ACTIVE **or** any locked current row (a p
 while UPCOMING locks once its trip goes ACTIVE), requiring the "Regenerate from now?"
 confirmation. Checkpoints are assigned from the stitched trajectory to the segment covering
 their timestamp (none dropped). Regeneration rebuilds the prior trajectory as an engine prior
-plan when it was stamped by the current engine (`circadian_engine-0.3.0`) and covers the new
+plan when it was stamped by the current engine (`circadian_engine-0.4.0`) and covers the new
 horizon; a legacy older-engine plan is never frozen/replayed — without `freshSolveOnMismatch`
 generation throws `PriorPlanMismatchError` so the existing fresh-regeneration confirmation
-runs, and with it solves fresh from `now` and stamps the current version (`circadian_engine-0.3.0`). Minimal trip-status
+runs, and with it solves fresh from `now` and stamps the current version (`circadian_engine-0.4.0`). Minimal trip-status
 rule: generation leaves status unchanged except DRAFT → UPCOMING on the first generated plan
 (full lifecycle lands in Tasks 11/13). The bundled airport DB has no elevation column and the
 engine uses elevation only as a validation gate, so locations pass elevation 0 explicitly until
@@ -671,7 +687,7 @@ android/ ios/        platform shells
   fixtures that froze 14.5–16.5 h sleeps were deliberately regenerated and are
   not preserved as ground truth. On Linux x86_64 a last-ulp trig difference
   flips one horizon slot by an hour. CI therefore runs goldens on macos-15
-  while the rest of the gate runs on ubuntu (`JETLAG_SKIP_GOLDENS=1`). Local
+  while the rest of the gate runs on ubuntu (`JETLAG_SKIP_UI_GOLDENS=1`). Local
   macOS-arm64 `scripts/check.sh` runs the full suite unchanged. The NFR-07
   determinism claim is downgraded accordingly: Apple-libm-pinned goldens plus
   on-device verification — cross-libm bit-identity is **not** claimed until
@@ -688,7 +704,7 @@ android/ ios/        platform shells
   cited figure is the host median (~127–129 ms across the Task 9 CLI sweeps,
   budget <250 ms), not an on-device guarantee.
 - **Legacy plans are not auto-regenerated**: plans stamped by an engine older
-  than `circadian_engine-0.3.0` stay viewable with an older-engine notice and
+  than `circadian_engine-0.4.0` stay viewable with an older-engine notice and
   regenerate action (they may contain unrealistic sleep lengths); replanning
   never freezes their prefix and requires the fresh-regeneration confirmation.
 - **Sync cursor is in-memory**: `InMemorySyncCursorStore` loses the sync

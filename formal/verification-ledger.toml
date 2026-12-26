@@ -1,0 +1,645 @@
+# Verification ledger: every shipped public function appears exactly once.
+# Limitation: trait-impl methods are not enumerated (trait impls cannot carry `pub`).
+# Statuses: proven_shipped | proven_model | partial | uncovered | not_applicable
+# Seeded by scripts/check_verification_ledger.py --init; classify entries by hand.
+
+[[function]]
+path = "ce-core::clinical_gates::evaluate_clinical_gates"
+status = "uncovered"
+
+[[function]]
+path = "ce-core::clinical_gates::evaluate_clinical_gates_core"
+status = "proven_shipped"
+artifacts = ["kani:proof_clinical_gates_completeness"]
+
+[[function]]
+path = "ce-core::context_mask::ContextMask::compile_slot"
+status = "uncovered"
+
+[[function]]
+path = "ce-core::context_mask::ContextMask::for_slot"
+status = "uncovered"
+
+[[function]]
+path = "ce-core::context_mask::ContextMask::lux_bounds"
+status = "uncovered"
+
+[[function]]
+path = "ce-core::context_mask::ContextMask::melatonin_forbidden"
+status = "uncovered"
+
+[[function]]
+path = "ce-core::context_mask::ContextMask::sleep_forbidden"
+status = "uncovered"
+
+[[function]]
+path = "ce-core::context_mask::classify_flight_context"
+status = "partial"
+artifacts = ["kani:proof_context_mask_precedence_order_independent"]
+
+[[function]]
+path = "ce-core::jfk_oscillator::CircadianOscillator::activation_rate"
+status = "partial"
+artifacts = ["lean:CircadianProofs.Photoreceptor.activationRate_nonneg"]
+notes = "Lean model proves non-negativity only"
+
+[[function]]
+path = "ce-core::jfk_oscillator::CircadianOscillator::advance_photoreceptor_exact"
+status = "partial"
+artifacts = ["lean:CircadianProofs.Photoreceptor.n_mem_Icc"]
+notes = "Lean model proves n in [0, 1] invariance only"
+
+[[function]]
+path = "ce-core::jfk_oscillator::CircadianOscillator::effective_melanopic_lux"
+status = "uncovered"
+
+[[function]]
+path = "ce-core::jfk_oscillator::CircadianOscillator::light_drive"
+status = "uncovered"
+
+[[function]]
+path = "ce-core::jfk_oscillator::CircadianOscillator::new"
+status = "uncovered"
+
+[[function]]
+path = "ce-core::jfk_oscillator::CircadianOscillator::non_photic_drive"
+status = "uncovered"
+
+[[function]]
+path = "ce-core::jfk_oscillator::CircadianOscillator::step"
+status = "uncovered"
+
+[[function]]
+path = "ce-core::melatonin_pk::MelatoninPk::bolus_h3_pmol_per_l"
+status = "uncovered"
+
+[[function]]
+path = "ce-core::melatonin_pk::MelatoninPk::effect"
+status = "partial"
+artifacts = ["lean:CircadianProofs.MelatoninPk.effect_mem_Icc"]
+notes = "Lean model proves the sigmoid range only"
+
+[[function]]
+path = "ce-core::melatonin_pk::MelatoninPk::endogenous_synthesis_pmol_per_l_per_h"
+status = "uncovered"
+
+[[function]]
+path = "ce-core::melatonin_pk::MelatoninPk::step"
+status = "uncovered"
+
+[[function]]
+path = "ce-core::phase_estimator::compute_mctq"
+status = "uncovered"
+
+[[function]]
+path = "ce-core::phase_estimator::estimate_baseline_phase"
+status = "uncovered"
+
+[[function]]
+path = "ce-core::phase_estimator::estimate_eta_age"
+status = "partial"
+artifacts = ["lean:CircadianProofs.PhaseEstimator.etaAge_mem_Icc"]
+notes = "Lean model proves the final clamp only"
+
+[[function]]
+path = "ce-core::phase_estimator::estimate_tau_c"
+status = "partial"
+artifacts = ["lean:CircadianProofs.PhaseEstimator.tauC_mem_Icc"]
+notes = "Lean model proves the final clamp only"
+
+[[function]]
+path = "ce-core::sleep_caffeine::SleepCaffeine::advance_s"
+status = "partial"
+artifacts = ["lean:CircadianProofs.SleepCaffeine.advanceS_mem_Icc"]
+notes = "Lean model proves the range bound only"
+
+[[function]]
+path = "ce-core::sleep_caffeine::SleepCaffeine::advance_s_modulated"
+status = "uncovered"
+
+[[function]]
+path = "ce-core::sleep_caffeine::SleepCaffeine::advance_sleep_inertia"
+status = "uncovered"
+
+[[function]]
+path = "ce-core::sleep_caffeine::SleepCaffeine::base_alertness"
+status = "partial"
+artifacts = ["lean:CircadianProofs.SleepCaffeine.baseAlertness_mem_Icc"]
+notes = "Lean model proves the [0, 1] clamp only"
+
+[[function]]
+path = "ce-core::sleep_caffeine::SleepCaffeine::circadian_alertness"
+status = "uncovered"
+
+[[function]]
+path = "ce-core::sleep_caffeine::SleepCaffeine::concentration_at"
+status = "uncovered"
+
+[[function]]
+path = "ce-core::sleep_caffeine::SleepCaffeine::effective_alertness"
+status = "uncovered"
+
+[[function]]
+path = "ce-core::sleep_caffeine::SleepCaffeine::effective_sleep_pressure"
+status = "uncovered"
+
+[[function]]
+path = "ce-core::sleep_caffeine::SleepCaffeine::elimination_rate_per_h"
+status = "uncovered"
+
+[[function]]
+path = "ce-core::sleep_caffeine::SleepCaffeine::fr13_cutoff_h"
+status = "partial"
+artifacts = ["lean:CircadianProofs.SleepCaffeine.fr13_cutoff_ge_six"]
+notes = "Lean model proves the 6 h floor only"
+
+[[function]]
+path = "ce-core::sleep_caffeine::SleepCaffeine::hours_to_residual_fraction"
+status = "uncovered"
+
+[[function]]
+path = "ce-core::sleep_caffeine::SleepCaffeine::recommended_dose_mg"
+status = "uncovered"
+
+[[function]]
+path = "ce-core::sleep_caffeine::SleepCaffeine::recommended_min_dose_mg"
+status = "uncovered"
+
+[[function]]
+path = "ce-core::sleep_caffeine::SleepCaffeine::single_dose_peak_mg_l"
+status = "uncovered"
+
+[[function]]
+path = "ce-core::sleep_caffeine::SleepCaffeine::single_dose_peak_time_h"
+status = "uncovered"
+
+[[function]]
+path = "ce-core::sleep_caffeine::SleepCaffeine::volume_of_distribution_l"
+status = "uncovered"
+
+[[function]]
+path = "ce-core::sleep_policy::SleepBudget::max_continuous_sleep_ms"
+status = "uncovered"
+
+[[function]]
+path = "ce-core::sleep_policy::SleepBudget::max_rolling_24h_sleep_ms"
+status = "uncovered"
+
+[[function]]
+path = "ce-core::sleep_policy::habitual_sleep_duration_min"
+status = "uncovered"
+
+[[function]]
+path = "ce-core::sleep_policy::is_in_sleep_opportunity"
+status = "uncovered"
+
+[[function]]
+path = "ce-core::sleep_policy::is_sleeping_action"
+status = "proven_shipped"
+artifacts = ["kani:proof_sleep_cap_violation_matches_spec"]
+notes = "Three symbolic ActionType indices span all nine variants; the harness asserts the predicate equals SLEEP|NAP independently for each"
+
+[[function]]
+path = "ce-core::sleep_policy::is_valid_sleep_window"
+status = "uncovered"
+
+[[function]]
+path = "ce-core::sleep_policy::sleep_budget_for_window"
+status = "partial"
+artifacts = ["kani:proof_sleep_budget_exact"]
+
+[[function]]
+path = "ce-core::sleep_policy::sleep_cap_violation"
+status = "partial"
+artifacts = ["kani:proof_sleep_cap_violation_matches_spec"]
+notes = "3-slot symbolic trajectories with caps 1..=3 match an independent run/prefix spec, and each cap dimension is isolated against a generous opposite cap; the 96-slot window is not symbolically reachable at that size, so trailing-window expiration is covered by ce-core/tests/sleep_caps_test.rs only"
+
+[[function]]
+path = "ce-core::solar_ephemeris::solar_elevation_deg"
+status = "partial"
+artifacts = ["lean:CircadianProofs.SolarEphemeris.sin_elevation_mem_Icc"]
+notes = "Lean model proves the arcsin-domain clamp only"
+
+[[function]]
+path = "ce-core::trip_segments::SegmentType::db_value"
+status = "uncovered"
+
+[[function]]
+path = "ce-core::trip_segments::TripSegment::first_departure_ms"
+status = "uncovered"
+
+[[function]]
+path = "ce-core::trip_segments::TripSegment::last_arrival_ms"
+status = "uncovered"
+
+[[function]]
+path = "ce-core::trip_segments::cumulative_allowed_shift_h"
+status = "uncovered"
+
+[[function]]
+path = "ce-core::trip_segments::describe_turnaround"
+status = "uncovered"
+
+[[function]]
+path = "ce-core::trip_segments::is_quick_turnaround_candidate"
+status = "uncovered"
+
+[[function]]
+path = "ce-core::trip_segments::segment_type_for_core"
+status = "proven_shipped"
+artifacts = ["kani:proof_segment_type_mapping"]
+
+[[function]]
+path = "ce-core::trip_segments::shift_strategy_for_delta_phi"
+status = "uncovered"
+
+[[function]]
+path = "ce-core::trip_segments::shortest_shift_delta_phi"
+status = "partial"
+artifacts = ["kani:proof_shortest_shift_delta_phi_wrap"]
+notes = "Valid timezone offset range [-720, 840] only: Kani proves the exact i64 shortest-shift wrap, the shipped [-pi, pi) range (the (-pi, pi] convention is the same angle set; -720 min maps to -pi exactly), zero iff zero shift, sign, and antisymmetry modulo 2*pi (both directions return -pi at the boundary). The f64 rational map is shared with the spec, so the wrap is the property under test; the saturating i32 extremes are outside the timezone domain and not covered (antisymmetry genuinely fails there)"
+
+[[function]]
+path = "ce-core::trip_segments::should_split_segment_at_layover_core"
+status = "proven_shipped"
+artifacts = ["kani:proof_should_split_segment_boundary"]
+
+[[function]]
+path = "ce-core::trip_segments::split_trip_segments"
+status = "partial"
+notes = "Covered by concrete integration test ce-core/tests/trip_segments_boundary_test.rs (exactly 36 h does not split, 36 h + 1 ms does)"
+
+[[function]]
+path = "ce-ffi::ce_caffeine_rolling_cap_exceeded_json"
+status = "uncovered"
+notes = "Miri checks UB, not functional correctness"
+
+[[function]]
+path = "ce-ffi::ce_current_profile_clinical_warning_codes_json"
+status = "uncovered"
+notes = "Miri checks UB, not functional correctness"
+
+[[function]]
+path = "ce-ffi::ce_evaluate_clinical_gates_json"
+status = "uncovered"
+notes = "Miri checks UB, not functional correctness"
+
+[[function]]
+path = "ce-ffi::ce_free_buffer"
+status = "uncovered"
+notes = "Miri checks UB, not functional correctness"
+
+[[function]]
+path = "ce-ffi::ce_is_valid_sleep_window"
+status = "uncovered"
+
+[[function]]
+path = "ce-ffi::ce_sleep_budget_json"
+status = "uncovered"
+notes = "Miri checks UB, not functional correctness"
+
+[[function]]
+path = "ce-ffi::ce_solve_trip_json"
+status = "uncovered"
+notes = "Miri checks UB, not functional correctness"
+
+[[function]]
+path = "ce-ffi::ce_validate_plan_json"
+status = "uncovered"
+notes = "Miri checks UB, not functional correctness"
+
+[[function]]
+path = "ce-math::asin"
+status = "uncovered"
+
+[[function]]
+path = "ce-math::atan2"
+status = "uncovered"
+
+[[function]]
+path = "ce-math::cos"
+status = "uncovered"
+
+[[function]]
+path = "ce-math::exp"
+status = "uncovered"
+
+[[function]]
+path = "ce-math::ln"
+status = "uncovered"
+
+[[function]]
+path = "ce-math::pow"
+status = "uncovered"
+
+[[function]]
+path = "ce-math::sin"
+status = "uncovered"
+
+[[function]]
+path = "ce-math::sqrt"
+status = "uncovered"
+
+[[function]]
+path = "ce-math::tan"
+status = "uncovered"
+
+[[function]]
+path = "ce-solver::beam::beam_search_call_count"
+status = "not_applicable"
+notes = "Test instrumentation behind cfg(any(test, feature = \"test-instrumentation\")); not part of the shipped API surface"
+
+[[function]]
+path = "ce-solver::beam::reset_beam_search_call_count"
+status = "not_applicable"
+notes = "Test instrumentation behind cfg(any(test, feature = \"test-instrumentation\")); not part of the shipped API surface"
+
+[[function]]
+path = "ce-solver::beam::run_beam_search"
+status = "uncovered"
+
+[[function]]
+path = "ce-solver::beam::wrapped_diff_rad"
+status = "uncovered"
+
+[[function]]
+path = "ce-solver::facade::solve_trip"
+status = "uncovered"
+
+[[function]]
+path = "ce-solver::facade::solve_trip_with_trace"
+status = "uncovered"
+
+[[function]]
+path = "ce-solver::frozen::extract_frozen_prefix"
+status = "uncovered"
+
+[[function]]
+path = "ce-solver::frozen::merge_with_frozen"
+status = "uncovered"
+
+[[function]]
+path = "ce-solver::hierarchical::HierarchicalCircadianSolver::solve"
+status = "uncovered"
+
+[[function]]
+path = "ce-solver::hierarchical::HierarchicalCircadianSolver::solve_with_trace"
+status = "uncovered"
+
+[[function]]
+path = "ce-solver::hierarchical::HierarchicalCircadianSolver::try_solve"
+status = "uncovered"
+
+[[function]]
+path = "ce-solver::post_pass::build_post_pass_blocks"
+status = "uncovered"
+
+[[function]]
+path = "ce-solver::post_pass::build_primary_blocks"
+status = "uncovered"
+
+[[function]]
+path = "ce-solver::post_pass::build_primary_blocks_with_cap"
+status = "uncovered"
+
+[[function]]
+path = "ce-solver::post_pass::caffeine_cutoff_ms"
+status = "uncovered"
+
+[[function]]
+path = "ce-solver::post_pass::core_sleep_windows"
+status = "uncovered"
+
+[[function]]
+path = "ce-solver::post_pass::smooth_primary_actions"
+status = "uncovered"
+
+[[function]]
+path = "ce-solver::quick_turnaround::QuickTurnaroundEvaluation::anchor_to_shift_ratio"
+status = "uncovered"
+
+[[function]]
+path = "ce-solver::quick_turnaround::compare_quick_turnaround"
+status = "uncovered"
+
+[[function]]
+path = "ce-solver::quick_turnaround::integrated_misalignment_total"
+status = "uncovered"
+
+[[function]]
+path = "ce-solver::quick_turnaround::select_quick_turnaround_winner"
+status = "uncovered"
+
+[[function]]
+path = "ce-solver::stage0::build_stage0_context"
+status = "uncovered"
+
+[[function]]
+path = "ce-solver::stage0::ceil_to_slot"
+status = "uncovered"
+
+[[function]]
+path = "ce-solver::stage0::compute_horizon"
+status = "uncovered"
+
+[[function]]
+path = "ce-solver::stage0::floor_to_slot"
+status = "uncovered"
+
+[[function]]
+path = "ce-types::ActionBlock::duration_h"
+status = "uncovered"
+
+[[function]]
+path = "ce-types::ActionBlock::is_point_in_time"
+status = "uncovered"
+
+[[function]]
+path = "ce-types::ActionBlock::new"
+status = "proven_shipped"
+artifacts = ["kani:proof_action_block_new"]
+notes = "Ok/Err condition and every numeric/default field proven exactly; the guidance string is exercised empty only (String equality pulls an unbounded memcmp into Kani)"
+
+[[function]]
+path = "ce-types::ActionType::db_value"
+status = "uncovered"
+
+[[function]]
+path = "ce-types::ActionType::is_point_in_time"
+status = "uncovered"
+
+[[function]]
+path = "ce-types::AirportLocation::new"
+status = "uncovered"
+
+[[function]]
+path = "ce-types::CaffeineMetabolism::db_value"
+status = "uncovered"
+
+[[function]]
+path = "ce-types::CaffeineMetabolism::half_life_h"
+status = "uncovered"
+
+[[function]]
+path = "ce-types::Chronotype::db_value"
+status = "uncovered"
+
+[[function]]
+path = "ce-types::Chronotype::tau_offset_h"
+status = "uncovered"
+
+[[function]]
+path = "ce-types::Chronotype::tau_x_h"
+status = "uncovered"
+
+[[function]]
+path = "ce-types::ContextEnv::db_value"
+status = "uncovered"
+
+[[function]]
+path = "ce-types::EngineState::phase_rad"
+status = "uncovered"
+
+[[function]]
+path = "ce-types::EngineState::r"
+status = "uncovered"
+
+[[function]]
+path = "ce-types::EyewearMode::db_value"
+status = "uncovered"
+
+[[function]]
+path = "ce-types::FlightLegUtc::duration_h"
+status = "uncovered"
+
+[[function]]
+path = "ce-types::FlightLegUtc::new"
+status = "proven_shipped"
+artifacts = ["kani:proof_flight_leg_new"]
+notes = "Ok/Err condition and every numeric field proven exactly; string fields are exercised empty only (String equality pulls an unbounded memcmp into Kani)"
+
+[[function]]
+path = "ce-types::MelatoninMode::db_value"
+status = "uncovered"
+
+[[function]]
+path = "ce-types::NapTier::db_value"
+status = "uncovered"
+
+[[function]]
+path = "ce-types::NapTier::duration_slots"
+status = "proven_shipped"
+artifacts = ["kani:proof_nap_tiers"]
+
+[[function]]
+path = "ce-types::PlanResult::new"
+status = "uncovered"
+
+[[function]]
+path = "ce-types::ProfileSnapshot::new"
+status = "uncovered"
+
+[[function]]
+path = "ce-types::QuickTurnaroundOverride::db_value"
+status = "uncovered"
+
+[[function]]
+path = "ce-types::Sex::db_value"
+status = "uncovered"
+
+[[function]]
+path = "ce-types::SolverInput::new"
+status = "uncovered"
+
+[[function]]
+path = "ce-types::SolverWeights::try_with_phase"
+status = "uncovered"
+
+[[function]]
+path = "ce-types::Strategy::db_value"
+status = "uncovered"
+
+[[function]]
+path = "ce-types::canonical_json"
+status = "uncovered"
+notes = "Cross-language pin, not a formal artifact: tools/diff_harness/vectors/canonical_hashes.json (generated by tools/diff_harness/canonical_hashes.dart from the Dart reference) is checked by ce-types/tests/canonical_json_test.rs, which also runs a proptest round-trip. The Rust output is aligned to Dart's jsonEncode (ECMAScript float layout via ryu shortest digits, JSON-minimal escaping, -0.0 -> 0.0); production JSON parsing enables serde_json float_roundtrip to match Dart's correctly rounded parser"
+
+[[function]]
+path = "ce-types::canonical_json_sha256"
+status = "uncovered"
+notes = "Cross-language pin, not a formal artifact: the Rust canonicalizer is aligned to the Dart reference and pinned by Dart-generated golden hashes in tools/diff_harness/vectors/canonical_hashes.json (generator tools/diff_harness/canonical_hashes.dart, consumer ce-types/tests/canonical_json_test.rs). ce-cli/ce-ffi enable serde_json float_roundtrip so production parsing matches Dart's correctly rounded parser (default serde_json can return the neighboring double, e.g. for 1675862819481060.3)"
+
+[[function]]
+path = "ce-verify-verus::caffeine_rolling_cap_exceeded_ng"
+status = "proven_model"
+artifacts = ["verus:caffeine_rolling_cap_exceeded_ng"]
+linked_by = ["vector_sync"]
+notes = "vector_sync exercises the plain-cargo mirror (#[cfg(not(verus_keep_ghost))]); the Verus exec model is hand-synced with the mirror and not mechanically linked"
+
+[[function]]
+path = "ce-verify-verus::clinical_gate_evaluate"
+status = "proven_model"
+artifacts = ["verus:clinical_gate_evaluate"]
+linked_by = ["vector_sync"]
+notes = "vector_sync exercises the plain-cargo mirror (#[cfg(not(verus_keep_ghost))]); the Verus exec model is hand-synced with the mirror and not mechanically linked"
+
+[[function]]
+path = "ce-verify-verus::primary_tiling_sound"
+status = "partial"
+notes = "model only; no production counterpart with the same contract"
+
+[[function]]
+path = "ce-verify-verus::segments_partition_and_monotone"
+status = "partial"
+notes = "model only; no production counterpart with the same contract"
+
+[[function]]
+path = "ce-verify-verus::sleep_budget_ok"
+status = "partial"
+notes = "model only; no production counterpart with the same contract"
+
+[[function]]
+path = "ce-verify::CertifiedPlan::as_plan"
+status = "uncovered"
+
+[[function]]
+path = "ce-verify::CertifiedPlan::relabel_strategy"
+status = "uncovered"
+
+[[function]]
+path = "ce-verify::caffeine_dose_within_cap"
+status = "partial"
+artifacts = ["kani:proof_caffeine_dose_within_cap"]
+notes = "Kani proves the one-prior 24 h window spec and monotonicity in the cap; multi-dose accumulation and the fail-closed inputs are covered by unit tests in crates/ce-verify/tests/validator_test.rs"
+
+[[function]]
+path = "ce-verify::caffeine_rolling_cap_exceeded"
+status = "partial"
+artifacts = ["kani:proof_caffeine_rolling_cap_exact_24h_boundary_and_nan"]
+notes = "Kani covers only the empty-input fail-closed path; the shipped 2-marker 24 h validator path is covered by unit tests in crates/ce-verify/tests/validator_test.rs, not Kani (CBMC OOM even with concrete inputs)"
+
+[[function]]
+path = "ce-verify::current_profile_clinical_warning_codes"
+status = "uncovered"
+
+[[function]]
+path = "ce-verify::rolling_two_doses_exceed_cap_core"
+status = "proven_shipped"
+artifacts = ["kani:proof_caffeine_rolling_cap_exact_24h_boundary_and_nan"]
+
+[[function]]
+path = "ce-verify::validate_amplitude_floor"
+status = "proven_shipped"
+artifacts = ["kani:proof_validator_rejects_amplitude_below_floor_and_nan"]
+
+[[function]]
+path = "ce-verify::validate_melatonin_gate"
+status = "proven_shipped"
+artifacts = ["kani:proof_validator_rejects_contraindicated_melatonin"]
+
+[[function]]
+path = "ce-verify::validate_plan_result"
+status = "uncovered"
+
+[links]
+vector_sync = "packages/circadian_engine_rs/crates/ce-verify-verus/tests/vector_sync_test.rs"

@@ -870,10 +870,10 @@ class HierarchicalCircadianSolver {
       );
       currentActions = guarded.actions;
       currentStates = guarded.states;
-      if (_sameActions(before, currentActions)) {
+      if (_sameActions(before, currentActions) && round > 0) {
         return (actions: currentActions, doses: currentDoses, states: currentStates);
       }
-      currentActions = _smoothProtectedPipeline(
+      final smoothed = _smoothProtectedPipeline(
         currentActions,
         ctx.slots,
         ctx.frozen,
@@ -884,6 +884,10 @@ class HierarchicalCircadianSolver {
         ctx.turnaround,
         protected,
       );
+      if (_sameActions(before, smoothed)) {
+        return (actions: currentActions, doses: currentDoses, states: currentStates);
+      }
+      currentActions = smoothed;
       final refreshed = _refreshGuardedStates(ctx, currentActions, currentDoses, currentStates);
       currentDoses = refreshed.doses;
       currentStates = refreshed.states;
@@ -981,7 +985,10 @@ class HierarchicalCircadianSolver {
     var currentActions = actions;
     var currentDoses = doses;
     var currentStates = states;
-    final protected = List<bool>.filled(ctx.slots.length, false);
+    final protected = List<bool>.generate(
+      ctx.slots.length,
+      (i) => currentActions[i] == ActionType.nap,
+    );
     for (var round = 0; round <= ctx.slots.length; round++) {
       final before = List<ActionType>.of(currentActions);
       final guarded = _enforceGuardsUntilStable(
@@ -993,12 +1000,31 @@ class HierarchicalCircadianSolver {
       );
       currentActions = guarded.actions;
       currentStates = guarded.states;
-      if (_sameActions(before, currentActions)) {
+      if (_sameActions(before, currentActions) && round > 0) {
         return (actions: currentActions, doses: currentDoses, states: currentStates);
       }
+      final smoothed = _smoothProtectedPipeline(
+        currentActions,
+        ctx.slots,
+        ctx.frozen,
+        ctx.budget,
+        ctx.input,
+        ctx.targetDeltaPhi,
+        ctx.mode,
+        ctx.turnaround,
+        protected,
+      );
+      if (_sameActions(before, smoothed)) {
+        return (actions: currentActions, doses: currentDoses, states: currentStates);
+      }
+      currentActions = smoothed;
       final refreshed = _refreshGuardedStates(ctx, currentActions, currentDoses, currentStates);
-      currentDoses = _dosesWithoutSleep(refreshed.doses, currentActions);
-      currentStates = refreshed.states;
+      final stripped = _dosesWithoutSleep(refreshed.doses, currentActions);
+      final strippedChanged = !_sameDoses(stripped, refreshed.doses);
+      currentDoses = stripped;
+      currentStates = strippedChanged
+          ? _simulateBranch(ctx, currentActions, currentDoses).states
+          : refreshed.states;
     }
     return (actions: currentActions, doses: currentDoses, states: currentStates);
   }
@@ -1092,12 +1118,10 @@ class HierarchicalCircadianSolver {
       finalDoses = _dosesWithoutSleep(reconverged.doses, finalActions);
       firstSim = _simulateBranch(ctx, finalActions, finalDoses);
     }
-    if (!ctx.gates.allowPhaseAdvanceLight) {
-      final stable = _stabilizeFinalGuards(ctx, finalActions, finalDoses, firstSim.states);
-      finalActions = stable.actions;
-      finalDoses = stable.doses;
-      firstSim = (states: stable.states);
-    }
+    final stable = _stabilizeFinalGuards(ctx, finalActions, finalDoses, firstSim.states);
+    finalActions = stable.actions;
+    finalDoses = stable.doses;
+    firstSim = (states: stable.states);
     if (_hasAmplitudeAbort(firstSim.states)) {
       return (mismatchReason: _amplitudeAbortReason, branch: null);
     }
@@ -1746,9 +1770,6 @@ class HierarchicalCircadianSolver {
       return;
     }
     final inAdvance = _inAdvanceZone(startSt) || _inAdvanceZone(st);
-    if (!gates.allowPhaseAdvanceLight && inAdvance) {
-      protected[i] = true;
-    }
     if (_circDistH(st.phaseRad, targetAngles[i]) < 0.75) {
       actions[i] = ActionType.neutral;
       return;
@@ -1760,6 +1781,9 @@ class HierarchicalCircadianSolver {
       slots[i].feas,
       gates.allowPhaseAdvanceLight || !inAdvance,
     );
+    if (!gates.allowPhaseAdvanceLight && inAdvance && actions[i] == ActionType.avoidLight) {
+      protected[i] = true;
+    }
   }
 
   ActionType _chooseLightAction(double switching, SlotFeasibility feas, bool allowSeek) {

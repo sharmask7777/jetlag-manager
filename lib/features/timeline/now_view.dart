@@ -62,20 +62,22 @@ double nowProgressFraction(ActionBlock block, int nowMs) {
   return ((nowMs - block.startUtcMs) / total).clamp(0.0, 1.0);
 }
 
-/// `"<prefix> in …"` countdown text for [remaining]: whole hours and
-/// remaining whole minutes (`ends in 1 h 20 min`, `starts in 45 min`).
-/// Negative durations clamp to zero.
+/// `"<prefix> in …"` countdown text for [remaining]: days and remaining
+/// whole hours once a day component exists (`starts in 367 d 1 h`), else
+/// whole hours and remaining whole minutes (`ends in 1 h 20 min`,
+/// `starts in 45 min`). Zero and negative durations read `"<prefix> now"`.
 String formatDurationCountdown(Duration remaining, {String prefix = 'ends'}) {
   final clamped = remaining.isNegative ? Duration.zero : remaining;
-  final hours = clamped.inHours;
+  final days = clamped.inDays;
+  final hours = clamped.inHours % 24;
   final minutes = clamped.inMinutes % 60;
-  if (hours > 0 && minutes > 0) {
-    return '$prefix in $hours h $minutes min';
+  if (days > 0) {
+    return hours > 0 ? '$prefix in $days d $hours h' : '$prefix in $days d';
   }
-  if (hours > 0) {
-    return '$prefix in $hours h';
-  }
-  return '$prefix in $minutes min';
+  if (hours > 0 && minutes > 0) return '$prefix in $hours h $minutes min';
+  if (hours > 0) return '$prefix in $hours h';
+  if (minutes > 0) return '$prefix in $minutes min';
+  return '$prefix now';
 }
 
 /// The Now view (FR-15, visual upgrade): one big card colored by the
@@ -139,7 +141,7 @@ class NowView extends StatelessWidget {
     required String semanticsId,
     required String heading,
     required ActionBlock? block,
-    required String emptyText,
+    required String emptyTitle,
     required bool showProgress,
     required String? countdown,
   }) {
@@ -173,7 +175,7 @@ class NowView extends StatelessWidget {
                           ),
                           Text(
                             block == null
-                                ? emptyText
+                                ? emptyTitle
                                 : planActionLabel(
                                     block.actionType,
                                     lightRestricted: lightRestricted,
@@ -181,17 +183,19 @@ class NowView extends StatelessWidget {
                             style: Theme.of(context).textTheme.titleLarge
                                 ?.copyWith(color: foreground),
                           ),
-                          Text(
-                            block == null ? emptyText : '${block.actionType} · ${labelFor(block)}',
-                            style: Theme.of(context).textTheme.bodyMedium
-                                ?.copyWith(color: foreground),
-                          ),
-                          if (countdown != null)
+                          if (block != null) ...[
                             Text(
-                              countdown,
+                              '${planContextLabel(block.contextEnv)} · ${labelFor(block)}',
                               style: Theme.of(context).textTheme.bodyMedium
-                                  ?.copyWith(color: foreground, fontWeight: FontWeight.w600),
+                                  ?.copyWith(color: foreground),
                             ),
+                            if (countdown != null)
+                              Text(
+                                countdown,
+                                style: Theme.of(context).textTheme.bodyMedium
+                                    ?.copyWith(color: foreground, fontWeight: FontWeight.w600),
+                              ),
+                          ],
                         ],
                       ),
                     ),
@@ -252,8 +256,6 @@ class NowView extends StatelessWidget {
     if (view.finished) {
       return _finishedCard(context);
     }
-    final currentCountdown =
-        _countdownFor(view.current, isCurrent: true) ?? _countdownFor(view.next, isCurrent: false);
     final fatigue = view.peakFatigue;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -288,16 +290,16 @@ class NowView extends StatelessWidget {
           semanticsId: 'now_current_action',
           heading: 'Now',
           block: view.current,
-          emptyText: 'Nothing scheduled right now',
+          emptyTitle: 'No current action',
           showProgress: view.current != null,
-          countdown: currentCountdown,
+          countdown: _countdownFor(view.current, isCurrent: true),
         ),
         _actionCard(
           context: context,
           semanticsId: 'now_next_action',
           heading: 'Next',
           block: view.next,
-          emptyText: 'No further actions',
+          emptyTitle: 'No further actions',
           showProgress: false,
           countdown: _countdownFor(view.next, isCurrent: false),
         ),

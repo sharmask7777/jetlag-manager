@@ -1,0 +1,21 @@
+[package]
+name = "ce-types"
+description = "Validated data model and canonical JSON hashing for the circadian engine"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+ce-math = { workspace = true }
+ryu = "1"
+serde = { workspace = true }
+sha2 = { workspace = true }
+
+[dev-dependencies]
+# `float_roundtrip` makes JSON float parsing correctly rounded, so the golden
+# hashes compare the canonicalizers rather than parser rounding.
+proptest = "1"
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[lints]
+workspace = true

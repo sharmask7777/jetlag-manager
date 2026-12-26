@@ -67,4 +67,8 @@ dependencies {
     // The Flutter tool provides the embedding API (io.flutter.*) to plugin
     // modules; no explicit flutter_embedding dependency is declared here
     // (same as other Flutter plugins).
+    // On-device OCR for captured flight tickets (no network, no photo upload).
+    implementation 'com.google.mlkit:text-recognition:16.0.1'
+    // FileProvider for the scoped temp-file camera output URI.
+    implementation 'androidx.core:core:1.13.1'
 }

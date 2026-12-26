@@ -1,0 +1,24 @@
+[package]
+name = "ce-solver"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[features]
+# Test-only instrumentation: counts beam-search invocations so tests can
+# assert the hierarchical solver makes a single attempt per solve.
+test-instrumentation = []
+
+[dependencies]
+ce-core.workspace = true
+ce-math.workspace = true
+ce-types.workspace = true
+ce-verify.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+# Enables the test instrumentation for this package's own tests.
+ce-solver = { path = ".", features = ["test-instrumentation"] }
+
+[lints]
+workspace = true

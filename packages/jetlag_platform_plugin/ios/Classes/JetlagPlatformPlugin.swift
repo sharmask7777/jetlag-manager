@@ -1,7 +1,10 @@
+import AVFoundation
 import Flutter
 import Foundation
+import ImageIO
 import Security
 import UIKit
+import Vision
 
 /// Registers the `jetlag_manager/*` channels on every Flutter engine —
 /// main and workmanager background engines alike — via
@@ -14,6 +17,7 @@ import UIKit
     registerDbKeyChannel(messenger: messenger)
     registerFileProtectionChannel(messenger: messenger)
     registerNotificationSettingsChannel(messenger: messenger)
+    registerTicketOcrChannel(messenger: messenger)
   }
 
   // MARK: - Clock (NFR-05)
@@ -198,6 +202,220 @@ import UIKit
       }
       UIApplication.shared.open(url, options: [:], completionHandler: nil)
       result(nil)
+    }
+  }
+
+  // MARK: - Ticket OCR (camera capture + Apple Vision)
+
+  /// Retained strongly for the lifetime of an in-flight scan so the picker
+  /// delegate does not deallocate (important for background engines too,
+  /// where there may be no window to present on).
+  private static var activeTicketOcr: TicketOcrCoordinator?
+
+  private static func registerTicketOcrChannel(messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(
+      name: "jetlag_manager/ticket_ocr",
+      binaryMessenger: messenger)
+    channel.setMethodCallHandler { call, result in
+      guard call.method == "captureAndScanText" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      startTicketOcr(result: result)
+    }
+  }
+
+  private static func startTicketOcr(result: @escaping FlutterResult) {
+    DispatchQueue.main.async {
+      guard activeTicketOcr == nil else {
+        result(FlutterError(
+          code: "OCR_BUSY",
+          message: "A ticket scan is already in progress",
+          details: nil))
+        return
+      }
+      guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
+        result([
+          "status": "unavailable",
+          "reason": "Camera is not available on this device",
+        ])
+        return
+      }
+      let coordinator = TicketOcrCoordinator(result: result)
+      activeTicketOcr = coordinator
+      switch AVCaptureDevice.authorizationStatus(for: .video) {
+      case .authorized:
+        presentTicketOcrPicker(coordinator)
+      case .notDetermined:
+        AVCaptureDevice.requestAccess(for: .video) { granted in
+          DispatchQueue.main.async {
+            guard !coordinator.isFinished else { return }
+            if granted {
+              presentTicketOcrPicker(coordinator)
+            } else {
+              coordinator.finish(["status": "denied"])
+            }
+          }
+        }
+      case .denied, .restricted:
+        coordinator.finish(["status": "denied"])
+      @unknown default:
+        coordinator.finish(["status": "denied"])
+      }
+    }
+  }
+
+  private static func presentTicketOcrPicker(_ coordinator: TicketOcrCoordinator) {
+    guard let presenter = topViewController() else {
+      coordinator.finish([
+        "status": "unavailable",
+        "reason": "No view controller available to present the camera",
+      ])
+      return
+    }
+    let picker = UIImagePickerController()
+    picker.sourceType = .camera
+    picker.allowsEditing = false
+    picker.delegate = coordinator
+    coordinator.picker = picker
+    presenter.present(picker, animated: true)
+  }
+
+  private static func topViewController() -> UIViewController? {
+    let scenes = UIApplication.shared.connectedScenes.compactMap {
+      $0 as? UIWindowScene
+    }
+    let windows = scenes.flatMap { $0.windows }
+    let window = windows.first(where: { $0.isKeyWindow }) ?? windows.first
+    var top = window?.rootViewController
+    while let presented = top?.presentedViewController {
+      top = presented
+    }
+    return top
+  }
+
+  fileprivate static func releaseTicketOcr(_ coordinator: TicketOcrCoordinator) {
+    if activeTicketOcr === coordinator {
+      activeTicketOcr = nil
+    }
+  }
+}
+
+/// Drives one camera capture + Vision OCR pass and guarantees the Flutter
+/// result is completed exactly once on the main thread. The captured image
+/// lives only in memory: it is never written to disk or to Photos.
+private final class TicketOcrCoordinator: NSObject, UIImagePickerControllerDelegate,
+  UINavigationControllerDelegate
+{
+  private let result: FlutterResult
+  private var _finished = false
+  var picker: UIImagePickerController?
+
+  /// Accessed on the main thread only.
+  var isFinished: Bool { _finished }
+
+  init(result: @escaping FlutterResult) {
+    self.result = result
+  }
+
+  func finish(_ value: Any?) {
+    if Thread.isMainThread {
+      complete(value)
+    } else {
+      DispatchQueue.main.async { [weak self] in
+        self?.complete(value)
+      }
+    }
+  }
+
+  private func complete(_ value: Any?) {
+    guard !_finished else { return }
+    _finished = true
+    if let picker = picker,
+      picker.presentingViewController != nil,
+      !picker.isBeingDismissed
+    {
+      picker.dismiss(animated: true)
+    }
+    picker = nil
+    JetlagPlatformPlugin.releaseTicketOcr(self)
+    result(value)
+  }
+
+  func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+    finish(["status": "cancelled"])
+  }
+
+  func imagePickerController(
+    _ picker: UIImagePickerController,
+    didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]
+  ) {
+    guard let image = info[.originalImage] as? UIImage else {
+      finish(["status": "unavailable", "reason": "No photo was captured"])
+      return
+    }
+    let cgImage = image.cgImage
+    let orientation = image.imageOrientation
+    picker.dismiss(animated: true)
+    guard let cgImage else {
+      finish(["status": "unavailable", "reason": "Could not read captured image"])
+      return
+    }
+    recognizeText(cgImage: cgImage, orientation: orientation)
+  }
+
+  private func recognizeText(cgImage: CGImage, orientation: UIImage.Orientation) {
+    let request = VNRecognizeTextRequest()
+    request.recognitionLevel = .accurate
+    // Critical: keep flight numbers and IATA codes from being autocorrected
+    // into dictionary words.
+    request.usesLanguageCorrection = false
+    let handler = VNImageRequestHandler(
+      cgImage: cgImage,
+      orientation: CGImagePropertyOrientation(orientation),
+      options: [:])
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      do {
+        try handler.perform([request])
+        let observations = request.results ?? []
+        // Vision's normalized bounding-box origin is bottom-left, so higher
+        // midY means visually higher. Sort top-to-bottom, then left-to-right.
+        let sorted = observations.sorted { lhs, rhs in
+          let ly = lhs.boundingBox.midY
+          let ry = rhs.boundingBox.midY
+          if abs(ly - ry) > 0.01 {
+            return ly > ry
+          }
+          return lhs.boundingBox.minX < rhs.boundingBox.minX
+        }
+        let lines = sorted.compactMap { $0.topCandidates(1).first?.string }
+        self?.finish([
+          "status": "ok",
+          "text": lines.joined(separator: "\n"),
+          "lines": lines,
+        ])
+      } catch {
+        self?.finish([
+          "status": "unavailable",
+          "reason": "Text recognition failed: \(error.localizedDescription)",
+        ])
+      }
+    }
+  }
+}
+
+private extension CGImagePropertyOrientation {
+  init(_ orientation: UIImage.Orientation) {
+    switch orientation {
+    case .up: self = .up
+    case .upMirrored: self = .upMirrored
+    case .down: self = .down
+    case .downMirrored: self = .downMirrored
+    case .left: self = .left
+    case .leftMirrored: self = .leftMirrored
+    case .right: self = .right
+    case .rightMirrored: self = .rightMirrored
+    @unknown default: self = .up
     }
   }
 }

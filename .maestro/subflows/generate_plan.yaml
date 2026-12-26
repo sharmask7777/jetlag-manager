@@ -1,0 +1,33 @@
+# Shared "open the plan -> generate -> permission handling -> wait for the
+# visual plan" journey. The generate sheet auto-presents when the plan screen
+# opens; the real engine solve takes seconds on an emulator, hence the
+# generous timeouts.
+#
+# The permission explainer (v1.0.1) intercepts generate_confirm on fresh
+# installs; dismiss_notification_permission.yaml allows it and the iOS OS
+# prompt when present (Android is usually pre-granted by
+# scripts/e2e_android.sh, making it a no-op there).
+#
+# appId is ignored under runFlow; kept so the file is valid standalone.
+appId: com.jetlagmanager.jetlag_manager
+---
+- tapOn:
+    text: "BLR to SFO trip.*"
+- extendedWaitUntil:
+    visible:
+      id: "trip_generate_plan"
+    timeout: 30000
+- tapOn:
+    id: "trip_generate_plan"
+- extendedWaitUntil:
+    visible:
+      id: "generate_confirm"
+    timeout: 60000
+- takeScreenshot: "generate_sheet"
+- tapOn:
+    id: "generate_confirm"
+- runFlow: dismiss_notification_permission.yaml
+- extendedWaitUntil:
+    visible:
+      id: "plan_visual_grid"
+    timeout: 120000

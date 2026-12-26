@@ -1,0 +1,20 @@
+[package]
+name = "ce-cli"
+description = "CLI and differential harness binary for the circadian engine"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+ce-core.workspace = true
+ce-math.workspace = true
+ce-solver.workspace = true
+ce-types.workspace = true
+ce-verify.workspace = true
+serde.workspace = true
+# The app's Dart parser is correctly rounded; serde_json's default float
+# parser can land on the neighboring double (e.g. 1675862819481060.3).
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[lints]
+workspace = true

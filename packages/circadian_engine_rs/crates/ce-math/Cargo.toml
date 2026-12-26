@@ -1,0 +1,12 @@
+[package]
+name = "ce-math"
+description = "Deterministic software-libm transcendentals for the circadian engine"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+libm = { workspace = true }
+
+[lints]
+workspace = true

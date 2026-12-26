@@ -8,6 +8,9 @@ import 'package:jetlag_manager/core/time/tz_resolver.dart';
 import 'package:jetlag_manager/data/db/app_database.dart';
 import 'package:jetlag_manager/data/repositories/trip_repository.dart';
 import 'package:jetlag_manager/features/trip_builder/leg_form.dart';
+import 'package:jetlag_manager/features/trip_builder/ticket_ocr_service.dart';
+import 'package:jetlag_manager/features/trip_builder/ticket_scan_review_sheet.dart';
+import 'package:jetlag_manager/features/trip_builder/ticket_text_parser.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Layover length that splits a trip into distinct segments (FR-05):
@@ -53,6 +56,19 @@ List<String> segmentLabelsForLegs(List<ResolvedLeg> legs) {
   ];
 }
 
+/// Human status label for the trips list: the CHECK values are shown in
+/// title case so the list never renders a raw enum. Unknown values fall
+/// back to the raw string.
+String _tripStatusLabel(String status) {
+  return switch (status) {
+    'DRAFT' => 'Draft',
+    'UPCOMING' => 'Upcoming',
+    'ACTIVE' => 'Active',
+    'COMPLETED' => 'Completed',
+    _ => status,
+  };
+}
+
 /// Reactive trips list for the `/trips` route: soft-deleted trips are
 /// already excluded by [TripRepository.watchActiveTrips].
 final tripsListProvider = StreamProvider<List<Trip>>(
@@ -75,14 +91,25 @@ class TripsListScreen extends ConsumerWidget {
           children: [
             Expanded(
               child: trips.isEmpty
-                  ? const Center(child: Text('No trips yet'))
+                  ? const Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text('No trips yet'),
+                          SizedBox(height: 8),
+                          Text('Create a trip to generate your first plan.'),
+                        ],
+                      ),
+                    )
                   : ListView.builder(
                       itemCount: trips.length,
                       itemBuilder: (context, index) {
                         final trip = trips[index];
                         return ListTile(
                           title: Text(trip.title),
-                          subtitle: Text('${trip.status} · Home ${trip.homeIanaTz}'),
+                          subtitle: Text(
+                            '${_tripStatusLabel(trip.status)} · Home ${trip.homeIanaTz}',
+                          ),
                           onTap: () => context.push('/trips/${trip.id}'),
                         );
                       },
@@ -157,15 +184,18 @@ class TripBuilderScreen extends ConsumerStatefulWidget {
 
 class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
   final _titleController = TextEditingController();
-  final _homeTzController = TextEditingController();
+  late final List<String> _timezones = availableIanaTimezones();
 
   String? _profileId;
   String? _status;
+  String? _homeTz;
   bool _loading = true;
   bool _tripMissing = false;
   bool _loadError = false;
   bool _saving = false;
+  bool _scanning = false;
   bool _showLegForm = false;
+  bool _homeTzTouched = false;
   List<_SavedLeg> _savedLegs = const [];
   String? _titleError;
   String? _homeTzError;
@@ -182,13 +212,12 @@ class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
   @override
   void dispose() {
     _titleController.dispose();
-    _homeTzController.dispose();
     super.dispose();
   }
 
   String _defaultHomeTz() {
     final name = DateTime.now().timeZoneName;
-    return name.contains('/') ? name : 'UTC';
+    return _timezones.contains(name) ? name : 'UTC';
   }
 
   Future<List<_SavedLeg>> _savedLegsFromRows(List<FlightLeg> legs, String homeTz) async {
@@ -235,7 +264,7 @@ class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
       if (id == null) {
         setState(() {
           _profileId = profile?.id;
-          _homeTzController.text = _defaultHomeTz();
+          _homeTz = _defaultHomeTz();
           _loading = false;
         });
         return;
@@ -261,7 +290,7 @@ class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
         _profileId = profile?.id;
         _status = trip.status;
         _titleController.text = trip.title;
-        _homeTzController.text = trip.homeIanaTz;
+        _homeTz = trip.homeIanaTz;
         _savedLegs = saved;
         _loading = false;
       });
@@ -285,6 +314,13 @@ class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
   }
 
   void _onLegSaved(ResolvedLeg leg, String? carrierIata, String? flightNumber) {
+    // UI-10: on iOS the device zone name is not IANA, so an untouched home
+    // field defaults to UTC. The first saved leg's origin airport is a
+    // better default, but only for a new trip, while the user has not
+    // edited the field, and before any leg exists. In edit mode the loaded
+    // trip's home timezone is already meaningful: never auto-replace it,
+    // even after its legs are removed and re-added.
+    final fillHomeTz = widget.tripId == null && _savedLegs.isEmpty && !_homeTzTouched;
     setState(() {
       _savedLegs = [
         ..._savedLegs,
@@ -293,11 +329,149 @@ class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
       _showLegForm = false;
       _saveError = null;
     });
+    if (fillHomeTz) {
+      unawaited(_fillHomeTzFromOrigin(leg.originIata));
+    }
+  }
+
+  /// Sets the home timezone from [originIata]'s airport when it is known
+  /// and the field is still untouched (it may have been edited while the
+  /// lookup was in flight).
+  Future<void> _fillHomeTzFromOrigin(String originIata) async {
+    final airport = await ref.read(airportRepositoryProvider).byIata(originIata);
+    if (!mounted || airport == null || _homeTzTouched) {
+      return;
+    }
+    setState(() {
+      _homeTz = airport.ianaTimezone;
+      _homeTzError = null;
+    });
   }
 
   void _removeLeg(int index) {
     setState(() {
       _savedLegs = [..._savedLegs]..removeAt(index);
+    });
+  }
+
+  /// Captures a ticket photo, runs on-device OCR, parses candidate legs and
+  /// opens the review sheet. Every failure path lands in [_saveError] without
+  /// touching [_savedLegs]; cancel is a silent no-op.
+  Future<void> _scanTicket() async {
+    if (_scanning) {
+      return;
+    }
+    setState(() {
+      _scanning = true;
+      _saveError = null;
+    });
+    try {
+      final result = await ref.read(ticketOcrServiceProvider).captureAndRecognize();
+      if (!mounted) {
+        return;
+      }
+      switch (result) {
+        case TicketOcrCancelled():
+          return;
+        case TicketOcrPermissionDenied():
+          setState(() {
+            _saveError =
+                'Camera permission is needed to scan a ticket. '
+                'You can still add legs manually.';
+          });
+        case TicketOcrUnavailable(:final reason):
+          setState(() {
+            _saveError = _unavailableScanMessage(reason);
+          });
+        case TicketOcrSuccess(:final rawText):
+          await _openScanReview(rawText);
+      }
+    } on Object {
+      if (mounted) {
+        setState(() {
+          _saveError = 'Ticket scanning failed. Please try again or add the leg manually.';
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _scanning = false);
+      }
+    }
+  }
+
+  String _unavailableScanMessage(String? reason) {
+    final trimmed = reason?.trim();
+    final detail = trimmed == null || trimmed.isEmpty ? '' : ' ($trimmed)';
+    return 'Ticket scanning is unavailable on this device$detail. '
+        'You can still add legs manually.';
+  }
+
+  Future<void> _openScanReview(String rawText) async {
+    // The parser reads year/month/day as local calendar fields, so resolve
+    // the injected UTC instant to the device's local calendar here.
+    final candidates = await parseTicketText(
+      rawText,
+      ref.read(airportRepositoryProvider),
+      DateTime.fromMillisecondsSinceEpoch(ref.read(nowUtcMsProvider)()).toLocal(),
+    );
+    if (!mounted) {
+      return;
+    }
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => TicketScanReviewSheet(
+        rawText: rawText,
+        initialCandidates: candidates,
+        maxSelectableCount: _maxLegs - _savedLegs.length,
+        onAddLegs: _appendScannedLegs,
+        onEnterManually: _enterManualFromScan,
+      ),
+    );
+  }
+
+  void _appendScannedLegs(List<ScannedLegSelection> selections) {
+    if (!mounted) {
+      return;
+    }
+    final remaining = _maxLegs - _savedLegs.length;
+    if (remaining <= 0) {
+      return;
+    }
+    final additions = [
+      for (final selection in selections.take(remaining))
+        _SavedLeg(
+          resolved: selection.resolved,
+          carrierIata: selection.carrierIata,
+          flightNumber: selection.flightNumber,
+        ),
+    ];
+    if (additions.isEmpty) {
+      return;
+    }
+    // UI-10: mirror manual leg entry — the first saved leg on a new trip
+    // supplies the home timezone while the field is still untouched.
+    final fillHomeTz = widget.tripId == null && _savedLegs.isEmpty && !_homeTzTouched;
+    final firstOrigin = additions.first.resolved.originIata;
+    setState(() {
+      _savedLegs = [..._savedLegs, ...additions];
+      _saveError = null;
+    });
+    if (fillHomeTz) {
+      unawaited(_fillHomeTzFromOrigin(firstOrigin));
+    }
+  }
+
+  void _enterManualFromScan() {
+    if (!mounted) {
+      return;
+    }
+    if (_showLegForm || _savedLegs.length >= _maxLegs) {
+      return;
+    }
+    setState(() {
+      _showLegForm = true;
+      _saveError = null;
     });
   }
 
@@ -353,10 +527,10 @@ class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
       return;
     }
     final title = _titleController.text.trim();
-    final homeTz = _homeTzController.text.trim();
+    final homeTz = _homeTz?.trim() ?? '';
     final titleError = title.isEmpty ? 'Enter a trip title' : null;
     final homeError = homeTz.isEmpty || _isUnknownZone(homeTz)
-        ? 'Enter a valid IANA timezone (e.g. Asia/Kolkata)'
+        ? 'Select a valid IANA timezone (e.g. Asia/Kolkata)'
         : null;
     final legsError = _savedLegs.isEmpty ? 'Add at least one flight leg' : null;
     if (titleError != null || homeError != null || legsError != null) {
@@ -489,6 +663,7 @@ class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
     final labels = _displayLabels();
     final errorStyle = TextStyle(color: Theme.of(context).colorScheme.error);
     final canAddLeg = _savedLegs.length < _maxLegs && !_showLegForm;
+    final canScan = canAddLeg && !_scanning;
     return Scaffold(
       appBar: AppBar(title: Text(widget.tripId == null ? 'New trip' : 'Trip builder')),
       // SingleChildScrollView (not ListView) so every leg card and control
@@ -511,14 +686,22 @@ class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
             const SizedBox(height: 12),
             Semantics(
               identifier: 'trip_home_tz',
-              child: TextFormField(
+              child: DropdownButtonFormField<String>(
                 key: const ValueKey('trip_home_tz'),
-                controller: _homeTzController,
+                initialValue: _timezones.contains(_homeTz) ? _homeTz : null,
+                isExpanded: true,
                 decoration: InputDecoration(
                   labelText: 'Home timezone (IANA)',
                   errorText: _homeTzError,
                 ),
-                onChanged: (_) => setState(() => _homeTzError = null),
+                items: [
+                  for (final tz in _timezones) DropdownMenuItem<String>(value: tz, child: Text(tz)),
+                ],
+                onChanged: (value) => setState(() {
+                  _homeTz = value;
+                  _homeTzError = null;
+                  _homeTzTouched = true;
+                }),
               ),
             ),
             const SizedBox(height: 16),
@@ -534,12 +717,28 @@ class _TripBuilderScreenState extends ConsumerState<TripBuilderScreen> {
                 onSaved: _onLegSaved,
                 onCancel: () => setState(() => _showLegForm = false),
               ),
-            Semantics(
-              identifier: 'trip_add_leg',
-              child: FilledButton(
-                onPressed: canAddLeg ? () => setState(() => _showLegForm = true) : null,
-                child: const Text('Add leg'),
-              ),
+            Row(
+              children: [
+                Expanded(
+                  child: Semantics(
+                    identifier: 'trip_add_leg',
+                    child: FilledButton(
+                      onPressed: canAddLeg ? () => setState(() => _showLegForm = true) : null,
+                      child: const Text('Add leg'),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Semantics(
+                    identifier: 'trip_scan_ticket',
+                    child: FilledButton(
+                      onPressed: canScan ? () => unawaited(_scanTicket()) : null,
+                      child: const Text('Scan ticket'),
+                    ),
+                  ),
+                ),
+              ],
             ),
             if (_savedLegs.length >= _maxLegs)
               const Padding(
